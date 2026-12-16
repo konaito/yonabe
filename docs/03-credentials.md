@@ -393,7 +393,7 @@ boundingは空にしない。boundingだけを空にした形では、setuidの�
 - t3の「Update」は`npm install --global --prefix /usr/local`を流すので、`npmrc`の入れ先を使わない。rootの持ち物を書き換えられず、`Provider update failed`と出る。`/usr/local`は退避に入らないので、直す前に上げた版も、止めると元に戻る。Claude Codeの版は`container/Dockerfile`で上げる。Codexもnpmで入れてあるので、同じく通らない見込みである。t3の中身を読んだだけで、Codexでは流していない
 - Workerのexecが作るファイルは、どちらの形でも`node`の持ち物になる。保存、復元、停止、起こし直しは通った（`scripts/state-roundtrip.sh`）
 
-残る道がある。Workerのexecはcapabilityを持ったまま動き、会話から書き換えられるファイルを読む。そのため、会話の側から、execを通してrootの持ち物を書き換えられる。手元で1回通った。execの側からもcapabilityを外して直す予定である。
+残る道がある。Workerのexecはcapabilityを持ったまま動き、会話から書き換えられるファイルを読む。そのため、会話の側から、execを通してrootの持ち物を書き換えられる。手元で1回通った。execの側からも、要らないcapabilityを外す予定である（#29）。
 
 ## 残っている危険
 
