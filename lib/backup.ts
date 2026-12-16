@@ -1,6 +1,6 @@
 // 退避。コンテナの中の保存したものを暗号化したまま R2 に置き、起こすときに新しいものから戻す
 import { createStorage } from "void/storage";
-import * as container from "./container";
+import type { Container } from "./container";
 import { open, seal, toB64 } from "./crypto";
 import { AppError, msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
@@ -16,6 +16,7 @@ export class Backups {
   constructor(
     private readonly kv: DurableObjectStorage,
     private readonly env: { AGENT_CLOUD_SECRET: string; STORAGE: R2Bucket },
+    private readonly container: Container,
     private readonly note: (event: string, data?: Record<string, unknown>) => Promise<void>,
   ) {}
 
@@ -35,7 +36,7 @@ export class Backups {
       try {
         const obj = await createStorage(this.env.STORAGE).get(b.object);
         if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
-        await container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
+        await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
       } catch (e) {
         errors.push(textOf(e));
         await this.note("restore-failed", { object: b.object, error: message(e) });
@@ -55,11 +56,11 @@ export class Backups {
   async saveTo(live: boolean) {
     const t0 = Date.now();
     const key = toB64(crypto.getRandomValues(new Uint8Array(32)));
-    const saved = await container.save(live, key);
+    const saved = await this.container.save(live, key);
     const object = `workspaces/main/${new Date(t0).toISOString()}.bin`;
     const bucket = createStorage(this.env.STORAGE);
     const { readable, writable } = new FixedLengthStream(saved.size);
-    const [put] = await Promise.all([bucket.put(object, readable), (await container.readSaved()).pipeTo(writable)]);
+    const [put] = await Promise.all([bucket.put(object, readable), (await this.container.readSaved()).pipeTo(writable)]);
     if (put?.size !== saved.size) throw new AppError(msg("backup_size_mismatch", { got: put?.size ?? 0, want: saved.size }));
     const before = (await this.kv.get<Backup[]>("backups")) ?? [];
     const all: Backup[] = [{ object, keyBox: await seal(key, this.env.AGENT_CLOUD_SECRET, "backup-key"), size: saved.size, at: t0, live }, ...before];

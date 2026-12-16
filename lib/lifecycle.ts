@@ -3,7 +3,7 @@
 //   stopped → starting → running → stopping → stopped
 //
 // 費用の歯止め（数は lib/limits.ts と lib/settings.ts）
-//   - コンテナは1台だけ（lib/container.ts の ID が固定で、起こすのは start() だけ）
+//   - コンテナは1台だけ（durable-objects/workspace.ts が渡す id が固定で、起こすのは start() だけ）
 //   - 今月の時間が上限なら start() が断る。動いている途中で届いたら止める
 //   - alarm は running の間だけ1分ごとに続く。ターンが動いていると確かめられたときだけ期限が延びる。
 //     確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
@@ -13,7 +13,7 @@
 import { Backups, type Backup } from "./backup";
 import { checkpointDue } from "./checkpoint";
 import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
-import * as container from "./container";
+import type { Container } from "./container";
 import { open, seal } from "./crypto";
 import { monthOf, stopReason, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
@@ -85,9 +85,10 @@ export class Lifecycle {
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: Env,
+    private readonly container: Container,
     private readonly ledger: Ledger,
   ) {
-    this.backups = new Backups(ctx.storage, env, (event, data) => ledger.note(event, data));
+    this.backups = new Backups(ctx.storage, env, container, (event, data) => ledger.note(event, data));
   }
 
   private get kv() {
@@ -162,8 +163,8 @@ export class Lifecycle {
       else if (s?.phase === "running") await this.tick(s);
       else if (s?.phase === "stopping") await this.shutdown(s);
       // 止めた後の1回だけの見回り。すれ違いの中継が空のコンテナを起こしていたら消す。次の alarm は予約しない
-      else if (await container.running()) {
-        await container.destroy();
+      else if (await this.container.running()) {
+        await this.container.destroy();
         await this.note("stray-container-destroyed");
       }
     } catch (e) {
@@ -194,9 +195,9 @@ export class Lifecycle {
     let mcpRev: string | undefined;
     let envRev: number | undefined;
     try {
-      if (await container.running()) await container.destroy();
-      await container.boot();
-      await container.trustEgressCa();
+      if (await this.container.running()) await this.container.destroy();
+      await this.container.boot();
+      await this.container.trustEgressCa();
       await mark("container");
       const savedAt = await this.backups.restoreLatest();
       await mark("restored");
@@ -215,8 +216,8 @@ export class Lifecycle {
       const key = await this.kv.get<StoredKey>("apiKey");
       keySavedAt = key?.savedAt;
       const kind = key?.kind ?? "api-key";
-      await container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
-      await container.waitForT3();
+      await this.container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
+      await this.container.waitForT3();
       await mark("t3");
       await this.ensureBearer();
       await this.ledger.dropLostTargets(savedAt);
@@ -252,9 +253,9 @@ export class Lifecycle {
   /** t3 の bearer は退避の中の DB に行があるので、戻した後も同じものが通る。通らないときだけ発行する */
   private async ensureBearer() {
     const b = await this.kv.get<Bearer>("bearer");
-    if (b && Date.now() - b.issuedAt < BEARER_REUSE_MS && (await container.bearerWorks(await open(b.box, this.env.AGENT_CLOUD_SECRET, "t3-bearer")))) return;
-    const token = await container.issueBearer();
-    if (!(await container.bearerWorks(token))) throw new AppError(msg("t3_token_rejected"));
+    if (b && Date.now() - b.issuedAt < BEARER_REUSE_MS && (await this.container.bearerWorks(await open(b.box, this.env.AGENT_CLOUD_SECRET, "t3-bearer")))) return;
+    const token = await this.container.issueBearer();
+    if (!(await this.container.bearerWorks(token))) throw new AppError(msg("t3_token_rejected"));
     await this.kv.put("bearer", { box: await seal(token, this.env.AGENT_CLOUD_SECRET, "t3-bearer"), issuedAt: Date.now() } satisfies Bearer);
   }
 
@@ -267,7 +268,7 @@ export class Lifecycle {
   }
 
   private async tick(s: Session) {
-    if (!(await container.running())) {
+    if (!(await this.container.running())) {
       await this.note("lost", { ranMs: Date.now() - s.startedAt });
       await this.kv.put("lastError", msg("container_lost"));
       return this.close("lost");
@@ -285,7 +286,7 @@ export class Lifecycle {
     let turnActive = false;
     let codexAuthAt: number | null | undefined;
     try {
-      const t = await container.turns(true);
+      const t = await this.container.turns(true);
       turnActive = t.active > 0;
       codexAuthAt = t.codexAuthAt;
       await this.ledger.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
@@ -325,9 +326,9 @@ export class Lifecycle {
 
   private async shutdown(s: Session) {
     const reason = s.reason ?? "user";
-    if (reason !== "boot-failed" && (await container.running())) {
+    if (reason !== "boot-failed" && (await this.container.running())) {
       // 止めると決めてから送られたターンがあれば、止めるのをやめる
-      if (reason === "idle" && (await container.turns().catch(() => null))?.active) {
+      if (reason === "idle" && (await this.container.turns().catch(() => null))?.active) {
         await this.patch({ phase: "running", reason: undefined, turnActive: true, lastTurnAt: Date.now() });
         await this.kv.setAlarm(Date.now() + TICK_MS);
         return;
@@ -336,7 +337,7 @@ export class Lifecycle {
         try {
           // 止める前に、最後の状態を一覧の控えに写す
           if (s.tries === 0) await this.ledger.syncSessions();
-          await container.stopT3();
+          await this.container.stopT3();
           await this.backups.saveTo(false);
         } catch (e) {
           await this.patch({ tries: s.tries + 1 });
@@ -353,7 +354,7 @@ export class Lifecycle {
   private async finish(reason: StopReason) {
     const tries = (await this.kv.get<number>("destroyTries")) ?? 0;
     try {
-      await container.destroy();
+      await this.container.destroy();
     } catch (e) {
       await this.note("destroy-failed", { error: message(e), tries: tries + 1 });
       if (tries < 4) {

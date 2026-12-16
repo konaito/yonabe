@@ -4,7 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import { defineDurableObject } from "void/durable";
 import type { Backup, RestoreFallback } from "../lib/backup";
 import { CLAUDE_PURPOSE, type ClaudeAuth, type ClaudeKind, type StoredKey } from "../lib/claude-auth";
-import * as container from "../lib/container";
+import { containerOf, MAIN_CONTAINER, McpAuthError } from "../lib/container";
 import { open, seal } from "../lib/crypto";
 import {
   commentIssue,
@@ -121,6 +121,8 @@ import {
 } from "../lib/repo-env";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
 
+const container = containerOf(MAIN_CONTAINER);
+
 type Chosen = { owner: string | null };
 type LogEntry = { at: number; event: string; [k: string]: unknown };
 
@@ -137,7 +139,7 @@ type ClaudeHold = { until: number; message: Text };
 export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text };
 
 class WorkspaceObject extends DurableObject<Env> {
-  private readonly life = new Lifecycle(this.ctx, this.env, {
+  private readonly life = new Lifecycle(this.ctx, this.env, container, {
     note: (event, data) => this.note(event, data),
     limits: () => this.limits(),
     rewriteRunFiles: () => this.rewriteRunFiles(),
@@ -491,7 +493,7 @@ class WorkspaceObject extends DurableObject<Env> {
     try {
       return await read(await this.mcpToken());
     } catch (e) {
-      if (!(e instanceof container.McpAuthError)) throw e;
+      if (!(e instanceof McpAuthError)) throw e;
       await this.kv.delete("mcpToken");
       return read(await this.mcpToken());
     }
@@ -1368,7 +1370,7 @@ class WorkspaceObject extends DurableObject<Env> {
           try {
             await this.pollRun(r);
           } catch (e) {
-            if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+            if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
             await this.note("run-poll-failed", { run: r.id, error: message(e) });
             // スレッドが読めないままでも、1件の上限の時間で終える
             if (r.startedAt !== undefined && now - r.startedAt >= (await this.limits()).runMs) {
@@ -1578,7 +1580,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.putRun(r);
       await this.note("run-started", { run: r.id, kind: r.kind, ms: Date.now() - now });
     } catch (e) {
-      if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+      if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       if (r.kind === "pr" && r.threadId) await container.stopThread(r.threadId).catch(() => {});
       if (e instanceof GitHubError) return this.endRun(r, "failed", { kind: "github", message: e.msg });
       const tries = (r.startTries ?? 0) + 1;
@@ -1736,7 +1738,7 @@ class WorkspaceObject extends DurableObject<Env> {
       // 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
       if (!list.nextCursor) for (const p of prev.values()) if (!seen.has(p.threadId) && !p.gone) await this.putSession({ ...p, gone: true });
     } catch (e) {
-      if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+      if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });
     }
   }

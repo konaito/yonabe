@@ -305,8 +305,8 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   expect(using(/\barchiveThread\b/).sort()).toEqual(["durable-objects/workspace.ts", "lib/container.ts"]);
   expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "routes/yonabe/api/links/revert.ts", "routes/yonabe/links/[id].ts"]);
   const box = read("lib/container.ts");
-  const fn = box.slice(box.indexOf("export async function archiveThread("));
-  expect(fn.slice(0, fn.indexOf(")"))).toBe("export async function archiveThread(bearer: string, threadId: string, commandId: string");
+  const fn = box.slice(box.indexOf("async function archiveThread("));
+  expect(fn.slice(0, fn.indexOf(")"))).toBe("async function archiveThread(bearer: string, threadId: string, commandId: string");
   expect([...box.matchAll(/type: "(thread\.[\w.]+)"/g)].map((m) => m[1])).toEqual(["thread.archive"]);
   const dobj = read("durable-objects/workspace.ts");
   expect([...dobj.matchAll(/\bthis\.retireTarget\(/g)]).toHaveLength(1);
