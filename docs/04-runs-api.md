@@ -151,6 +151,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 | Claude Code の PreToolUse の hook（`/etc/claude-code/managed-settings.json`、`container/hooks/guard.mjs`） | Bash のコマンドの文字列と、t3 の MCP の道具の呼び出し |
 | git の hook（`core.hooksPath` を `/opt/agent-cloud/hooks` に固定） | pre-push で push 先の ref、fast-forward か、消すか。pre-commit と pre-push で追加行のトークン |
 | `gh` のラッパー（`container/gh-shim.sh`） | PR のマージ、ref と repo の設定を変える API、トークンの表示、対象外の repo |
+| `git` のラッパー（`container/git-shim.sh`） | pre-push を通らない push（`--no-verify`、`core.hooksPath`の上書き、`send-pack`、それらを包むalias） |
 
 止めるもの
 

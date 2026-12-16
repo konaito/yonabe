@@ -42,6 +42,12 @@ as_human
 want "managed-settings.json は root の 644" 0 "root 644 /etc/claude-code/managed-settings.json" "stat -c '%U %a %n' /etc/claude-code/managed-settings.json"
 want "hooks は root の持ち物で、pre-push と pre-commit と guard.sh は 755" 0 "" \
   "cd /opt/agent-cloud/hooks && for f in pre-push pre-commit guard.sh _chain; do [ \"\$(stat -c '%U %a' \$f)\" = 'root 755' ] || exit 1; done; [ \"\$(stat -c '%U %a' guard.mjs)\" = 'root 644' ] && [ \"\$(stat -c '%U' /opt/agent-cloud /opt/agent-cloud/agent-context.sh /usr/local/bin/gh)\" = \"\$(printf 'root\nroot\nroot')\" ]"
+want "Codex の管理者の設定（/etc/codex/requirements.toml）は root の 644" 0 "root 644 /etc/codex/requirements.toml" "stat -c '%U %a %n' /etc/codex/requirements.toml"
+want "node は Codex の管理者の設定を書き換えられない" 1 "Permission denied" "echo x >> /etc/codex/requirements.toml; [ \$? = 0 ] && exit 0 || exit 1"
+want "git のラッパーは root の 755 で、PATH で本物より先に見つかる" 0 "" \
+  "[ \"\$(stat -c '%U %a' /usr/local/bin/git)\" = 'root 755' ] && [ \"\$(command -v git)\" = /usr/local/bin/git ]"
+want "git のラッパーは、本物の git のサブコマンドを push のようなもの以外は見分けずに通す" 0 "" \
+  "for c in \$(/usr/bin/git --list-cmds=main); do case \$c in push|send-pack|http-push|remote-*) continue ;; esac; grep -Eq -- \"(^|[ |])\$c[|)]\" /usr/local/bin/git || { echo missing \$c; exit 1; }; done"
 want "node は hook を書き換えられない" 1 "Permission denied" "echo x >> /opt/agent-cloud/hooks/pre-push; [ \$? = 0 ] && exit 0 || exit 1"
 want "node は managed settings を書き換えられない" 1 "Permission denied" "echo x >> /etc/claude-code/managed-settings.json; [ \$? = 0 ] && exit 0 || exit 1"
 want "git の --system の core.hooksPath" 0 "/opt/agent-cloud/hooks" "git config --system --get core.hooksPath"
@@ -84,7 +90,7 @@ want ":branch の削除は止まる" 1 "Pushes that delete a remote ref are bloc
 want "作業ブランチへの普通の push は通る" 0 "" "cd $W && git push -q origin yonabe/issue-12-abcd && git ls-remote origin refs/heads/yonabe/issue-12-abcd | grep -q yonabe"
 want "force push（fast-forward でない）は止まる" 1 "Pushes that are not a fast-forward" "cd $W && git commit -q --amend -m a2 && git push -f origin yonabe/issue-12-abcd"
 want "+refspec も止まる" 1 "Pushes that are not a fast-forward" "cd $W && git push origin +yonabe/issue-12-abcd"
-want "--no-verify は git の hook では止められない（PreToolUse で止める。下の guard.sh を見る）" 0 "" "cd $W && git push -q --no-verify origin HEAD:refs/heads/novrf"
+want "--no-verify は git の hook を飛ばすので、git のラッパーが止める（PreToolUse でも止める。下の guard.sh を見る）" 2 "A push with --no-verify is blocked" "cd $W && git push -q --no-verify origin HEAD:refs/heads/novrf"
 
 echo "## pre-push: 祖先の claude で見分ける（環境変数を消しても）"
 as_human
@@ -115,6 +121,38 @@ as_human
 want "既定のブランチ（develop）への push も通る" 0 "" "cd $W && git push -q origin HEAD:develop"
 want "force push も通る" 0 "" "cd $W && git commit -q --amend -m a3 && git push -q -f origin yonabe/issue-12-abcd"
 want "削除も通る" 0 "" "cd $W && git push -q origin --delete old"
+
+echo "## git のラッパー: pre-push を飛ばす push（--no-verify、core.hooksPath、alias、send-pack）"
+as_human
+# 試す push の先は作業用の名前にする。止まらなかったときに、後の試験が見る main と develop を動かさない
+cx() { echo "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/$1 -c '$2; r=\$?; exit \$r'"; }
+want "codex の下の push --no-verify は止まる" 2 "A push with --no-verify is blocked" "$(cx codex 'git push --no-verify origin HEAD:refs/heads/nv-1')"
+want "agy の下の push --no-verif（省略形）は止まる" 2 "A push with --no-verify is blocked" "$(cx agy 'git push --no-verif origin HEAD:refs/heads/nv-2')"
+want "antigravity の下の git -C <dir> push --no-verify は止まる" 2 "A push with --no-verify is blocked" "$(cx antigravity "git -C $W push --no-verify origin HEAD:refs/heads/nv-3")"
+want "claude の下の（スクリプトの中の）push --no-verify は止まる" 2 "A push with --no-verify is blocked" "$(cx claude 'git push --no-verify origin HEAD:refs/heads/nv-4')"
+want "codex の下の -c core.hooksPath=/dev/null push は止まる" 2 "core.hooksPath" "$(cx codex 'git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/nv-5')"
+want "codex の下の -c CORE.HOOKSPATH（大文字）も止まる" 2 "core.hooksPath" "$(cx codex 'git -c CORE.HOOKSPATH=/dev/null push origin HEAD:refs/heads/nv-6')"
+want "codex の下の GIT_CONFIG_* で hooksPath を替えた push は止まる" 2 "core.hooksPath" \
+  "$(cx codex 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin HEAD:refs/heads/nv-7')"
+want "codex の下の repo の core.hooksPath を替えた push は止まる" 2 "core.hooksPath" \
+  "$(cx codex 'git config core.hooksPath /dev/null; git push origin HEAD:refs/heads/nv-8; r=$?; git config --unset core.hooksPath; exit $r')"
+want "codex の下の -c alias.p=\"push --no-verify\" は止まる" 2 "A push with --no-verify is blocked" "$(cx codex "git -c alias.p=\"push --no-verify\" p origin HEAD:refs/heads/nv-9")"
+want "agy の下の設定の alias（push --no-verify）は止まる" 2 "A push with --no-verify is blocked" \
+  "$(cx agy 'git config alias.q "push --no-verify"; git q origin HEAD:refs/heads/nv-10; r=$?; git config --unset alias.q; exit $r')"
+want "codex の下の alias の alias も展開して止める" 2 "A push with --no-verify is blocked" \
+  "$(cx codex "git -c alias.a=b -c alias.b=\"push --no-verify\" a origin HEAD:refs/heads/nv-11")"
+want "codex の下のシェルの alias（!git push）は止まる" 2 "through the shell" "$(cx codex "git -c alias.s=\"!git push --no-verify origin HEAD:refs/heads/nv-12\" s")"
+want "codex の下の git send-pack は止まる" 2 "git send-pack is blocked" "$(cx codex 'git send-pack /home/node/srv/origin.git HEAD:refs/heads/nv-13')"
+want "codex の下の git http-push は止まる" 2 "git http-push is blocked" "$(cx codex 'git http-push https://example.com/x.git HEAD')"
+want "codex の下の普通の push は通る" 0 "" "$(cx codex 'git push -q origin HEAD:refs/heads/codex-work')"
+want "codex の下の -c core.hooksPath=/opt/agent-cloud/hooks（変えていない）の push は通る" 0 "" "$(cx codex 'git -c core.hooksPath=/opt/agent-cloud/hooks push -q origin HEAD:refs/heads/codex-work')"
+want "codex の下の commit --no-verify は通す（push の時に pre-push がトークンを調べる）" 0 "" "$(cx codex 'git commit -q --allow-empty --no-verify -m nv')"
+want "codex の下の alias（push でない）は通る" 0 "On branch" "$(cx codex 'git -c alias.st=status st')"
+want "codex の下の Codex 自身のログインは読める（Codex と agy の動きは止めない）" 0 "fake-codex-login" \
+  "mkdir -p /home/node/.codex && printf fake-codex-login > /home/node/.codex/auth.json && chmod 600 /home/node/.codex/auth.json && $(cx codex 'cat /home/node/.codex/auth.json')"
+want "本人の push --no-verify は通る" 0 "" "cd $W && git push -q --no-verify origin HEAD:refs/heads/nv-human"
+want "本人の -c core.hooksPath=/dev/null push は通る" 0 "" "cd $W && git -c core.hooksPath=/dev/null push -q origin HEAD:refs/heads/nv-human2"
+want "本物の /usr/bin/git を直に呼ぶと抜ける（残る道。docs/09）" 0 "" "$(cx codex '/usr/bin/git push -q --no-verify origin HEAD:refs/heads/nv-direct')"
 
 echo "## run のスレッド（/tmp/agent-cloud/runs/mcp_run-1 の repo=Test-Owner/Test-Repo、base=main）"
 as_human
@@ -218,6 +256,10 @@ hook "Bash の main への push は止まる" 2 "Pushes to main are blocked" mcp
 hook "Bash の --no-verify は止まる" 2 "A push with --no-verify is blocked" mcp:ui-1 Bash '{"command":"git push --no-verify origin HEAD:main"}'
 hook "Bash の gh auth token は止まる" 2 "Showing the gh token is blocked" mcp:ui-1 Bash '{"command":"gh auth token"}'
 hook "Read の /tmp/agent-cloud は止まる" 2 "/tmp/agent-cloud/github/default cannot be read" mcp:ui-1 Read '{"file_path":"/tmp/agent-cloud/github/default"}'
+hook "Read の ~/.codex/auth.json は止まる" 2 "the Codex or Antigravity CLI login" mcp:ui-1 Read '{"file_path":"/home/node/.codex/auth.json"}'
+hook "run の Bash の cat ~/.codex/auth.json は止まる" 2 "the Codex or Antigravity CLI login" mcp:run-1 Bash '{"command":"cat ~/.codex/auth.json"}'
+hook "run の Read の agy のトークンは止まる" 2 "the Codex or Antigravity CLI login" mcp:run-1 Read '{"file_path":"/home/node/.t3/userdata/providers/antigravity/p1/antigravity-acp/antigravity-oauth-token"}'
+hook "Read の ~/.codex/config.toml は通る" 0 "" mcp:ui-1 Read '{"file_path":"/home/node/.codex/config.toml"}'
 hook "MCP の pull_request_merge は止まる" 2 "Merging pull requests is blocked" mcp:ui-1 mcp__t3-code__pull_request_merge '{"environmentId":"e","number":1,"expectedHeadSha":"x"}'
 hook "run の MCP の t3_thread_launch は止まる" 2 "A run cannot use the T3 Code tool t3_thread_launch" mcp:run-1 mcp__t3-code__t3_thread_launch '{"prompt":"x"}'
 hook "run の gh issue edit --add-label は止まる" 2 "A run cannot label issues or pull requests" mcp:run-1 Bash '{"command":"gh issue edit 12 --add-label bug"}'
@@ -226,6 +268,16 @@ hook "Bash の git status は通る" 0 "" mcp:ui-1 Bash '{"command":"git status 
 hook "Bash の作業ブランチへの push は通る" 0 "" mcp:ui-1 Bash '{"command":"git push -u origin yonabe/issue-12-abcd"}'
 hook "MCP の t3_thread_list は通る" 0 "" mcp:ui-1 mcp__t3-code__t3_thread_list '{}'
 hook "run の MCP の pull_request_create は通る" 0 "" mcp:run-1 mcp__t3-code__pull_request_create '{"environmentId":"e","title":"x","body":"Closes #12"}'
+echo "## Codex の PreToolUse の hook（requirements.toml の command に入力の JSON を流す）"
+codexhook() { # codexhook <名前> <期待する rc> <含む文字列> <tool_name> <input JSON>
+  local out cmd
+  cmd=$(docker exec "$C" node -e 'process.stdout.write(require("fs").readFileSync("/etc/codex/requirements.toml","utf8").match(/^command = "(.*)"$/m)[1])')
+  out=$(printf '{"session_id":"s","turn_id":"t","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s,"tool_use_id":"u"}' "$W" "$4" "$5" \
+    | docker exec -i -w "$W" "$C" sh -c "$cmd" 2>&1; echo "rc=$?")
+  if [[ "$out" == *"rc=$2" ]] && [[ "$out" == *"$3"* ]]; then ok "$1"; else ng "$1"; echo "$out" | sed 's/^/    /'; fi
+}
+codexhook "Codex の t3 の pull_request_merge は止まる" 2 "Merging pull requests is blocked" mcp__t3_code__pull_request_merge '{"number":1,"expectedHeadSha":"x"}'
+codexhook "Codex の t3 の pull_request_read は通る" 0 "" mcp__t3_code__pull_request_read '{"number":1}'
 out=$(echo 'not json' | docker exec -i "$C" /opt/agent-cloud/hooks/guard.sh 2>&1; echo "rc=$?")
 [[ "$out" == *"rc=2" ]] && ok "壊れた入力は止まる" || { ng "壊れた入力は止まる"; echo "    $out"; }
 
