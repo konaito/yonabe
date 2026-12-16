@@ -4,6 +4,9 @@ import { LIMIT_KEYS } from "./limits";
 import { PRESETS } from "./mcp-servers";
 import { html, scriptText, type Lang } from "./messages";
 
+/** Google の文書（Gmail の MCP の設定）が案内する Personal mode の画面。Web application と AI-powered agent を選んだ状態で開く */
+const GOOGLE_PERSONAL_MODE = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&amp;clientType=web&amp;isAgent=true";
+
 /** script に埋める JSON。</script> で途中で閉じないようにする */
 const embed = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
@@ -66,6 +69,13 @@ details[open] summary { margin: 0 0 16px; }
 #mcp-tools { margin: 0 0 16px; }
 #mcp-tools ul { max-height: 384px; overflow-y: auto; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; }
 #mcp-tools li:last-child { border-bottom: 0; }
+#mcp-client { display: grid; gap: 12px; margin: 0 0 16px; padding: 16px; border: 1px solid var(--border); border-radius: 6px; }
+#mcp-client p { margin: 0; }
+#mcp-client ol { margin: 0; padding-left: 20px; font-size: 14px; }
+#mcp-client ol li { display: list-item; padding: 4px 0; border-bottom: 0; }
+#mcp-client a { color: inherit; }
+#mcp-google { display: grid; gap: 8px; }
+#mcp-redirect { display: block; flex: 1; min-width: 200px; padding: 8px 12px; border-radius: 6px; background: var(--muted); line-height: 20px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -133,6 +143,33 @@ details[open] summary { margin: 0 0 16px; }
     </div>
   </form>
   <div class="row" id="mcp-presets" hidden></div>
+  <form id="mcp-client" autocomplete="off" data-guide="" hidden>
+    <p id="mcp-client-title"></p>
+    <p class="sub">${h("mcp_client_note")}</p>
+    <div id="mcp-google" hidden>
+      <ol>
+        <li>${h("mcp_google_open")} <a href="${GOOGLE_PERSONAL_MODE}" target="_blank" rel="noopener noreferrer">${h("mcp_google_link")}</a></li>
+        <li>${h("mcp_google_project")}</li>
+        <li>${h("mcp_google_redirect")}</li>
+        <li>${h("mcp_google_agent")}</li>
+        <li>${h("mcp_google_continue")}</li>
+        <li>${h("mcp_google_paste")}</li>
+      </ol>
+      <p class="sub">${h("mcp_google_note")}</p>
+    </div>
+    <p class="sub" id="mcp-client-scope" hidden></p>
+    <div class="field">
+      <span id="mcp-redirect-label">${h("mcp_client_redirect")}</span>
+      <div class="row"><code id="mcp-redirect" aria-labelledby="mcp-redirect-label"></code><button type="button" id="mcp-redirect-copy">${h("mcp_copy")}</button></div>
+    </div>
+    <div class="field"><label for="mcp-client-id">${h("mcp_client_id")}</label><input id="mcp-client-id" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" required></div>
+    <div class="field"><label for="mcp-client-secret">${h("mcp_client_secret")}</label><input id="mcp-client-secret" type="password" autocomplete="off" spellcheck="false" maxlength="512" required></div>
+    <p class="sub">${h("mcp_client_secret_note")}</p>
+    <div class="row">
+      <button type="submit" class="primary" id="mcp-client-connect">${h("mcp_client_connect")}</button>
+      <button type="button" id="mcp-client-cancel">${h("token_cancel")}</button>
+    </div>
+  </form>
   <form class="row" id="mcp-form" autocomplete="off">
     <input id="mcp-name" aria-label="${h("mcp_name")}" placeholder="${h("mcp_name_hint")}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required>
     <input id="mcp-url" type="url" aria-label="${h("mcp_url")}" placeholder="https://api.githubcopilot.com/mcp/" autocomplete="off" spellcheck="false" required>
@@ -446,17 +483,47 @@ async function loadTokens() {
 }
 const MCP_PRESETS = ${embed(PRESETS)};
 let mcpEditing = null;
-async function connectMcp(name, url, button) {
+async function connectMcp(name, url, button, client) {
   fail("mcp-error", "");
   button.disabled = true;
   $("mcp-state").textContent = t("mcp_connecting");
-  const r = await api("mcp/connect", json("POST", { name, url })).catch(() => null);
+  const r = await api("mcp/connect", json("POST", { name, url, ...client })).catch(() => null);
   const body = r ? await r.json().catch(() => ({})) : {};
-  if (r && r.ok && body.authorizeUrl) { location.href = body.authorizeUrl; return; }
+  if (r && r.ok && body.authorizeUrl) { $("mcp-client-secret").value = ""; location.href = body.authorizeUrl; return; }
   $("mcp-state").textContent = "";
   button.disabled = false;
+  if (!client && body.code === "mcp_oauth_no_registration") { askClient({ name, url, label: name }); return; }
   fail("mcp-error", body.error || t("failed", { status: r ? r.status : 0 }));
 }
+let mcpClientFor = null;
+const isGoogle = (url) => { try { const host = new URL(url).hostname; return host === "googleapis.com" || host.endsWith(".googleapis.com"); } catch { return false; } };
+function askClient(p) {
+  mcpClientFor = { name: p.name, url: p.url };
+  closeMcp();
+  $("mcp-client-title").textContent = t("mcp_connect_preset", { name: p.label });
+  $("mcp-client").dataset.server = p.name;
+  $("mcp-client").dataset.guide = isGoogle(p.url) ? "google" : "";
+  show("mcp-google", isGoogle(p.url));
+  $("mcp-client-scope").textContent = p.scope ? t("mcp_client_scope", { scope: p.scope.split("/").pop() }) : "";
+  show("mcp-client-scope", Boolean(p.scope));
+  $("mcp-redirect").textContent = location.origin + "/yonabe/oauth/callback";
+  $("mcp-client-id").value = ""; $("mcp-client-secret").value = "";
+  show("mcp-client", true);
+  $("mcp-client").scrollIntoView({ block: "nearest" });
+  $("mcp-client-id").focus();
+}
+const closeClient = () => { mcpClientFor = null; $("mcp-client-secret").value = ""; show("mcp-client", false); };
+$("mcp-client-cancel").onclick = closeClient;
+$("mcp-redirect-copy").onclick = async () => {
+  getSelection().selectAllChildren($("mcp-redirect"));
+  const done = await navigator.clipboard.writeText($("mcp-redirect").textContent).then(() => true, () => false);
+  $("mcp-state").textContent = done ? t("mcp_copied") : "";
+};
+$("mcp-client").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!mcpClientFor) return;
+  await connectMcp(mcpClientFor.name, mcpClientFor.url, $("mcp-client-connect"), { clientId: $("mcp-client-id").value, clientSecret: $("mcp-client-secret").value });
+};
 async function deleteMcp(name, button) {
   button.disabled = true;
   fail("mcp-error", "");
@@ -532,7 +599,7 @@ async function loadMcp() {
   $("mcp-presets").replaceChildren(...presets.map((p) => {
     const b = document.createElement("button");
     b.type = "button"; b.dataset.preset = p.name; b.textContent = t("mcp_connect_preset", { name: p.label });
-    b.onclick = () => connectMcp(p.name, p.url, b);
+    b.onclick = () => p.paste ? askClient(p) : connectMcp(p.name, p.url, b);
     return b;
   }));
   $("mcp-calls-list").replaceChildren(...(calls.length ? calls : [null]).map((k) => {

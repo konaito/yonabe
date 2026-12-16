@@ -1,6 +1,6 @@
 # コンテナのClaude Codeに外部のMCPを渡す
 
-`/yonabe`の画面で登録した外部のMCPのサーバを、コンテナのClaude Codeが使えるようにする。上流のトークンはコンテナに入れず、Workerが中継する。扱うのはStreamable HTTPのサーバで、固定のトークンで入るものと、OAuthでログインするものがある。OAuthは、クライアントが自分で登録できるサービスだけを扱う。Yonabeのrunを外へ出すMCP（`/api/mcp`、docs/06）とは別のものである。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
+`/yonabe`の画面で登録した外部のMCPのサーバを、コンテナのClaude Codeが使えるようにする。上流のトークンはコンテナに入れず、Workerが中継する。扱うのはStreamable HTTPのサーバで、固定のトークンで入るものと、OAuthでログインするものがある。OAuthは、クライアントが自分で登録できるサービスと、サービスの側で作ったクライアントのIDとsecretを貼るサービスを扱う。Yonabeのrunを外へ出すMCP（`/api/mcp`、docs/06）とは別のものである。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
 
 ## 流れ
 
@@ -34,8 +34,8 @@
 
 ### 流れ
 
-1. 画面の「Notion をつなぐ」を押すか、名前とURLを入れ、トークンを空にして「つなぐ」を押す
-2. DOが、サーバの文書からログインの先を探し、Yonabeを登録し、同意の画面のURLを作る（`lib/mcp-oauth.ts`）
+1. 画面の「Notion をつなぐ」を押すか、名前とURLを入れ、トークンを空にして「つなぐ」を押す。「Gmail をつなぐ」は、先にIDとsecretの欄を出す（下の「IDとsecretを貼るサービス」）
+2. DOが、サーバの文書からログインの先を探し、Yonabeを登録するか貼ったクライアントを使い、同意の画面のURLを作る（`lib/mcp-oauth.ts`）
 3. ブラウザがサービスの画面に移り、本人が許可する
 4. サービスが`https://<自分のホスト>/yonabe/oauth/callback`に戻す。この道はAccessのログインの内側にある
 5. DOがトークンを受け取り、道具の一覧を読み、保存する（`lib/mcp-sign-in.ts`）。ブラウザは`/yonabe`に移る
@@ -95,7 +95,7 @@
 - 消すと、先にYonabeから消し、そのあとサービスに取り消しを送る。取り消せなければ、サービスの設定で外すよう画面に出す
 - URLを変えたときと、固定のトークンに替えたときも、前のログインを取り消す。つなぎ直しでは取り消さず、前のログインはサービスの側で期限まで残る。前のトークンを取り消すと、同じクライアントの新しいログインまで消えるサービスがありうるためである（未確認）
 
-### 保存の形と、IDとsecretを貼るサービスの足し方
+### 保存の形
 
 登録（`mcpServer:<名前>`）の`auth`が`oauth`のとき、次の2つを持つ。
 
@@ -104,15 +104,49 @@
 | `signIn` | 暗号化しない値。状態、期限、認可サーバのURL、`resource`、scope |
 | `box` | 暗号化した値。クライアント（ID、secret、認証の方法、戻り先、出どころ）、access token、refresh token |
 
-Google Workspaceのように登録を受けないサービスは、いまは`mcp_oauth_no_registration`で断る。足すときに変えるのは次の所だけで、交換、更新、取り消しはそのまま使える。
-
-- `lib/mcp-oauth.ts`の`OAuthClient`の`from`に、貼ったクライアントを表す値を足す
-- `lib/mcp-sign-in.ts`の`clientFor`で、貼ったIDとsecretがあれば`register`を呼ばずに使う
-- `lib/mcp-oauth.ts`の`discover`が返す`scope`を、サービスごとに決めた値に替えられるようにする
-- Googleは、同意のURLに`access_type=offline`があるときだけrefresh tokenを返す。2回目からの許可でも受け取るには`prompt=consent`も要る（同じ文書で読んだ）。どちらも`authorizeUrl`に足す
-- 画面に、IDとsecretの欄を足す
+クライアントの出どころは、Yonabeが登録した`registered`と、画面に貼った`pasted`の2つである。
 
 トークンが無くても道具の一覧を返すサーバでも、OAuthではcodeの交換が通ったことでログインを確かめられる。
+
+### IDとsecretを貼るサービス
+
+Google Workspaceのように登録の口（`registration_endpoint`）が無いサービスでは、持ち主がサービスの側でOAuthのクライアントを作り、IDとsecretを画面に貼る。交換、更新、取り消しは、登録したクライアントと同じ道を通る。
+
+- 「つなぐ」を押して登録の口が無いと分かると、DOは`mcp_oauth_no_registration`を返す。画面はこのcodeを受けて、IDとsecretの欄と、クライアントに入れる戻り先のURLを出す。Gmailは初めから分かっているので、ボタンを押すと欄が出る
+- 貼った値は`/yonabe/api/mcp/connect`で受け、DOがそのままクライアントに使う（`lib/mcp-oauth.ts`の`pasted`）。ほかの値と同じく`box`に暗号化して置き、画面、API、ログ、コンテナに出さない
+- 認証の方法は、認可サーバが受けるなら`client_secret_basic`、受けなければ`client_secret_post`にする。secretがあるので`none`は選ばない
+- つなぎ直すときは、前に貼ったクライアントを使う。戻り先のURLが変わっても使い続ける。Yonabeは登録し直せないので、新しいURLはサービスの側で足してもらう
+- 交換で`invalid_client`が返ると、IDかsecretが違うと画面に出す。更新で`invalid_client`が返ると、保存したクライアントを捨てる。次に「つなぎ直す」を押すと欄が出るので、作り直したクライアントを貼る
+- 登録のURLが`lib/mcp-servers.ts`の`PRESETS`にあれば、そこに書いたscopeを求める。無ければ、今までどおり`401`の応答か保護リソースの文書の値を使う
+- 認可サーバごとに同意のURLへ足す値は、`lib/mcp-oauth.ts`の`AUTHORIZE_EXTRA`に置く。いまはGoogleの`access_type=offline`と`prompt=consent`だけである
+
+### Gmailについて調べたこと
+
+2026-12-17に、Googleの文書を読み、Gmailのメタデータと、トークン無しと偽のトークンでの応答を見た。Googleへのログインとクライアントの作成はしていない。
+
+| 項目 | 分かったこと | Yonabeの扱い |
+| --- | --- | --- |
+| URL | `/mcp/v1`は道具が30個、`/mcp/v1self`は25個。`/mcp/v1self`は、確認を求める仕組み（form elicitation）を持たないクライアントのための口で、`send_message`、`reply`、`forward`と、機微な印を付ける2個が無い（[Gmailの設定の文書](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)） | `/mcp/v1self`を使う |
+| 公開の状態 | Workspaceの設定の文書は、Gmailを一般提供のサーバに挙げている。プレビューの申し込みが要るのは、ClassroomとUniversal Searchだけである | 申し込みは要らない見込み。未確認 |
+| 有効にするAPI | Gmail APIとGmail MCP API（`gmailmcp.googleapis.com`）。Personal modeの設定の画面から作ると、どちらも有効になる | 持ち主の手順に書く |
+| クライアント | Personal modeで、種類はWeb applicationにする。「Use this client for an AI-powered agent」の印が要り、無いとトークンが断られる。Personal modeは審査が要らず、テストの7日の期限も無い。ログインできるのは、作ったアカウントだけである（[Personal mode](https://support.google.com/cloud/answer/15549945)） | 画面と持ち主の手順に書く |
+| 認可サーバ | 保護リソースの文書は`https://accounts.google.com/`を指す。認可サーバの文書には、登録の口が無い。取り消しの口（`https://oauth2.googleapis.com/revoke`）とS256があり、`iss`を付けると書いてある | 貼る形でつなぐ。`iss`は今までどおり比べる |
+| トークン無しの応答 | `initialize`は200で答える。偽のトークンでは、`tools/list`と`tools/call`が401になり、`error="invalid_token"`が付く | つないだ後に道具の一覧を読むことで、トークンを確かめられる |
+| scope | 保護リソースの文書は、送信と削除を含む20個を挙げる。読むだけの7個の道具（`search_threads`、`get_thread`、`get_message`、`list_labels`、`list_drafts`、`get_draft`、`list_filters`）は、どれも`gmail.readonly`で足りる（道具ごとの文書） | `gmail.readonly`だけを求める |
+| 読むだけの印 | 25個のうち、上の7個に`readOnlyHint: true`が付いている | はじめに許すのは7個 |
+| refresh token | Web applicationのクライアントは、`access_type=offline`のときだけrefresh tokenを返す。前に許したクライアントでは、`prompt=consent`が無いと返さないことがある。1つのクライアントで100個を超えると、古いものから使えなくなる。6か月使わないか、パスワードを変えると切れる（[OAuthの文書](https://developers.google.com/identity/protocols/oauth2/web-server)） | 同意のURLに2つとも付ける |
+| 更新 | 更新の応答に新しいrefresh tokenが入るかは、文書で確かめていない | 入っていればそれを使い、無ければ前のrefresh tokenを使い続ける。SDKの`refreshAuthorization`が、応答に無いときは前の値を残す |
+| 取り消し | `POST`で`token`を送る | RFC 7009の形で送る。`token_type_hint`とクライアントの認証も付く |
+
+### 確認を求める仕組み（elicitation）
+
+Googleのサーバは、方針によって、道具の呼び出しの途中で人に確認を求める（[文書](https://developers.google.com/workspace/guides/mcp-elicitation)）。共有する書き込み、外へ送る操作、ごみ箱に移す操作は、既定で確認が要る。読む道具でも、利用者か管理者の方針で確認が要ることがある。管理者の既定では、外の人が持つデータを読むことに確認が要る。
+
+確認を求められるのは、クライアントが要求ごとの`_meta`で確認に答えられると名乗ったときだけである。名乗らないと、確認が要る呼び出しは止まり、`-32021`（`MissingRequiredClientCapability`）のエラーが返る。`/mcp/v1self`の`search_threads`は、確認の要らない結果だけを返す。
+
+中継は、確認に答えられると名乗らない。`initialize`の`capabilities`は空にし、`tools/call`の`_meta`は`progressToken`だけを残す。確認に答えるための`requestState`と`inputResponses`も送らない。確認が要る呼び出しは、上流のエラーのままClaude Codeに返る（`test/mcp-gateway.test.ts`）。
+
+確認をコンテナに渡すと、コンテナの中のプロセスが人の代わりに答えられる。人に確認を求める画面を作るまでは、断る形のままにする。
 
 ## 中継
 
@@ -195,6 +229,23 @@ viteとDocker、偽の認可サーバ兼MCPのサーバ（`scripts/fake-oauth.ts
 
 道具を呼んだのはcurlで、Claude Codeからは呼んでいない。
 
+### IDとsecretを貼るサービス（手元）
+
+同じ台本で、Googleの形の偽物（`bun scripts/fake-oauth.ts <port> <証明書> <鍵> google`）を相手に試した（2026-12-17、1回）。登録の口が無く、先に作ったクライアントだけを受け、更新でrefresh tokenを替えず、取り消しの口が`/revoke`のものである。
+
+| 見たもの | 結果 |
+| --- | --- |
+| 「Gmail をつなぐ」を押す | Googleの手順と戻り先のURLの欄が出た。どこへも送らなかった |
+| 名前とURLを入れ、トークンを空にして「つなぐ」を押す | IDとsecretの欄が出て、Googleの手順は出なかった。登録は足されなかった |
+| IDとsecretを貼り、許可して戻る | 道具3個のうち、読むだけの2個が許された。偽物のクライアントは1個のままで、Yonabeは登録しなかった |
+| コンテナの中からcurlで道具を呼ぶ | 許した道具は答えが返った |
+| access tokenを1分空けて2回無効にする | 2回とも答えが返った。更新は2回で、同じrefresh tokenを使い、ログインは生きていた |
+| 貼ったsecretとトークンを探す（rootで全部のファイルと全プロセスの環境変数と引数、APIの応答とページ、viteのログ） | 0件 |
+| つなぎ直す | IDとsecretを聞かずにサービスの画面に移った。戻った後も呼べ、クライアントは増えなかった |
+| 消す | サービスの側のログインも取り消された |
+
+Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type=offline`と`prompt=consent`）は、発行者を`https://accounts.google.com`にした偽物で、`test/mcp-sign-in.test.ts`で見た。手元の名前の偽物では、Yonabeはこの2つを付けない。
+
 ### 本番
 
 本番のCloudflareで、同じGitHubのMCPと`gh auth token`の値で試した（2026-12-16の05:42から05:49 UTC、特に書いていないものは1回）。
@@ -232,3 +283,11 @@ viteとDocker、偽の認可サーバ兼MCPのサーバ（`scripts/fake-oauth.ts
 - Notionの道具に`readOnlyHint`が付いているか。付いていなければ、つないだ直後に許す道具は0個で、「道具を選ぶ」で選ぶ
 - NotionにつないだClaude Codeが、中継を通して道具を呼べること
 - Notion以外のサービスで、同じ形のままログインできるか
+- 本物のGmailでのログイン、道具の呼び出し、更新、取り消し。偽の認可サーバでは通った
+- Googleが、同意とトークンの要求に付けた`resource`を受けるか。文書には書いていない
+- Googleの戻りに、実際に`iss`が付くか。メタデータは付けると書いている。付かなければ`mcp_oauth_issuer_mismatch`で止まる
+- Googleの取り消しの口が、`token_type_hint`とクライアントの認証を付けた要求を受けるか
+- Googleが`-32021`のエラーを返すときのHTTPの番号。200ならエラーの文がそのままClaude Codeに届く。200でなければ、中継は「returned <番号>」とだけ返す
+- 個人のGmailで、`/mcp/v1self`の`search_threads`が、確認の要らない結果だけに絞ることで、どれだけ減るか
+- 「Use this client for an AI-powered agent」の印が無いクライアントで、Gmailが何を返すか。文書には「invalid token」で断るとだけある
+- Google Cloudのコンソールの画面の名前。英語の文書で読んだだけで、日本語の画面の名前は見ていない

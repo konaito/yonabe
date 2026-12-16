@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # OAuth でログインする MCP のサーバを、画面の「つなぐ」からコンテナの中の道具の呼び出しまで通す（docs/07-mcp-gateway.md）。
-# 認可サーバと MCP のサーバは scripts/fake-oauth.ts の偽物で、外のサービスには何も送らない。Claude の鍵は要らない
+# 認可サーバと MCP のサーバは scripts/fake-oauth.ts の偽物で、外のサービスには何も送らない。Claude の鍵は要らない。
+# 偽物は2つ動かす。Yonabe が自分を登録する Notion の形と、ID と secret を貼る Google の形である
 #
 #   scripts/mcp-oauth-check.sh [画像の置き場]
 #
@@ -15,15 +16,16 @@ NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{con
 WORK="$(mktemp -d)"
 SESSION="mcp-oauth-$$"
 free_port() { local p="$1"; while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; do p=$((p + 1)); done; echo "$p"; }
-VITE_PORT="$(free_port 5390)"; FAKE_PORT="$(free_port 5490)"
-URL="http://localhost:$VITE_PORT"; FAKE="https://mcp.127.0.0.1.nip.io:$FAKE_PORT"
+VITE_PORT="$(free_port 5390)"; FAKE_PORT="$(free_port 5490)"; GFAKE_PORT="$(free_port $((FAKE_PORT + 1)))"
+URL="http://localhost:$VITE_PORT"; FAKE="https://mcp.127.0.0.1.nip.io:$FAKE_PORT"; GFAKE="https://mcp.127.0.0.1.nip.io:$GFAKE_PORT"
 GW="https://mcp-gateway.internal/oauth-check"
-VITE_PID=""; FAKE_PID=""; STARTED=""
+VITE_PID=""; FAKE_PID=""; GFAKE_PID=""; STARTED=""
 
 ab() { AGENT_BROWSER_PROFILE="$WORK/profile" agent-browser --session "$SESSION" --ignore-https-errors --args "--lang=ja-JP,--accept-lang=ja-JP" "$@"; }
 js() { printf '%s' "$1" | ab eval --stdin | jq -r .; }
 api() { curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 fake() { if [ -n "${1:-}" ]; then curl -sS --cacert "$WORK/ca.pem" -X POST "$FAKE/control" --data-binary "$1"; else curl -sS --cacert "$WORK/ca.pem" "$FAKE/control"; fi; }
+gfake() { if [ -n "${1:-}" ]; then curl -sS --cacert "$WORK/ca.pem" -X POST "$GFAKE/control" --data-binary "$1"; else curl -sS --cacert "$WORK/ca.pem" "$GFAKE/control"; fi; }
 shot() { [ -z "$OUT" ] || ab screenshot "$OUT/$1.png" >/dev/null; }
 cleanup() {
   [ -z "$VITE_PID" ] || forget
@@ -34,6 +36,7 @@ cleanup() {
   ab close >/dev/null 2>&1 || true
   [ -z "$VITE_PID" ] || kill "$VITE_PID" 2>/dev/null || true
   [ -z "$FAKE_PID" ] || kill "$FAKE_PID" 2>/dev/null || true
+  [ -z "$GFAKE_PID" ] || kill "$GFAKE_PID" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -46,7 +49,7 @@ until_js() { # <式> [秒]
   echo "待っても成り立たない: $1（いまの URL: $(ab get url | cut -d'?' -f1)）" >&2; shot failed; exit 2
 }
 press() { js "document.querySelector('$1').click(); 'ok'" >/dev/null; }
-forget() { api DELETE mcp '{"name":"oauth-check"}' >/dev/null 2>&1 || true; }
+forget() { for n in oauth-check paste-check; do api DELETE mcp "{\"name\":\"$n\"}" >/dev/null 2>&1 || true; done; }
 server() { api GET mcp | jq -c --arg n "$1" '.servers[]|select(.name==$n)'; }
 
 # workerd は、認証局とサーバを1枚で兼ねた証明書を EkuError で断るので、分けて作る
@@ -57,9 +60,10 @@ printf 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:mcp.127.0.0.1.nip.io\nexte
   openssl x509 -req -in "$WORK/leaf.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" -CAcreateserial -days 2 -extfile "$WORK/leaf.cnf" -out "$WORK/cert.pem"
 } 2> "$WORK/openssl.log"
 bun scripts/fake-oauth.ts "$FAKE_PORT" "$WORK/cert.pem" "$WORK/key.pem" > "$WORK/fake.log" 2>&1 & FAKE_PID=$!
+bun scripts/fake-oauth.ts "$GFAKE_PORT" "$WORK/cert.pem" "$WORK/key.pem" google > "$WORK/gfake.log" 2>&1 & GFAKE_PID=$!
 NODE_EXTRA_CA_CERTS="$WORK/ca.pem" node_modules/.bin/vite --port "$VITE_PORT" --strictPort > "$WORK/vite.log" 2>&1 & VITE_PID=$!
 for i in $(seq 300); do api GET status 2>/dev/null | jq -e .phase >/dev/null 2>&1 && break; kill -0 "$VITE_PID" 2>/dev/null || { tail -20 "$WORK/vite.log" >&2; exit 2; }; sleep 2; done
-fake | jq -e .clients >/dev/null
+fake | jq -e .clients >/dev/null; gfake | jq -e .clients >/dev/null
 # 途中で止まった前の回の登録が残っていると、いまの偽物が知らないクライアントでつなぎ直そうとする
 forget; before="$(api GET mcp | jq -c '.servers|length')"
 
@@ -129,7 +133,42 @@ check "消すと、すぐ断る" "$(tool fake-search | grep -c 'no such MCP serv
 in_settings() { docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null || echo {}' | jq '.managedMcpServers // {} | has("oauth-check")'; }
 for _ in $(seq 10); do [ "$(in_settings)" = false ] && break; sleep 1; done
 check "コンテナの設定からも消える" "$(in_settings)" false
-check "Worker が vite に出したログに、トークンが無い" "$(grep -cF -f <(printf '%s\n' "$values") "$WORK/vite.log" || true)" 0
+
+echo "## 登録を受けないサービスに、ID と secret を貼ってつなぐ"
+GW2="https://mcp-gateway.internal/paste-check"
+tool2() { docker exec -i -u node "$C" curl -sS -m 60 -X POST "$GW2" -H 'content-type: application/json' --data-binary @- <<<"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{}}}" | jq -r '.result.content[0].text // .error.message'; }
+ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-presets button[data-preset=gmail]")'
+press '#mcp-presets button[data-preset=gmail]'; until_js '!document.getElementById("mcp-client").hidden'
+js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 7-gmail-panel
+check "Gmail のボタンは、Google の手順と戻り先の URL を出し、どこへも送らない" "$(js '(({dataset:d})=>[d.server,d.guide,document.getElementById("mcp-redirect").textContent,document.getElementById("mcp-google").hidden].join(" "))(document.getElementById("mcp-client"))') $(ab get url)" "gmail google $URL/yonabe/oauth/callback false $URL/yonabe"
+press '#mcp-client-cancel'
+js "document.getElementById('mcp-name').value='paste-check'; document.getElementById('mcp-url').value='$GFAKE/mcp'; 'ok'" >/dev/null
+press '#mcp-add'; until_js '!document.getElementById("mcp-client").hidden && document.getElementById("mcp-client").dataset.server === "paste-check"'; shot 8-paste-panel
+check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join(" ")') $(server paste-check)" " true "
+made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; CID="$(jq -r .id <<<"$made")"; CSECRET="$(jq -r .secret <<<"$made")"
+js "document.getElementById('mcp-client-id').value='$CID'; document.getElementById('mcp-client-secret').value='$CSECRET'; 'ok'" >/dev/null
+press '#mcp-client-connect'; until_js 'document.getElementById("allow")'; shot 9-paste-consent
+press '#allow'; until_js 'document.querySelector("#mcp-list li[data-server=paste-check]")'; sleep 1; shot 10-paste-connected
+check "貼った client でつながり、読むだけの道具だけが許される" "$(js '(({dataset:d})=>[d.auth,d.signIn,d.allowed,d.total].join(" "))(document.querySelector("#mcp-list li[data-server=paste-check]"))') $(gfake | jq -c '[.clients,.exchanges]')" "oauth ok 2 3 [1,1]"
+check "コンテナの中から、読むだけの道具を呼べる" "$(tool2 fake-search)" "found by fake-search"
+gfake '{"expireAccess":true}' >/dev/null; tool2 fake-search > "$WORK/paste-1"; renewed_at=$SECONDS
+gvalues="$(curl -sS --cacert "$WORK/ca.pem" "$GFAKE/control?values=1" | jq -r '.values[]')"
+check "探す値に、貼った secret が入っている" "$(grep -cxF "$CSECRET" <<<"$gvalues")" 1
+hits=""; while read -r v; do hits+="$(printf '%s\n' "$v" | scripts/container-scan.sh "$C")"; done <<<"$gvalues"
+check "貼った secret とトークンは、コンテナのファイルにもプロセスにも無い" "$hits" ""
+check "貼った secret とトークンは、API の応答とページにも無い" "$(grep -cF -f <(printf '%s\n' "$gvalues") <<<"$(api GET mcp)$(api GET status)$(curl -sS "$URL/yonabe")" || true)" 0
+# 更新したばかりのトークンが断られると、1分は更新しない。その1分を空けてから、もう1回切らす
+sleep $(( 61 - (SECONDS - renewed_at) > 0 ? 61 - (SECONDS - renewed_at) : 0 ))
+gfake '{"expireAccess":true}' >/dev/null; tool2 fake-search > "$WORK/paste-2"
+check "2回切れても、同じ refresh token で更新して答える" "$(cat "$WORK"/paste-* | sort | uniq -c | tr -s ' ') $(gfake | jq -c '[.refreshes,.grants[0].dead]')" " 2 found by fake-search [2,false]"
+press '#mcp-list li[data-server=paste-check] button[data-action=reconnect]'; until_js 'document.getElementById("allow")'
+check "つなぎ直すときは、ID と secret を聞かずにサービスの画面に移る" "$(ab get url | cut -d'?' -f1)" "$GFAKE/authorize"
+press '#allow'; until_js 'document.querySelector("#mcp-list li[data-server=paste-check][data-sign-in=ok]")'
+check "つなぎ直した後も呼べ、クライアントは増えない" "$(tool2 fake-search) $(gfake | jq .clients)" "found by fake-search 1"
+press '#mcp-list li[data-server=paste-check] button[data-action=delete]'; until_js '!document.querySelector("#mcp-list li[data-server=paste-check]")'
+check "消すと、サービスの側のログインを取り消す" "$(gfake | jq -c '[.revoked,.grants[-1].dead]')" '[1,true]'
+values+=$'\n'"$gvalues"
+check "Worker が vite に出したログに、トークンと貼った secret が無い" "$(grep -cF -f <(printf '%s\n' "$values") "$WORK/vite.log" || true)" 0
 check "Worker が vite に出したログに、code の付いた URL が無い" "$(grep -cE '[?&]code=' "$WORK/vite.log" || true)" 0
-[ -z "$OUT" ] || fake > "$OUT/fake-service.json"
+[ -z "$OUT" ] || { fake > "$OUT/fake-service.json"; gfake > "$OUT/fake-google-service.json"; }
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; exit 1; fi

@@ -143,6 +143,17 @@ test("initialize は、クライアントの機能を渡さず、上流の機能
   expect(r.json().id).toBe(0);
 });
 
+test("道具の呼び出しでも、確認を求める機能（elicitation）を上流に名乗らない。上流が断った -32021 は、そのままコンテナに返す", async () => {
+  const caps = { "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } }, progressToken: 3 };
+  await ask({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_me", arguments: {}, _meta: caps, requestState: "opaque", inputResponses: { a: { action: "accept" } } } });
+  expect(sent[0].body).toEqual({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_me", arguments: {}, _meta: { progressToken: 3 } } });
+  const refusal = { code: -32021, message: "Action could not be completed. This action requires user confirmation, which this client does not support.", data: { requiredCapabilities: { elicitation: { form: {} } } } };
+  reply = (m) => Response.json({ jsonrpc: "2.0", id: m!.id, error: refusal });
+  const r = await ask(call("get_me"));
+  expect([r.status, r.json().error]).toEqual([200, refusal]);
+  expect((await reg.view()).calls[0]).toMatchObject({ tool: "get_me", outcome: "error" });
+});
+
 test("tools/list を、JSON でも SSE でも許した道具だけにする", async () => {
   const listed = { tools: [...TOOLS.map((t) => ({ name: t.name, inputSchema: {} })), { name: "brand_new" }, "junk", null], nextCursor: "c2" };
   const list = { jsonrpc: "2.0", id: 3, method: "tools/list", params: { cursor: "c1" } };
