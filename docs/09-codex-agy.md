@@ -2,7 +2,7 @@
 
 Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity CLI（agy）を選べるようにした。ログインは、使う人が自分のコンテナの中で自分のアカウントで行い、止めて起こした後も残す。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
 
-本物のアカウントでログインし、ターンを動かし、止めて起こした後も続けて使えることは、まだ確かめていない。それが済むまで、使えるとは書かない。
+2026-12-17に、Cloudflareの上の持ち主の環境で、c494a69の版を本物のアカウントで確かめた。Codexとagyのどちらにもログインでき、1ターンずつ返事が来た。止めて起こした後も、入り直さずに前の会話の続きに返事が来た。t3の権限はfull accessで、どれも1回ずつである（「持ち主の環境で試した」の節）。
 
 ## 決めたこと
 
@@ -35,19 +35,23 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 ## ログインの手順
 
-### Codex（実際に試した。ログインの手前まで）
+### Codex（持ち主の環境で、本物のアカウントでログインした）
+
+持ち主の環境では、ChatGPTのアカウントで、次の手順3の端末からログインした。Providersに「Authenticated」と出た。
 
 1. ChatGPTのセキュリティの設定で、device codeでのログインを有効にする。workspaceのアカウントは、管理者がworkspaceの権限で有効にする（[Codexの認証の文書](https://developers.openai.com/codex/auth/)。手元で読んだときは、learn.chatgpt.comに転送された）
-2. t3の設定のProvidersで、Codexを有効にする
-3. 会話の画面の右上の「Toggle terminal drawer」で端末を開き、`codex login --device-auth`を入れてEnterを押す
+2. t3の設定のProvidersで、Codexを有効にする。有効にする前は「Not installed.」と「Install Codex」のボタンが出るが、ボタンは押さない。有効にすると「Installed.」に変わる
+3. Yonabeで開いたt3の会話の画面の右上の「Toggle terminal drawer」で端末を開き、`codex login --device-auth`を入れてEnterを押す。手元のパソコンの端末で打つと、手元のCodexがログインし、コンテナのCodexはログインしない。行の頭が`node@`の端末が、コンテナの中の端末である
 4. 端末に出たURL（`https://auth.openai.com/codex/device`）を自分のブラウザで開き、端末に出た一時コードを入れる。コードは15分で切れる
-5. t3の設定のProvidersで「Refresh provider status」を押し、Codexがログインした状態になったかを見る
+5. t3の設定のProvidersで「Refresh provider status」を押し、Codexに「Authenticated」と出るかを見る
 
-t3の設定のCodexの「Sign in」は使えない。出るのは「Open browser」と「Copy sign-in link」で、ブラウザでログインして戻ってくる形である。段1で試した同じ形のボタンは、戻り先が`http://127.0.0.1:1455/auth/callback`で、コンテナの中にしかないので戻れなかった。t3の最初の画面（Welcome）のサインインには「Other ways to sign in」の「Use a terminal」があり、同じ端末の形で進められた。Yonabeはt3を新しい会話の画面で開くので、手順には端末を書いた。
+有効にした後の画面は「Sign in from Codex's provider settings, or run `codex login`」と案内するが、t3の設定のCodexの「Sign in」は使えない。出るのは「Open browser」と「Copy sign-in link」で、ブラウザでログインして戻ってくる形である。段1で試した同じ形のボタンは、戻り先が`http://127.0.0.1:1455/auth/callback`で、コンテナの中にしかないので戻れなかった。t3の最初の画面（Welcome）のサインインには「Other ways to sign in」の「Use a terminal」があり、同じ端末の形で進められた。Yonabeはt3を新しい会話の画面で開くので、手順には端末を書いた。
 
-ログインの情報は`~/.codex/auth.json`に置かれる。Codexの文書によると、`cli_auth_credentials_store`が`file`なら`auth.json`に、`keyring`ならOSの置き場に置き、`auto`は置き場が無ければ`auth.json`に置く。コンテナにはキーリングが無い。本物のログインで、`auth.json`ができることは確かめていない。
+ログインの情報は`~/.codex/auth.json`に置かれる。Codexの文書によると、`cli_auth_credentials_store`が`file`なら`auth.json`に、`keyring`ならOSの置き場に置き、`auto`は置き場が無ければ`auth.json`に置く。コンテナにはキーリングが無い。持ち主の環境で、本物のアカウントでログインした後は、ログインの情報が`~/.codex/auth.json`にあり、権限は600だった。
 
-### agy（実際に試した。ログインの手前まで）
+### agy（持ち主の環境で、本物のアカウントでログインした）
+
+持ち主の環境では、Providersの「Sign in」からGoogleのアカウントでログインし、Providersに「Authenticated」と出た。次の手順3から5の画面の文言は、手元のDockerでログインの手前まで進めたときに見たものである。
 
 1. t3の設定のProvidersで、Antigravityを有効にし、一覧のAntigravityを選ぶ
 2. Accountの「Sign in」を押す
@@ -61,15 +65,17 @@ t3は`agy acp --gemini-dir ~/.t3/userdata/providers/antigravity/<id> --app-data-
 
 端末の`agy login --no-browser`は使わない。t3が使う置き場の外にログインを書く見込みのためである。agyの中の文字列`invalid token store config (product=%q, appDataDir=%q)`から、トークンの置き場は`--app-data-dir`で決まると読んだ。
 
-### agyのトークンの置き場（ソースで読んだ。未確認）
+### agyのトークンの置き場
 
-agyの公式の文書には、OSのキーリングに置くとだけ書いてある。ファイルに置く形は書いていない。t3 0.1.16は、agyに次の環境変数を渡す。
+持ち主の環境で、本物のアカウントでログインした後は、トークンが`~/.t3/userdata/providers/antigravity/<id>/antigravity-acp/antigravity-oauth-token`にあり、権限は600だった。同じ`antigravity-acp/`の下には`cache/acp-auth-state.json`（600）もあった。`antigravity-acp`は、t3がagyに渡す`--app-data-dir`の値である。
+
+なぜファイルに置かれるかは、次のとおりソースで読んだ。確かめてはいない。agyの公式の文書には、OSのキーリングに置くとだけ書いてある。ファイルに置く形は書いていない。t3 0.1.16は、agyに次の環境変数を渡す。
 
 - `AGY_ACP_FORCE_FILE_STORAGE=1`
 - `SSH_CONNECTION`（SSHの上で動いていると思わせ、キーリングを使わせない）
 - `GEMINI_HOME`（`~/.t3/userdata/providers/antigravity/<id>`）
 
-agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（画面の無い機械とコンテナ）ではキーリングを使わない、と書いてある。このため、ログインは`GEMINI_HOME`の下のファイルに置かれる見込みである。ファイルの名前は、本物のログインをしていないので分からない。straceで確かめようとしたが、この試験の機械はamd64をエミュレートしていて、システムコールを読めなかった。
+agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（画面の無い機械とコンテナ）ではキーリングを使わない、と書いてある。このため、ログインは`GEMINI_HOME`の下のファイルに置かれる見込みだった。持ち主の環境で見た置き場は、この見込みと合う。どの環境変数が効いたかは確かめていない。straceで確かめようとしたが、手元の試験の機械はamd64をエミュレートしていて、システムコールを読めなかった。
 
 ## イメージに焼く理由
 
@@ -86,7 +92,7 @@ agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（�
 | 開いて30秒後の`~/.codex` | 無し | 12KB（5回とも） | 111MB（5回のうち1回は取得の途中の14MB） |
 | 動いたままの保存の大きさ | 110,824バイト | 110,057バイト | 229,976バイト |
 
-開くまでの時間とRSSの差は、どちらもばらつきの中にある。この機械の混み具合では、差があるとは言えない。有効のままだとCodexがpluginsの写しを取り、`~/.codex`が111MBになる。写しは退避から外すので、保存は約12万バイト増えるだけである。
+開くまでの時間とRSSの差は、どちらもばらつきの中にある。この機械の混み具合では、差があるとは言えない。有効のままだとCodexがpluginsの写しを取り、`~/.codex`が111MBになる。写しは退避から外すので、保存は約12万バイト増えるだけである。これはログインしていない手元の値である。持ち主の環境では、本物のログインと1ターンの後に、退避から外していない`~/.codex/plugins/cache`があった（「退避」の節）。
 
 ### イメージの大きさ（実際に試した。各1回）
 
@@ -95,7 +101,16 @@ agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（�
 | 展開した大きさ（`docker image inspect`） | 1,253,474,217バイト | 2,036,153,798バイト | +782,679,581バイト |
 | `docker save`を`gzip -6`で縮めた大きさ | 495,629,769バイト | 788,152,744バイト | +292,522,975バイト |
 
-Cloudflareでイメージを引く時間は測っていない。standard-1のディスクは8GBである。イメージがこのディスクに数えられるかは確かめていない。数えられるとすると、8GBのうち約2.0GBを使う。
+Cloudflareでイメージを引く時間そのものは測っていない。持ち主の環境で、画面の「起動して開く」を押してからt3の画面が描かれるまでを測った（`scripts/cloud.sh`の`start`が出す`openSeconds`）。
+
+| 起動 | CodexとAntigravity | 時間 |
+| --- | --- | --- |
+| 前の版 | - | 32.4秒 |
+| この版をデプロイした直後の最初の起動。ログインの前 | オフ | 58.2秒 |
+| この版の2回目の起動。ログインの前 | オフ | 22.0秒 |
+| ログインと1ターンの後に、止めて起こした起動 | オン | 20.5秒 |
+
+どれも1回ずつなので、版やオンとオフで差があるとは言えない。最初の起動が長かった理由は分からない。standard-1のディスクは8GBである。イメージがこのディスクに数えられるかは確かめていない。数えられるとすると、8GBのうち約2.0GBを使う。
 
 ### 画面から入れ、退避に入れない形との比べ
 
@@ -120,7 +135,11 @@ Cloudflareでイメージを引く時間は測っていない。standard-1のデ
 | `.tmp`、`tmp` | Codexが起動のたびに取り直すpluginsの写し。約110MB |
 | `log`、`logs_*` | Codexのログ |
 
-残るのは、`auth.json`、`config.toml`、会話（`sessions/`）、SQLite（`state_5.sqlite`など）である。動いたままの保存では、CodexのSQLiteを、t3のDBと同じく一貫した写しで取る（Codexが開いたまま書いていても、途中の状態にならない）。
+残るのは、`auth.json`、`config.toml`、会話（`sessions/`）、SQLite（`state_5.sqlite`など）と、`plugins/cache`である。
+
+手元のDockerで偽のログインで試したときは、`plugins/cache`ができなかったので気付かなかった。外している`.tmp`の下のpluginsの写しとは別のディレクトリである。持ち主の環境で本物のアカウントでログインし、1ターン動かした後には、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。増えた分の多くは`plugins/cache`だと考えられるが、外した形とは比べていない。中身と、外してよいかは、別のissueで決める（#13）。
+
+動いたままの保存では、CodexのSQLiteを、t3のDBと同じく一貫した写しで取る（Codexが開いたまま書いていても、途中の状態にならない）。
 
 agyのログインと会話は、`~/.t3/userdata/providers/antigravity/`の下にあるので、前から退避に入る。
 
@@ -167,8 +186,10 @@ OpenAIとGoogleへの通信は中継を通らず、コンテナからそのま�
 
 - `codex login --device-auth`は、URLと一時コードを出した
 - Codexを有効にすると、Codexは`github.com`の`openai/plugins`をgitで取り、`~/.codex/.tmp/plugins`が111MBになった。Workerのログに`egress refused:`は0行だった
-- pluginsの写しは退避から外すので、Codexを有効にした人の起動のたびに取り直す。gitの要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。要求の数は数えていない。公開のrepoなので、gitはGitHubの目印を送らない見込みである。確かめていない
-- agyがモデルを呼ぶ通信（`cloudcode-pa.googleapis.com`など）は、ログインしていないので流していない
+- `.tmp`の下のpluginsの写しは退避から外すので、Codexを有効にした人の起動のたびに取り直す。gitの要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。要求の数は数えていない。公開のrepoなので、gitはGitHubの目印を送らない見込みである。確かめていない
+- 手元では、agyがモデルを呼ぶ通信（`cloudcode-pa.googleapis.com`など）は、ログインしていないので流していない
+
+持ち主の環境では、CodexとagyのターンにOpenAIとGoogleのモデルから返事が来た（「持ち主の環境で試した」の節）。本番で通信がどの道を通ったか、証明書の発行者、Workerのログの`egress refused:`は見ていない。
 
 ## 歯止め
 
@@ -220,6 +241,8 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 
 Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は、どちらも`node`の持ち物の600だった。コンテナの中のプロセスは全部`node`で動くので、Claude Code、Codex、agyのどれからも読める。runのスレッドのClaude Codeと同じ形の入力を`guard.sh`に流すと、2つのファイルの`Read`と`cat`は止まらなかった。信用できないissueを読むrunのClaude Codeからも、読んで外へ送れる。
 
+持ち主の環境の本物のログインのファイルも、権限は600だった。どの利用者の持ち物かは見ていない。
+
 ### 足していない歯止め（案）
 
 - `guard.mjs`の読ませない場所に、`~/.codex/auth.json`と`~/.t3/userdata/providers/`を足す。Claude Codeのrunがそのまま読む道は減る。コマンドを見るだけなので、回り道は残る
@@ -235,6 +258,21 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 ## 確かめたこと
 
 ### 実際に試した
+
+#### 持ち主の環境で試した
+
+2026-12-17に、Cloudflareの上の持ち主の環境で、c494a69の版を画面から試した。どれも1回ずつで、t3の権限はfull accessである。
+
+- 持ち主が、会話の画面の端末の`codex login --device-auth`で、ChatGPTのアカウントにログインした。Providersの「Sign in」で、Googleのアカウントからagyにログインした。Providersは、どちらも「Authenticated」になった
+- 新しい会話で、Codex（GPT-6-Luna）とAntigravity（Gemini 4 Hydrogen）に短い文を1ターンずつ送り、返事が来た
+- 「保存して止める」の後に「起動して開く」で起こし直すと、どちらも入り直さずに「Authenticated」のままだった。前の会話の続きに送った文にも、返事が来た
+- ログインの情報は、`~/.codex/auth.json`と、`~/.t3/userdata/providers/antigravity/<id>/antigravity-acp/antigravity-oauth-token`にあった。同じ`antigravity-acp/`の下に`cache/acp-auth-state.json`もあった。どれも権限は600だった
+- Codexにログインした直後に、ターンの終わりを待たずに動いたままの保存が1回走った。記録にきっかけの名前は出ない。ログインのファイルの変化がきっかけと考えられる
+- ログインと1ターンの後、退避は約72MBから約103MBに増えた。`~/.codex/plugins/cache`が46MBあり、退避から外れていない（「退避」の節）
+- 起動して画面が開くまでの時間（「イメージの大きさ」の節の表）
+- Codexを有効にする前の画面には「Not installed.」と「Install Codex」が出て、有効にすると「Installed.」に変わった。有効にした後は「Sign in from Codex's provider settings, or run `codex login`」と出た
+
+#### 手元のDockerで試した
 
 手元のDocker（linux/amd64のエミュレート、t3 0.1.16）で、2026-12-16に試した。本物のアカウントでは、どれもログインしていない。
 
@@ -263,11 +301,14 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 ### 未確認
 
-- 本物のアカウントでのログイン、ターン、止めて起こした後に続けて使えること
-- 本物のログインで、Codexの`auth.json`と、agyのトークンのファイルが、上に書いた場所にできること。agyのトークンのファイルの名前と権限
+- t3の権限がfull access以外の会話で、Codexとagyを動かすこと。本物のアカウントで試したのは、full accessの会話の1ターンずつと、止めて起こした後の1回だけである
+- 持ち主の環境で、ChatGPTのセキュリティの設定の操作（「ログインの手順」のCodexの1）が要ったか
 - Codexが`auth.json`をどのくらいの間隔で書き換えるか。agyのトークンの更新で、refresh tokenが替わるか
+- Codexにログインした直後の保存のきっかけ。記録にきっかけの名前が出ない
+- この版をデプロイした直後の最初の起動が、58.2秒と長かった理由
+- `~/.codex/plugins/cache`の中身と、退避から外してよいか（#13）
 - agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
-- Cloudflareの上での動き。イメージを引く時間、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
+- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
 - 本物のGitHubでの`pull_request_merge`
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
 - t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである

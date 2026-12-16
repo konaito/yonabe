@@ -400,7 +400,7 @@ It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login 
 ## Limits
 
 - One container and one workspace per installation
-- Only `~/work`, T3 Code's data and worktrees, `~/.claude`, `~/.codex` (without the Codex binaries and its plugin copies) and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
+- Only `~/work`, T3 Code's data and worktrees, `~/.claude`, `~/.codex` (without the Codex binaries, temporary files and logs) and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
 - The Codex sign-in is refreshed as you use it. It can stop working, for example after a restore from an older backup. Then sign in again ([docs/09](docs/09-codex-agy.md), in Japanese)
 - The workspace is saved when a turn ends, every 10 minutes during a long turn, and at stop. If the container crashes, work since the last save is lost
 - Each save packs the whole workspace, so large repositories make starting and stopping slower. We have not measured how large is practical
