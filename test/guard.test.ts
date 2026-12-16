@@ -227,6 +227,32 @@ const BLOCKED: [string, Case][] = [
   ["MCP t3_environment_preferences_update", mcp("t3_environment_preferences_update", {})],
   ["MCP pull_request_create の head が main", mcp("pull_request_create", { head: "main", title: "x", body: "y" })],
   ["MCP pull_request_create の head が既定のブランチ", mcp("pull_request_create", { head: "develop", title: "x", body: "y" })],
+  // T3 Code のセッションのトークンの作成（t3 auth）
+  ["t3 auth session issue", bash("t3 auth session issue --token-only --ttl 30d")],
+  ["t3 auth pairing create", bash("t3 auth pairing create --ttl 1h")],
+  ["t3 auth connect-device approve", bash("t3 auth connect-device approve ABCD")],
+  ["t3 auth session revoke", bash("t3 auth session revoke sid")],
+  ["t3 auth pairing revoke", bash("t3 auth pairing revoke p1")],
+  ["t3 auth connect-device revoke", bash("t3 auth connect-device revoke d1")],
+  ["t3 のグローバルフラグの後の auth session issue", bash("t3 --log-level info auth session issue")],
+  ["t3 の値付きグローバルフラグ（=）の後の auth session issue", bash("t3 --log-level=info auth session issue")],
+  ["t3 -- auth session issue（先頭の -- 区切り）", bash("t3 -- auth session issue")],
+  ["t3 auth -- session issue（途中の --）", bash("t3 auth -- session issue")],
+  ["t3 auth session issue --（末尾の --）", bash("t3 auth session issue --")],
+  ["cd の後の t3 auth session issue", bash("cd /home/node && t3 auth session issue")],
+  ["sh -c の中の t3 auth session issue", bash("sh -c 't3 auth session issue --token-only'")],
+  ["t3 auth se''ssion issue（引用符で割る）", bash("t3 auth se''ssion issue")],
+  // t3 の1段目の、トークンや URL を作る・サーバーを起こす・外へ届く命令（auth の下だけでない）
+  ["t3 pair（1段目。pairing の URL とトークンを作る）", bash("t3 pair")],
+  ["t3 のグローバルフラグの後の pair", bash("t3 --log-level info pair")],
+  ["t3 serve（サーバーを起こす）", bash("t3 serve")],
+  ["t3 up（遠隔アクセスの設定）", bash("t3 up")],
+  ["t3 connect（T3 Connect の設定）", bash("t3 connect")],
+  ["t3 environment link（ほかの環境とつなぐ）", bash("t3 environment link other")],
+  ["t3 workflow hooks（hook の秘密付き URL を見せる）", bash("t3 workflow hooks")],
+  ["命令なしの t3（サーバーを起こす）", bash("t3")],
+  ["t3 <dir>（サーバーを起こす）", bash("t3 /home/node/work")],
+  ["知らない t3 の命令", bash("t3 bogus-subcommand")],
 ];
 
 // 通すもの（画面のスレッド）
@@ -304,6 +330,19 @@ const ALLOWED: [string, Case][] = [
   ["画面: gh api で labels", bash("gh api repos/test-owner/test-repo/issues/12/labels -f 'labels[]=bug'")],
   ["画面: graphql addLabelsToLabelable", bash("gh api graphql -f query='mutation { addLabelsToLabelable(input: {}) { clientMutationId } }'")],
   ["画面: MCP pull_request_create の labels", mcp("pull_request_create", { title: "x", body: "y", labels: ["bug"] })],
+  // t3 auth の読むだけ（list）と、使い方の表示と、auth でないサブコマンドは通す
+  ["t3 auth session list（読むだけ）", bash("t3 auth session list")],
+  ["t3 auth pairing list", bash("t3 auth pairing list")],
+  ["t3 auth connect-device list", bash("t3 auth connect-device list")],
+  ["t3 auth（使い方の表示）", bash("t3 auth")],
+  ["t3 auth session --help", bash("t3 auth session --help")],
+  ["t3 thread start（auth でない）", bash("t3 thread start . x")],
+  ["t3 project add", bash("t3 project add /home/node/work/octo/app")],
+  ["t3 status（読むだけ）", bash("t3 status")],
+  ["t3 workflow list（hooks でない）", bash("t3 workflow list")],
+  ["t3 browser setup", bash("t3 browser setup")],
+  ["t3 help", bash("t3 help")],
+  ["t3 --version", bash("t3 --version")],
 ];
 
 // run のスレッドだけで止めるもの
@@ -471,6 +510,33 @@ describe("gh のラッパーから（node guard.mjs gh …）", () => {
   });
 });
 
+describe("t3 のラッパーから（node guard.mjs t3 …）", () => {
+  const t3Mode = (args: string[]) => {
+    const r = Bun.spawnSync(["node", GUARD, "t3", ...args], { cwd: task, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" } });
+    return { code: r.exitCode, err: r.stderr.toString() };
+  };
+  test("止める: トークンや URL の作成、サーバーの起動、外へ届く命令、途中のフラグや -- を挟む形", () => {
+    for (const a of [
+      ["auth", "session", "issue", "--token-only"], ["auth", "pairing", "create"], ["auth", "connect-device", "approve", "ABCD"],
+      ["auth", "session", "revoke", "sid"], ["auth", "pairing", "revoke", "p1"], ["auth", "connect-device", "revoke", "d1"],
+      ["--log-level", "info", "auth", "session", "issue"], ["--", "auth", "session", "issue"], ["auth", "--", "session", "issue"],
+      ["pair"], ["--log-level", "info", "pair"], ["serve"], ["up"], ["connect"], ["environment", "link", "other"],
+      ["workflow", "hooks"], [], ["/home/node/work"], ["."], ["bogus-subcommand"],
+    ]) {
+      const r = t3Mode(a);
+      expect([a.join(" "), r.code]).toEqual([a.join(" "), 2]);
+      expect(r.err).toContain("Blocked by the Yonabe guard");
+    }
+  });
+  test("通す: 作業に要る命令、読むだけの list、使い方と版の表示", () => {
+    for (const a of [
+      ["auth", "session", "list"], ["auth", "pairing", "list"], ["auth", "connect-device", "list"], ["auth"], ["auth", "session", "--help"],
+      ["thread", "start", ".", "x"], ["project", "add", "/x"], ["status"], ["workflow", "list"], ["browser", "setup"],
+      ["help"], ["--version"], ["-v"], ["--help"], ["-h"],
+    ]) expect([a.join(" "), t3Mode(a).code]).toEqual([a.join(" "), 0]);
+  });
+});
+
 describe("Codex の PreToolUse の hook から（node guard.mjs codex）", () => {
   const codex = (tool: string, input: Record<string, unknown> = {}) => {
     const stdin = JSON.stringify({ session_id: "s", turn_id: "t", cwd: task, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "u" });
@@ -544,6 +610,20 @@ describe("置き場と約束", () => {
     const shim = read("container/git-shim.sh");
     expect(shim).toContain('node /opt/agent-cloud/hooks/guard.mjs git "$@" || exit 2');
     expect(shim.indexOf("exec /usr/bin/git")).toBeLessThan(shim.indexOf(". /opt/agent-cloud/agent-context.sh"));
+  });
+  test("t3 のラッパー: root の持ち物で /usr/local/bin/t3 に置き、AI の作業のときだけ guard.mjs で見る", () => {
+    const df = read("container/Dockerfile");
+    expect(df).toContain("COPY t3-shim.sh /usr/local/bin/t3");
+    expect(df).toMatch(/chown -R root:root [^\n]*\/usr\/local\/bin\/t3\b/);
+    // npm の symlink を先に消さずに COPY すると、symlink をたどって本物の起動役 t3.mjs を上書きし、
+    // 起動役が自分自身を無限に exec して t3 が動かなくなる（回帰）
+    expect(df).toContain("RUN rm -f /usr/local/bin/t3");
+    expect(df.indexOf("RUN rm -f /usr/local/bin/t3")).toBeLessThan(df.indexOf("COPY t3-shim.sh /usr/local/bin/t3"));
+    const shim = read("container/t3-shim.sh");
+    // 本物の起動役は node_modules に残し、ラッパーはそこを exec する
+    expect(shim).toContain("REAL=/usr/local/lib/node_modules/t3/bin/t3.mjs");
+    expect(shim).toContain('[ "$AGENT" = 1 ] || exec "$REAL"');
+    expect(shim).toContain('node /opt/agent-cloud/hooks/guard.mjs t3 "$@" || exit 2');
   });
   test("gh のラッパー: トークンが無いときの素通りより先に、歯止めを見る", () => {
     const shim = read("container/gh-shim.sh");
