@@ -385,10 +385,12 @@ boundingは空にしない。boundingだけを空にした形では、setuidの�
 | Workerが流すexecの環境変数を読む | できた | できない |
 | CodexのAutoのサンドボックス | 起動しない | 起動する（docs/09） |
 | `npm install -g` | `/usr/local`に入った | `~/.npm-global`に入る |
+| t3の設定の「Update」でClaude Codeの版を上げる | 上がった | できない |
 | `apt-get install` | uid 0になれば通った | できない |
 | 1024より小さいポートで待つ | できた | できない |
 
-- `npm install -g`の入れ先は、`/usr/local/etc/npmrc`で決める。`~/.npm-global/bin`はPATHの最後に足すので、同じ名前の道具を入れても、`gh`と`git`のラッパー、`claude`、`codex`、`agy`が先に見つかる。前と同じく、止めると消える
+- `npm install -g`の入れ先は、`/usr/local/etc/npmrc`で決める。`~/.npm-global/bin`は、PATHの`/usr/local/bin`と`/usr/bin`より後ろに入るので、同じ名前の道具を入れても、`gh`と`git`のラッパー、`claude`、`codex`、`agy`が先に見つかる。前と同じく、止めると消える
+- t3の「Update」は`npm install --global --prefix /usr/local`を流すので、`npmrc`の入れ先を使わない。rootの持ち物を書き換えられず、`Provider update failed`と出る。`/usr/local`は退避に入らないので、直す前に上げた版も、止めると元に戻る。Claude Codeの版は`container/Dockerfile`で上げる。Codexもnpmで入れてあるので、同じく通らない見込みである。t3の中身を読んだだけで、Codexでは流していない
 - Workerのexecが作るファイルは、どちらの形でも`node`の持ち物になる。保存、復元、停止、起こし直しは通った（`scripts/state-roundtrip.sh`）
 
 残る道がある。Workerのexecはcapabilityを持ったまま動き、会話から書き換えられるファイルを読む。そのため、会話の側から、execを通してrootの持ち物を書き換えられる。手元で1回通った。execの側からもcapabilityを外して直す予定である。

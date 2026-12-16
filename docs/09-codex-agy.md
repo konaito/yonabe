@@ -24,7 +24,7 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 | Codex | 0.178.0 | npmの`@openai/codex`。`/usr/local/bin/codex` | npmの版。ビルドの時に`codex --version`を照らす |
 | agy | 1.5.32 | `/opt/antigravity-cli/antigravity`。`/usr/local/bin/agy`から指す | Googleの配布のmanifest（`antigravity-cli-auto-updater`の`manifests/linux_amd64.json`）が示すURLとsha512。ビルドの時に`agy --version`を照らす |
 
-どちらもrootの持ち物である。版を上げるときは`container/Dockerfile`を直す。t3の設定の「Update」で入れる新しい版は`$HOME`の下に入り、退避に入らない。止めて起こした後にどの版が動くかは、確かめていない。
+どちらもrootの持ち物である。版を上げるときは`container/Dockerfile`を直す。t3の設定の「Update」で入れる新しい版は`$HOME`の下に入り、退避に入らない。イメージに焼いたCodexは、#24の後は「Update」で上げられない見込みである（docs/03の「T3 Codeからcapabilityを外す」）。止めて起こした後にどの版が動くかは、確かめていない。
 
 ## t3の画面から入れたときの置き場（実際に試した）
 
