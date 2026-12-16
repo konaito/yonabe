@@ -296,7 +296,7 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - ログインを読ませない検査は、Claude Codeの道具だけに付く。Codexとagyは、コマンドで互いのログインを読める。Claude Codeでも、`f=auth; cat ~/.codex/$f.json`のように語を変数に分けると、`guard.mjs`は止めなかった（手元のnodeで入力の形を流した）
 - t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。`git`のラッパーも同じ見分けを使う。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。サンドボックスの中での見分けは、確かめていない
   - Cloudflareの上では、Autoの会話でサンドボックスが起動せず、コマンドが1つも動かなかった。Supervisedの会話で承認したコマンドは、サンドボックスの外で動き、歯止めが付いた（「持ち主の環境で、権限を変えて試した」の節）
-  - Autoで起動しないのは、プロセスが持つcapabilityのためと考えられる。Codexに入っているbubblewrapは、root以外の利用者のプロセスにcapabilityがあると、同じエラーを出して終わり（`codex-rs/vendor/bubblewrap/bubblewrap.c`の`acquire_privs`。手元のDockerでも同じになった）、Cloudflareのコンテナでは全プロセスがrootと同じcapabilityを持つ（docs/03の「コンテナの外に置く」）
+  - Autoで起動しないのは、プロセスが持つcapabilityのためと考えられる。Codexに入っているbubblewrapは、root以外の利用者のプロセスにcapabilityがあると、`Unexpected capabilities but not setuid`と出して終わる（`codex-rs/vendor/bubblewrap/bubblewrap.c`の`acquire_privs`。手元のDockerで`node`のプロセスにcapabilityを1つ付けると、この文が出た）。Cloudflareのコンテナでは、全プロセスがrootと同じcapabilityを持つ（docs/03の「コンテナの外に置く」）
 
 ### 入口で目印の環境変数を付ける形（比べた。入れていない）
 
