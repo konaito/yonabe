@@ -22,6 +22,7 @@ import {
   parseRunRequest,
   publicRun,
   resetAtOf,
+  retryAfterSeconds,
   RETRY,
   retryDelay,
   runFileBody,
@@ -105,6 +106,9 @@ test("リセットの時刻を読む。読めなければ null", () => {
   expect(resetAtOf("rate limited, resets at 2026-12-16T05:00:00Z", now)).toBe(Date.UTC(2026, 11, 16, 5));
   expect(resetAtOf("429 retry-after: 30", now)).toBe(now + 30_000);
   expect(resetAtOf("You've hit your limit", now)).toBeNull();
+});
+test("Retry-After は秒に切り上げ、1より小さくしない", () => {
+  for (const [ms, seconds] of [[60_000, 60], [60_001, 61], [999, 1], [0, 1], [-5_000, 1]]) expect(retryAfterSeconds(now + ms, now)).toBe(seconds);
 });
 test("失敗の文に入ったトークンは出さない", () => {
   expect(JSON.stringify(classifyFailure("bad key sk-ant-api03-SECRETSECRETSECRET", now).message)).not.toContain("SECRETSECRET");

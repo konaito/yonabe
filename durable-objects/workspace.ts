@@ -92,6 +92,7 @@ import {
   newRunId,
   nextStep,
   pickNext,
+  retryAfterSeconds,
   retryDelay,
   runFileBody,
   runFileName,
@@ -136,7 +137,7 @@ const PR_REFRESH_MAX = 20;
 const SYNC_READS = 30;
 const PRUNE_PER_TICK = 3;
 type ClaudeHold = { until: number; message: Text };
-export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text };
+export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
 class WorkspaceObject extends DurableObject<Env> {
   private readonly life = new Lifecycle(this.ctx, this.env, container, {
@@ -1104,7 +1105,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { status: 429, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
     if ((await this.session())?.phase === "stopping") return { status: 503, error: msg("container_stopping") };
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
-    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }) };
+    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }), retryAfter: retryAfterSeconds(hold.until, now) };
     return null;
   }
 

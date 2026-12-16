@@ -34,10 +34,12 @@ curl -X POST https://<host>/api/runs \
 | 404 | issue か PR が無い、トークンで読めない。PR を出したセッションが見つからない |
 | 409 | 閉じた issue、アーカイブされた repo、同じ issue の run が動いている（動いている run を一緒に返す）。text を省いたのに、PR に直すことが無い |
 | 422 | issue に PR の番号を送った、fork の PR、その owner の GitHub のトークンが無い |
-| 429 | 月の時間の上限、Claude の利用上限で待っている、順番待ちが20件 |
+| 429 | 月の時間の上限、Claude の利用上限で待っている、順番待ちが20件。利用上限のときだけ `Retry-After` が付く |
 | 503 | 設定の `disabled`、コンテナを止めている途中 |
 
 断るときの本文は `{"error":"…","code":"run_exists"}` の形になる。`code` は機械が読む名前で、変えない。`error` は人が読む文で、`Accept-Language` の一番の言語が日本語なら日本語、ほかは英語で返す。失敗した run の `error` も同じで、`kind` と `message` に `code` が付く（`code` を付ける前の版で作った run では、`code` が null で、`message` は日本語のまま）。文と `code` の一覧は `lib/messages.ts` にある。
+
+Claude の利用上限で断る429には、受け付けを再開するまでの秒数を `Retry-After` に入れる。`POST /api/runs` と `POST /api/runs/:id/messages` の両方に付く。時刻は、失敗の文から読めたリセットの時刻である。読めなかったときは失敗から1時間後を使うので、そのころに利用上限が解けているとは限らない。月の上限と順番待ちの429には、再開の時刻が決まらないので付けない。
 
 Claude への依頼の文と、issue に残すコメントは英語だけにした。依頼の文の中で、コミット、PR、返事は issue と同じ言語で書くよう頼んでいる。
 

@@ -193,6 +193,9 @@ export function classifyFailure(text: string, now: number): RunError {
   return { kind: "transient", message: of("claude_error") };
 }
 
+/** 429 の Retry-After。受け付けを再開する時刻までの秒数 */
+export const retryAfterSeconds = (until: number, now: number) => Math.max(1, Math.ceil((until - now) / 1000));
+
 // ---- 次の手
 
 /** t3 のスレッドの読める値（t3_thread_read の thread と recentRuns から） */
