@@ -92,7 +92,7 @@ agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（�
 | 開いて30秒後の`~/.codex` | 無し | 12KB（5回とも） | 111MB（5回のうち1回は取得の途中の14MB） |
 | 動いたままの保存の大きさ | 110,824バイト | 110,057バイト | 229,976バイト |
 
-開くまでの時間とRSSの差は、どちらもばらつきの中にある。この機械の混み具合では、差があるとは言えない。有効のままだとCodexがpluginsの写しを取り、`~/.codex`が111MBになる。写しは退避から外すので、保存は約12万バイト増えるだけである。これはログインしていない手元の値である。持ち主の環境では、本物のログインと1ターンの後に、退避から外していない`~/.codex/plugins/cache`があった（「退避」の節）。
+開くまでの時間とRSSの差は、どちらもばらつきの中にある。この機械の混み具合では、差があるとは言えない。有効のままだとCodexがpluginsの写しを取り、`~/.codex`が111MBになる。写しは退避から外すので、保存は約12万バイト増えるだけである。これはログインしていない手元の値である。持ち主の環境では、本物のログインと1ターンの後に、`~/.codex/plugins/cache`が46MBあった。ChatGPTのアカウントから取り直すpluginで、退避から外した（「退避」の節）。
 
 ### イメージの大きさ（実際に試した。各1回）
 
@@ -159,7 +159,7 @@ Cloudflareでイメージを引く時間そのものは測っていない。持�
 
 入れたままにすると、ターンの終わり、10分ごと、止める前の保存のたびに、この分を暗号化して運ぶ。`.tmp`の下のpluginsの写しも、起動のたびに取り直す形を採っている。同じ決め方で、アカウントから取り直せるものだけを外した。
 
-持ち主の環境では、本物のアカウントでログインして1ターン動かした後、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。持ち主の環境の、コンテナでない機械（Codex 0.175.0）では、`plugins/cache`の67MBのうち45MBが`openai-curated-remote`だった。コンテナの46MBも多くはこれだと考えられるが、本番のコンテナの中の内訳は見ていない。外した後の退避の大きさと復元の時間も、まだ測っていない。
+持ち主の環境では、本物のアカウントでログインして1ターン動かした後、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。後で、外す前の版のコンテナを止めて起こした直後に内訳を見た（1回）。`plugins/cache`の下は、`openai-curated-remote`（46MB、plugin 17個）と`created-by-me-remote`（1MB以下、1個）だけで、どちらも外す側である。一時の置き場は空で、`~/.codex`は53MBだった。`~/.codex/.tmp`は無く、ChatGPTでログインしていると`.tmp/plugins`を取らない、という読みと合う。この起動では、退避が102,718,491バイトで、復元に9,195ms、画面が開くまでに18.9秒かかった。外した後の退避の大きさと復元の時間は、まだ測っていない。
 
 pluginを入れる途中の一時の置き場は2つある。`plugin-materialization/src/remote_bundle.rs`の`plugins/.remote-plugin-install-staging`と、`core-plugins/src/npm_source.rs`の`plugins/.marketplace-plugin-source-staging`である。どちらも`tempdir_in`で作り、入れ終われば消える。入れる途中で止まると中身が残る。古いものを消す処理は、このソースでは見つけていない。外したので、起動のたびの落とし直しの間に動いたままの保存をしても、途中の写しは退避に入らない。
 
@@ -214,7 +214,8 @@ OpenAIとGoogleへの通信は中継を通らず、コンテナからそのま�
 
 - `codex login --device-auth`は、URLと一時コードを出した
 - Codexを有効にすると、Codexは`github.com`の`openai/plugins`をgitで取り、`~/.codex/.tmp/plugins`が111MBになった。Workerのログに`egress refused:`は0行だった
-- `.tmp`の下のpluginsの写しは退避から外すので、Codexを有効にした人の起動のたびに取り直す。gitの要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。要求の数は数えていない。公開のrepoなので、gitはGitHubの目印を送らない見込みである。確かめていない
+- `.tmp`の下のpluginsの写しは退避から外すので、Codexを有効にし、ChatGPTでログインしていない人は、起動のたびに取り直す。gitの要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。要求の数は数えていない。公開のrepoなので、gitはGitHubの目印を送らない見込みである。確かめていない
+- ChatGPTでログインしていると、Codexは`.tmp/plugins`を取らない。代わりに、アカウントに入れたpluginを起動のたびに落とし直す（「退避」の「plugins/cache」の節）。落とす先のホストと、中継を通るかは確かめていない
 - 手元では、agyがモデルを呼ぶ通信（`cloudcode-pa.googleapis.com`など）は、ログインしていないので流していない
 
 持ち主の環境では、CodexとagyのターンにOpenAIとGoogleのモデルから返事が来た（「持ち主の環境で試した」の節）。本番で通信がどの道を通ったか、証明書の発行者、Workerのログの`egress refused:`は見ていない。
@@ -296,7 +297,7 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - 「保存して止める」の後に「起動して開く」で起こし直すと、どちらも入り直さずに「Authenticated」のままだった。前の会話の続きに送った文にも、返事が来た
 - ログインの情報は、`~/.codex/auth.json`と、`~/.t3/userdata/providers/antigravity/<id>/antigravity-acp/antigravity-oauth-token`にあった。同じ`antigravity-acp/`の下に`cache/acp-auth-state.json`もあった。どれも権限は600だった
 - Codexにログインした直後に、ターンの終わりを待たずに動いたままの保存が1回走った。記録にきっかけの名前は出ない。ログインのファイルの変化がきっかけと考えられる
-- ログインと1ターンの後、退避は約72MBから約103MBに増えた。`~/.codex/plugins/cache`が46MBあり、退避から外れていない（「退避」の節）
+- ログインと1ターンの後、退避は約72MBから約103MBに増えた。`~/.codex/plugins/cache`が46MBあった。中身はChatGPTのアカウントから取り直すpluginだけだったので、退避から外した（「退避」の節）
 - 起動して画面が開くまでの時間（「イメージの大きさ」の節の表）
 - Codexを有効にする前の画面には「Not installed.」と「Install Codex」が出て、有効にすると「Installed.」に変わった。有効にした後は「Sign in from Codex's provider settings, or run `codex login`」と出た
 
@@ -334,7 +335,7 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - Codexが`auth.json`をどのくらいの間隔で書き換えるか。agyのトークンの更新で、refresh tokenが替わるか
 - Codexにログインした直後の保存のきっかけ。記録にきっかけの名前が出ない
 - この版をデプロイした直後の最初の起動が、58.2秒と長かった理由
-- `~/.codex/plugins/cache`の中身と、退避から外してよいか（#13）
+- `~/.codex/plugins/cache`のremoteの6つを外した後の、退避の大きさと復元の時間。起こした後にpluginを落とし直し終えるまでの時間と、落とす先のホスト（#13）
 - agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
 - Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
 - 本物のGitHubでの`pull_request_merge`
