@@ -200,8 +200,12 @@ want "codex の下の yonabe-env list も断る" 2 "only for Claude Code" \
   "cd $W && /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
 want "codex の下の project-hook.sh は何も出さない" 0 "" \
   "mkdir -p /home/node/.t3/scratch/s1 && cd /home/node/.t3/scratch/s1 && out=\$(/home/node/bin/codex -c 'echo {} | /opt/agent-cloud/project-hook.sh') && [ -z \"\$out\" ]"
+# insteadOf の無い origin にする（insteadOf があると origin が file:// になり、誰の下でも repo が決まらない）
+ex "git init -q /home/node/envrepo && git -C /home/node/envrepo remote add origin https://github.com/acme/app" >/dev/null
+want "claude の下の repo-env-hook.sh は CLAUDE_ENV_FILE に読み込みの1行を書く" 0 "" \
+  "cd /home/node/envrepo && : > /tmp/envfile && /home/node/bin/claude -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && grep -q acme/app.sh /tmp/envfile"
 want "codex の下の repo-env-hook.sh は CLAUDE_ENV_FILE に書かない" 0 "" \
-  "cd $W && : > /tmp/envfile && /home/node/bin/codex -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && [ ! -s /tmp/envfile ]"
+  "cd /home/node/envrepo && : > /tmp/envfile && /home/node/bin/codex -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && [ ! -s /tmp/envfile ]"
 
 echo "## PreToolUse の hook（/opt/agent-cloud/hooks/guard.sh に入力の JSON を流す）"
 hookjson() { printf '{"session_id":"s","cwd":"%s","transcript_path":"/x","tool_name":"%s","tool_input":%s}' "$W" "$1" "$2"; }

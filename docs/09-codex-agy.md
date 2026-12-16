@@ -20,7 +20,7 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 | Codex | 0.178.0 | npmの`@openai/codex`。`/usr/local/bin/codex` | npmの版。ビルドの時に`codex --version`を照らす |
 | agy | 1.5.32 | `/opt/antigravity-cli/antigravity`。`/usr/local/bin/agy`から指す | Googleの配布のmanifest（`antigravity-cli-auto-updater`の`manifests/linux_amd64.json`）が示すURLとsha512。ビルドの時に`agy --version`を照らす |
 
-どちらもrootの持ち物である。t3の設定の「Update」で新しい版を入れると、`$HOME`の下に入る。その版は止めると消え、次の起動では焼いた版に戻る。版を上げるときは`container/Dockerfile`を直す。
+どちらもrootの持ち物である。版を上げるときは`container/Dockerfile`を直す。t3の設定の「Update」で入れる新しい版は`$HOME`の下に入り、退避に入らない。止めて起こした後にどの版が動くかは、確かめていない。
 
 ## t3の画面から入れたときの置き場（実際に試した）
 
@@ -194,7 +194,7 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 そこで、祖先にcodexかagy（comm、またはargv[0]の名前）があればAIの作業と見分けるようにした。祖先にclaudeがあれば、Claude Codeの作業として扱う。claudeの下でcodexを動かしても、runの限定は外れない。
 
 - 実物のcodex 0.178.0とagy 1.5.32を、偽のモデルのサーバーを相手にt3の会話で動かした。直した版を写すと、`env -u T3CODE_THREAD_ID`を付けても、`main`へのpushは1、force pushは1、`gh auth token`は2、`gh pr merge`は2で止まった
-- `scripts/guard-check.sh`に、偽の祖先codex、codex-linux-sandbox、agy、antigravityの下での試験を足した。直す前のイメージでは21件が落ち、直した後は82件が全部通った。本人が画面のボタンで動かすpush（祖先がt3だけ）が通る試験も残した
+- `scripts/guard-check.sh`に、偽の祖先codex、codex-linux-sandbox、agy、antigravityの下での試験を足した。直す前のイメージでは、足した見分けの試験17件が落ちた。ほかに4件が落ちたが、通ってしまったpushで状態が変わったためである。直した後は83件が全部通った。本人が画面のボタンで動かすpush（祖先がt3だけ）が通る試験も残した
 - Claude Code専用の道具（`yonabe-project`、`yonabe-env`）は、祖先がcodexかagyなら断る。Codexのスレッドのidは、コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるためである。`project-hook.sh`は何も出さず、`repo-env-hook.sh`は`CLAUDE_ENV_FILE`に書かない。`scripts/repo-env-check.sh`と`scripts/project-link-check.sh`で、Claude Codeからは今までどおり動くことを見た
 
 ### 残る回り道（実際に試した）
@@ -203,6 +203,17 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 - `/usr/bin/gh`を直に呼ぶと、ラッパーを通らない
 - t3のMCPの道具`pull_request_merge`は、t3のサーバーが動かすので、祖先にcodexもagyもいない。Codexとagyの両方から呼べて、YonabeはGitHubへつなぐところまで止めなかった（試験ではGitHubを塞いであった）。Claude Codeでは`guard.mjs`の`MCP_BLOCK`が止める
 - t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。Cloudflareの上では確かめていない
+
+### 入口で目印の環境変数を付ける形（比べた。入れていない）
+
+祖先で見分けられないサンドボックスの中のために、codexとagyの入口で目印の環境変数を付ける形を比べた。`/usr/local/bin/codex`と`agy`を、目印を付けてから本体を動かす小さい台本に替える形である。
+
+- コマンドが`env -u`で目印を消すと通る。この点は、いまの`T3CODE_THREAD_ID`と同じで、サンドボックスの中で強くなるものは無い
+- t3はCodexのスレッドのコマンドに`T3CODE_THREAD_ID`をすでに渡している。サンドボックスの中で目印が届くなら、同じ道で`T3CODE_THREAD_ID`も届く見込みである
+- t3の設定の「Update」で`$HOME`の下に入れた版や、設定のBinary pathで指した版は、入口の台本を通らない
+- 本物のサンドボックスが手元で動かず、どちらの形でも確かめられない
+
+このため入れず、サンドボックスの中は`T3CODE_THREAD_ID`の見分けに任せた。Cloudflareの上でサンドボックスが動くかと、その中でどう見えるかは、確かめていない
 - agyが動かすコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）と、Gemini APIのキーの形でログインしたときの`GEMINI_API_KEY`が引き継がれる。名前だけを見た
 
 ### ログインの情報を読めるもの（実際に試した）
@@ -259,3 +270,4 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - Cloudflareの上での動き。イメージを引く時間、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
 - 本物のGitHubでの`pull_request_merge`
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
+- t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである
