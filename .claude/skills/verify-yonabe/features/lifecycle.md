@@ -1,0 +1,19 @@
+# 起動と停止と復元
+
+## Sub-features
+- 「起動して開く」で退避を戻し、t3 の画面へ移る
+- 「保存して止める」で退避を R2 に置き、コンテナを消す
+- 今月の時間が上限なら起動を断る
+
+## How to get to it (user POV)
+`/yonabe` の一番上のボタン。止まっているときに t3 の URL を開いても、この画面に移る。
+
+## Driving it with scripts/cloud.sh
+1. `scripts/cloud.sh turn` でファイルを変え、スレッドの URL を控える（`agent-browser --session Yonabe-verify get url`）
+2. `scripts/cf-instance.sh` で `started_at` を控えて `scripts/cloud.sh stop`。40秒ほど後に、同じ行が `failed` か `stopped` になる
+3. `scripts/cloud.sh start`。控えた URL を開くと、前のターンが見える
+4. 前のターンの内容を聞くターンを送り、答えと差分が続きになっている
+
+## Gotchas
+- イメージを置き直した後の最初の起動は、9〜111秒かかった。2回目からは数秒
+- 止めた直後は Cloudflare 側の `state` が `failed` と出る。`running` でないことだけを見る

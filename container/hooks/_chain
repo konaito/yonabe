@@ -1,0 +1,23 @@
+#!/bin/sh
+# repo 自身の hook を呼び継ぐ（/opt/agent-cloud/hooks/_chain）。
+# core.hooksPath を /opt/agent-cloud/hooks にしたので、repo の hook（husky の .husky/_ や .git/hooks）は git から呼ばれなくなる。
+# そのかわりに、ここから呼ぶ。pre-push と pre-commit は検査を通った後に `_chain --hook <名前> 引数…` で呼ぶ。
+# ほかの hook（commit-msg など）は、この台本への symlink として置き、名前でどの hook かを決める（Dockerfile）
+OWN=/opt/agent-cloud/hooks
+if [ "${1:-}" = --hook ]; then
+  name=$2
+  shift 2
+else
+  name=$(basename "$0")
+fi
+# repo の core.hooksPath。環境変数（GIT_CONFIG_*）と /etc/gitconfig の値は自分なので、repo と worktree と ~/.gitconfig の値だけを見る
+dir=$(git config --worktree --get core.hooksPath 2>/dev/null || git config --local --get core.hooksPath 2>/dev/null || git config --global --get core.hooksPath 2>/dev/null || true)
+case "$dir" in
+  '') dir="$(git rev-parse --git-common-dir 2>/dev/null)/hooks" ;;
+  "~/"*) dir="$HOME/${dir#\~/}" ;;
+esac
+# 相対のパスは、hook が動く場所（作業ツリーの一番上）から見る
+real=$(cd "$dir" 2>/dev/null && pwd -P) || exit 0
+[ "$real" = "$OWN" ] && exit 0
+[ -f "$real/$name" ] && [ -x "$real/$name" ] || exit 0
+exec "$real/$name" "$@"

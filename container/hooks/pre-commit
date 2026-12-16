@@ -1,0 +1,8 @@
+#!/bin/sh
+# Yonabe の pre-commit（core.hooksPath=/opt/agent-cloud/hooks）。誰のコミットでも、差分の追加行にトークンがあれば止める。
+# 通ったら、repo 自身の pre-commit（husky など）を呼び継ぐ
+if ! git diff --cached --no-color --text -U0 | sh /opt/agent-cloud/secret-scan.sh; then
+  echo "Yonabe: the changes to commit contain something that looks like a token. Remove it, then commit" >&2
+  exit 1
+fi
+exec /opt/agent-cloud/hooks/_chain --hook pre-commit "$@"

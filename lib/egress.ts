@@ -1,0 +1,186 @@
+// コンテナから外へ出る HTTPS のうち、GitHub と Anthropic へのものを Worker で受け、認証を付けて送り直す。
+// コンテナには値の代わりに目印（PLACEHOLDER）だけを置く。Claude Code とその Bash は、何を使っても値を読めない。
+// Cloudflare の文書の「Securely inject credentials」の作り
+// （developers.cloudflare.com/containers/configuration/outbound-traffic/）。
+//
+// 目印の付いた要求だけを差し替える。コンテナの中で本人がログインした Claude.ai や、本人が自分で渡したトークンは触らない。
+// 要求の URL は、コンテナが決める Host から作られる。なので許したホストかを確かめ、送り先も自分で組み立てる。
+// 転送は redirect: "manual" にし、別のホストへの転送に認証を付けない
+import type { ClaudeAuth } from "./claude-auth";
+
+export const EGRESS_HOSTS = ["github.com", "api.github.com", "uploads.github.com", "api.anthropic.com"] as const;
+const GITHUB_HOSTS = new Set<string>(["github.com", "api.github.com", "uploads.github.com"]);
+
+/**
+ * Claude Code の形の検査を通る長さと文字にする。値ではない。
+ * 頭と残りを分けて書くのは、test/no-private-values.test.ts の秘密の値の検査に当てないため
+ */
+export const CLAUDE_PLACEHOLDER = {
+  "api-key": "sk-ant-api03-" + "yonabe-placeholder-the-worker-adds-the-real-key-0000000000",
+  "setup-token": "sk-ant-oat01-" + "yonabe-placeholder-the-worker-adds-the-real-token-000000000",
+} as const;
+
+/** GitHub の目印。預かったトークンの owner を入れ、Worker がその owner のものを選ぶ。owner を決めないものは _any */
+export const githubPlaceholder = (owner: string | null) => `yonabe-github-placeholder-${owner?.toLowerCase() ?? "_any"}`;
+const GITHUB_PLACEHOLDER = /^yonabe-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0,38})$/;
+
+/** コンテナに渡す Claude の環境変数。値の代わりに目印を入れる */
+export const claudePlaceholderEnv = (a: ClaudeAuth | null): Record<string, string> =>
+  !a ? {} : a.kind === "setup-token" ? { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] } : { ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] };
+
+// 預かった Claude の値を付ける method と道。ここに無い道で目印を使う要求は断り、コンテナのコマンドが預かった値で
+// 推論のほかの API（claude.ai のコネクタの一覧、ファイル、組織の管理など）に届かないようにする。
+// 下の2つの GET は、組織の管理者が Claude Code にかける制限を配る
+// （code.claude.com/docs/en/server-managed-settings）。付けないと、その制限を外したまま動くことがある
+const CLAUDE_ROUTES = new Set([
+  "POST /v1/messages",
+  "POST /v1/messages/count_tokens",
+  "GET /api/claude_code/settings",
+  "GET /api/claude_code/policy_limits",
+]);
+/**
+ * Messages API から MCP につなぐ機能は、mcp-client- の beta の header が無いと使えない。受け付ける beta は認証の種類で変わり、
+ * setup-token では確かめられないので、mcp- で始まるものは全部断る。Claude Code 2.1.347 は推論の要求にどれも付けない（docs/03）
+ */
+const MCP_BETA = /(^|[,\s])mcp-/i;
+
+export type EgressSecrets = {
+  claude: ClaudeAuth | null;
+  github: { owner: string | null; token: string }[];
+};
+
+const same = (a: string | null, b: string | null) => (a === null || b === null ? a === b : a.toLowerCase() === b.toLowerCase());
+
+function githubToken(g: EgressSecrets["github"], owner: string): string | null {
+  const find = (o: string | null) => g.find((t) => same(t.owner, o))?.token ?? null;
+  return owner === "_any" ? find(null) : (find(owner) ?? find(null));
+}
+
+/** Authorization の値の目印を本物にする。目印でなければ null（触らない） */
+function swapGitHubAuth(value: string, g: EgressSecrets["github"]): string | null {
+  const m = /^(Basic|token|Bearer)\s+(\S+)$/i.exec(value.trim());
+  if (!m) return null;
+  const [, scheme, cred] = m;
+  if (scheme.toLowerCase() === "basic") {
+    let decoded: string;
+    try {
+      decoded = atob(cred);
+    } catch {
+      return null;
+    }
+    const i = decoded.indexOf(":");
+    if (i < 0) return null;
+    const p = GITHUB_PLACEHOLDER.exec(decoded.slice(i + 1));
+    const token = p && githubToken(g, p[1]);
+    return token ? `Basic ${btoa(`${decoded.slice(0, i)}:${token}`)}` : null;
+  }
+  const p = GITHUB_PLACEHOLDER.exec(cred);
+  const token = p && githubToken(g, p[1]);
+  return token ? `${scheme} ${token}` : null;
+}
+
+/**
+ * コンテナからの要求を、送り直す要求に変える。許さないものは Response（403）を返す。
+ * 目印を本物に替えられなかったときは、目印を消して送る（目印のまま GitHub や Anthropic に出さない）
+ */
+export function authorize(req: Request, s: EgressSecrets): Request | Response {
+  const url = new URL(req.url);
+  if (url.protocol !== "https:" || !(EGRESS_HOSTS as readonly string[]).includes(url.hostname) || (url.port && url.port !== "443")) {
+    return new Response("Yonabe: this host is not relayed\n", { status: 403 });
+  }
+  const upstream = new URL(`https://${url.hostname}${url.pathname}${url.search}`);
+  const headers = new Headers(req.headers);
+  if (GITHUB_HOSTS.has(url.hostname)) {
+    const auth = headers.get("authorization");
+    if (auth) {
+      const swapped = swapGitHubAuth(auth, s.github);
+      if (swapped) headers.set("authorization", swapped);
+      else if (hasGitHubPlaceholder(auth)) headers.delete("authorization");
+    }
+  } else {
+    const key = headers.get("x-api-key") === CLAUDE_PLACEHOLDER["api-key"];
+    const token = headers.get("authorization") === `Bearer ${CLAUDE_PLACEHOLDER["setup-token"]}`;
+    if ((key || token) && !CLAUDE_ROUTES.has(`${req.method} ${upstream.pathname}`)) {
+      return new Response("Yonabe: the saved Claude credential is only used for model requests from Claude Code\n", { status: 403 });
+    }
+    if ((key || token) && MCP_BETA.test(headers.get("anthropic-beta") ?? "")) {
+      return new Response("Yonabe: MCP features of the Messages API are refused with the saved Claude credential\n", { status: 403 });
+    }
+    if (key) {
+      if (s.claude?.kind === "api-key") headers.set("x-api-key", s.claude.value);
+      else headers.delete("x-api-key");
+    }
+    if (token) {
+      if (s.claude?.kind === "setup-token") headers.set("authorization", `Bearer ${s.claude.value}`);
+      else headers.delete("authorization");
+    }
+  }
+  return new Request(upstream, { method: req.method, headers, body: req.body, redirect: "manual" });
+}
+
+function atobIncludes(auth: string): boolean {
+  const m = /^Basic\s+(\S+)$/i.exec(auth.trim());
+  if (!m) return false;
+  try {
+    return atob(m[1]).includes("yonabe-github-placeholder-");
+  } catch {
+    return false;
+  }
+}
+const hasGitHubPlaceholder = (auth: string) => auth.includes("yonabe-github-placeholder-") || atobIncludes(auth);
+
+// repo と organization の設定を変える操作。コンテナの中の歯止め（container/hooks/guard.mjs の API_SETTINGS と graphqlBlocked）と
+// 同じ範囲を、回り道のできない Worker でも断る。ブランチの保護と ruleset をコンテナの中から外せないので、GitHub の側の保護が効き続ける。
+// マージと ref の書き換えは、本人が t3 の画面から使うので、ここでは断らない（docs/03）
+const SETTINGS_PATH =
+  /^\/repos\/[^/]+\/[^/]+\/?$|^\/repos\/[^/]+\/[^/]+\/(collaborators|hooks|rulesets|secrets|environments|actions\/(permissions|variables|runners|secrets)|keys|invitations|transfer|vulnerability-alerts|automated-security-fixes|private-vulnerability-reporting|pages|teams|properties|autolinks|dependabot|codespaces|interaction-limits|rename|immutable-releases|code-scanning\/default-setup|branches\/.+\/protection)\b|^\/orgs\/|^\/teams\/|^\/enterprises\/|^\/user\/(keys|gpg_keys|ssh_signing_keys)\b|^\/authorizations\b/;
+const SETTINGS_MUTATION = new RegExp(
+  "\\b(" +
+    [
+      "updateRepository", "archiveRepository", "unarchiveRepository", "transferRepository", "deleteRepository",
+      "(create|update|delete)BranchProtectionRule", "(create|update|delete)RepositoryRuleset", "updateRepositoryWebCommitSignoffSetting",
+      "(add|update|remove)RepositoryCollaborator", "updateTeamsRepository", "(create|update|delete)Environment",
+    ].join("|") +
+    ")\\b",
+);
+
+/** repo の設定を変える要求なら、断る理由を返す。GraphQL は本文を読むので、読んだ本文も返す */
+export async function settingsChange(req: Request): Promise<{ refuse: boolean; body?: string }> {
+  const url = new URL(req.url);
+  if (url.hostname !== "api.github.com" || req.method === "GET" || req.method === "HEAD") return { refuse: false };
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, "/").toLowerCase();
+  } catch {
+    return { refuse: true };
+  }
+  if (path === "/graphql" || path === "/graphql/") {
+    // JSON の \u エスケープで名前を隠せるので、生の本文でなく query の文字列を見る。読めない本文は送らない
+    if (req.headers.get("content-encoding")) return { refuse: true };
+    const body = await req.text();
+    let query: unknown;
+    try {
+      query = (JSON.parse(body) as { query?: unknown }).query;
+    } catch {
+      return { refuse: true };
+    }
+    return { refuse: typeof query !== "string" || SETTINGS_MUTATION.test(query), body };
+  }
+  // GitHub は /repositories/<id> と /organizations/<id> でも同じ操作を受けるので、/repos と /orgs の形にそろえてから見る
+  const canonical = path.replace(/^\/repositories\/\d+(?=\/|$)/, "/repos/_/_").replace(/^\/organizations\/\d+(?=\/|$)/, "/orgs/_");
+  return { refuse: SETTINGS_PATH.test(canonical) };
+}
+
+/** 中継の本体。Worker の入口が、Sandbox の Durable Object から渡した props の付いた要求だけをここへ回す */
+export async function relay(req: Request, secrets: () => Promise<EgressSecrets>): Promise<Response> {
+  const check = await settingsChange(req);
+  if (check.refuse) return new Response("Yonabe: changing repository or organization settings from the container is refused\n", { status: 403 });
+  const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
+  const next = authorize(read, await secrets());
+  if (next instanceof Response) {
+    const url = new URL(req.url);
+    console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
+    return next;
+  }
+  return fetch(next, { redirect: "manual" });
+}

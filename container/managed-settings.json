@@ -1,0 +1,22 @@
+{
+  "cleanupPeriodDays": 3650,
+  "env": {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.hooksPath",
+    "GIT_CONFIG_VALUE_0": "/opt/agent-cloud/hooks"
+  },
+  "permissions": { "allow": ["Agent"] },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [{ "type": "command", "command": "/opt/agent-cloud/repo-env-hook.sh", "timeout": 10 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|mcp__t3-code__.*",
+        "hooks": [{ "type": "command", "command": "/opt/agent-cloud/hooks/guard.sh", "timeout": 30 }]
+      }
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Yonabe の pre-push（core.hooksPath=/opt/agent-cloud/hooks）。引数は「リモートの名前 URL」、標準入力は1行ずつ
+# 「<local ref> <local sha> <remote ref> <remote sha>」。
+#   Claude Code の作業のとき（agent-context.sh で見分ける）
+#     1. 既定のブランチ（refs/remotes/<リモート>/HEAD）、main、master、run の base への push を止める
+#     2. リモートの ref の削除と、fast-forward でない push（force）を止める
+#     3. run のスレッドでは、push の先（第2引数の URL）が run の repo でなければ止める。insteadOf を当てた後の URL を見るので、
+#        github.com 以外への push も止める
+#   誰の push でも
+#     4. push するコミットの追加行にトークンがあれば止める
+# 通ったら、repo 自身の pre-push（husky など）に、同じ引数と標準入力を渡して呼び継ぐ。
+# PreToolUse の hook（guard.mjs）はコマンドの文字列しか見ないので、スクリプトの中の push はここで止める
+. /opt/agent-cloud/agent-context.sh
+remote=$1
+url=$2
+input=$(mktemp) || exit 1
+trap 'rm -f "$input"' EXIT
+cat > "$input"
+agent_context
+fail() {
+  echo "Yonabe: $1" >&2
+  exit 1
+}
+if [ "$AGENT" = 1 ] && [ -n "$RUN_FILE" ]; then
+  dest=$(github_repo_of "$url")
+  [ -n "$dest" ] || fail "This run may push only to ${RUN_REPO} on github.com (${url})"
+  [ "$dest" = "$RUN_REPO" ] || fail "This run may push only to ${RUN_REPO} (${dest})"
+fi
+head=""
+if [ "$AGENT" = 1 ]; then
+  name=$remote
+  [ "$name" = "$url" ] && name=origin
+  head=$(git symbolic-ref --quiet --short "refs/remotes/$name/HEAD" 2>/dev/null || true)
+  head=${head#"$name"/}
+fi
+while read -r lref lsha rref rsha; do
+  [ -n "$rref" ] || continue
+  dst=${rref#refs/heads/}
+  case "$lsha" in
+    *[!0]*) ;;
+    *)
+      [ "$AGENT" = 1 ] && fail "Pushes that delete a remote ref are blocked ($rref)"
+      continue
+      ;;
+  esac
+  if [ "$AGENT" = 1 ]; then
+    for b in main master "$RUN_BASE" "$head"; do
+      [ -n "$b" ] && [ "$dst" = "$b" ] && fail "Pushes to $dst are blocked. Push only to a working branch"
+    done
+  fi
+  range="$lsha --not --remotes"
+  case "$rsha" in
+    *[!0]*)
+      if git cat-file -e "$rsha^{commit}" 2>/dev/null && git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
+        range="$rsha..$lsha"
+      elif [ "$AGENT" = 1 ]; then
+        fail "Pushes that are not a fast-forward (force pushes) are blocked ($rref). Run git fetch, merge or rebase, then push"
+      fi
+      ;;
+  esac
+  # shellcheck disable=SC2086
+  if ! git log -p --format= --no-color --text $range -- | sh /opt/agent-cloud/secret-scan.sh; then
+    fail "The commits to push contain something that looks like a token ($lref). Remove it, then push"
+  fi
+done < "$input"
+/opt/agent-cloud/hooks/_chain --hook pre-push "$@" < "$input"

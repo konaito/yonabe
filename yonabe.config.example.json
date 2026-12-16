@@ -1,0 +1,13 @@
+{
+  "name": "yonabe",
+  "accountId": "00000000000000000000000000000000",
+  "domain": "yonabe.example.com",
+  "workersSubdomain": "example",
+  "access": {
+    "teamDomain": "https://example.cloudflareaccess.com",
+    "aud": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "limits": { "monthlyHours": 40, "sessionHours": 6, "idleMinutes": 15 },
+  "instanceType": "standard-1",
+  "disabled": false
+}

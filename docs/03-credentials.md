@@ -1,0 +1,318 @@
+# ClaudeとGitHubの認証の情報
+
+起動の画面から入れるClaudeとGitHubの認証の情報を、どこに置き、誰に渡し、何が残らないかをまとめる。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
+
+Yonabeは、使う人が自分のCloudflareに入れて1人で使う。ここでいう「預かる」は、使う人が自分のCloudflareに置くという意味である。
+
+## 受けるもの
+
+| 入れるもの | 頭の文字列 | コンテナへの渡し方 |
+| --- | --- | --- |
+| Claude ConsoleのAPIキー | `sk-ant-api…`、`sk-ant-usr…` | t3の環境変数`ANTHROPIC_API_KEY` |
+| `claude setup-token`のトークン | `sk-ant-oat…` | t3の環境変数`CLAUDE_CODE_OAUTH_TOKEN` |
+| GitHubのclassic token | `ghp_…` | ファイル |
+| GitHubのfine-grained token | `github_pat_…` | ファイル |
+| `gh auth token`の値 | `gho_…` | ファイル。classicと同じ扱い |
+| repoごとの環境変数 | 決まりなし | ファイル。値そのものを置く（「repoごとの環境変数」） |
+
+どれもAES-GCMで暗号化してDurable Objectに置く。鍵の元はVoidのsecret（`AGENT_CLOUD_SECRET`）で、用途ごとに別の鍵を導く。画面とAPIが返すのは、種類、保存した時刻、GitHubのownerと持ち主の名前だけである。
+
+## Claude
+
+- 保存できるのは1つだけである。入れ直すと置き換わり、動いているコンテナは止まる。種類によって、コンテナに渡す環境変数の名前が変わるためである
+- コンテナに渡すのは値ではなく、種類に合わせた目印である。値はWorkerが要求ごとに付ける（「コンテナの外に置く」の節）
+- 2つの環境変数を同時に渡すことはない。Claude Codeは`ANTHROPIC_API_KEY`を`CLAUDE_CODE_OAUTH_TOKEN`より先に使う（[Authentication precedence](https://code.claude.com/docs/en/authentication)）
+- APIキーは、課金されない`GET /v1/models`が200を返したときだけ保存する
+- setup-tokenは、形だけを見て保存する。単独で確かめる方法が公式の文書に無いためである。動くかは最初のターンで分かる
+- setup-tokenは、Claudeの有料プランの人が自分の端末で`claude setup-token`を実行して作る。期限は1年である（[Generate a long-lived token](https://code.claude.com/docs/en/authentication)）
+
+偽のsetup-tokenを入れて、手元のコンテナで試した結果は次のとおり。
+
+| 見たもの | 結果 |
+| --- | --- |
+| t3のプロセスの環境変数の名前 | `CLAUDE_CODE_OAUTH_TOKEN`だけがあり、`ANTHROPIC_API_KEY`は無い |
+| t3の設定のProviders | 「Authenticated」と出る。偽のトークンでも出るので、この表示は動く証拠にならない |
+| `claude auth status --text` | `Auth token: CLAUDE_CODE_OAUTH_TOKEN` |
+| ターン | Anthropicまで届き、`401 OAuth access token is invalid.`で失敗した |
+
+本物のsetup-tokenでは、2026-12-16に本番で、issueからPRを出すrunと、PRの直しのrunが終わった（「コンテナの外に置く」の「本番で確かめたこと」）。長いターンは見ていない。
+
+### Anthropicの規約との関係
+
+[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)には、次の2つが書いてある。
+
+- "developers may not collect, store, or intermediate Claude.ai credentials or session tokens"
+- "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription"
+
+Yonabeは、使う人が自分のCloudflareに自分のトークンを置く形なので、作者も第三者もトークンに触れない。この形が1つ目の文に当たらないというのは、このプロジェクトの解釈である。Anthropicには確かめていない。他人のトークンを預かるサービスとして動かしてはいけない。
+
+setup-tokenの値は、Claude Codeが作った要求に、Workerが`Authorization`として付けて送る（「コンテナの外に置く」の節）。要求の中身は変えず、変わるのは値の置き場と経路だけである。これが規約に当たらないというのも、このプロジェクトの判断で、Anthropicには確かめていない。
+
+Claude Codeのバイナリには手を加えず、元からあるログインの方法も塞がない。コンテナの中で自分でログインした情報（`.credentials.json`など）は、退避に入れない。
+
+## GitHub
+
+### 2つの入れ方
+
+| | 1本で全部のorganization（classic） | ownerごとに絞る（fine-grained） |
+| --- | --- | --- |
+| 扱えるrepo | 自分が入れる全部のrepo | 1本につき1つのowner（個人かorganization）の、選んだrepo |
+| 要る権限 | スコープ`repo` | ContentsとPull requestsの読み書き、Metadataの読み |
+| `.github/workflows`を変えるpush | スコープ`workflow`も要る | Workflowsの書き込みも要る |
+| 入れる本数 | 1本 | ownerの数だけ |
+| T3 CodeのPRボタン | どのrepoでも使える | 既定のトークンのownerのrepoだけで使える |
+
+- `repo`は"full access to public and private repositories including read and write access to code"である（[Scopes for OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)）。mainへのpushも、PRのマージもできる。PRまでで止める仕組みはYonabeには無い。止めたいときは、GitHubのrulesetかブランチの保護を使う
+- `workflow`のスコープが無くても、同じパスと同じ中身のファイルが別のブランチにあればpushできる（同じ文書）
+- 画面のリンクは、要るスコープと権限を選んだ状態でGitHubの作る画面を開く。fine-grainedの引数は[公式の文書](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)にある。classicの`?scopes=`は引数の一覧としては載っていないが、GitHubの[Container registryの文書](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)が同じ形のリンクを案内している
+- fine-grainedは、招かれているだけの他人のrepoと、自分がメンバーでない公開repoへの書き込みには使えない（[公式の文書](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)）。この場合はclassicを使う
+
+### どのrepoにどのトークンを使うか
+
+決まりは`lib/github-tokens.ts`と、コンテナの中の2つの台本にある。
+
+1. repoのownerに入れたトークンがあれば、それを使う
+2. 無ければ、ownerを決めずに入れたトークンを使う
+3. それも無ければ使わない。「GitHubの『X』に使うトークンがありません」と出る。公開repoを読むだけなら、ghは既定のトークンで試す
+
+ownerの欄を空けて保存したときの扱いは、種類で変わる。
+
+| 種類 | 空けたとき | 書いたとき |
+| --- | --- | --- |
+| classic、ghのトークン | 全部のownerに使う | そのownerだけに使う |
+| fine-grained | トークンの持ち主本人のものとみなす | そのownerだけに使う |
+
+同じownerに入れ直すと置き換わる。
+
+### 既定のトークンとPRボタン
+
+既定のトークンは、T3 Codeの画面のPRボタンと、repoの外で動かしたghが使う1本である。画面の一覧の「既定にする」で選べる。選んでいないときと、選んだものを消したときは、ownerを決めないもの、それも無ければ一番先に入れたものが既定になる。
+
+PRボタンをrepoのownerごとに振り分けることはできない。t3 0.1.16がトークンをホスト（github.com）ごとに1本しか持たないためである。根拠は上流の[GitHubCredentials.ts](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/source-control-github/src/server/GitHubCredentials.ts)で、`gh auth token`をrepoではなくt3のサーバーのディレクトリで呼び、答えを5分使い回す。T3 Codeの設定で選べるのも、ホストごとのアカウントまでである。clone、push、ghの振り分けには、この制限は無い。
+
+既定のトークンで扱えないrepoでPRボタンを押すと、PRは作られず、T3 Codeに次の文が出る。
+
+| 既定のトークンの状態 | 出る文（先頭は`Source control provider github failed in listChangeRequests:`） |
+| --- | --- |
+| 有効だが、そのrepoを読めない | `GitHub could not find the repository X on github.com, or the credential cannot see it.`に、別のアカウントを選ぶ案内が続く。Yonabeでは、T3 Codeの設定ではなく起動の画面で既定を選び直す |
+| 期限切れか取り消し | `GitHub is not authenticated. Run gh auth login (or set GH_TOKEN) and retry.` |
+
+どちらも手元のコンテナで実際に出した。1つ目は、権限の無いprivate repoと同じ404が返る、存在しないrepoにリモートを向けて見た。2つ目は偽のトークンを既定にして見た。通知は数秒で消える。
+
+この場合は、Claude Codeに「PRを出して」と頼む。Claude Codeはrepoの中でghを使うので、そのownerのトークンで出せる。既定を選び直してもよい。
+
+選び直した既定は、すぐには効かない。t3が前のトークンを最長5分使い回すためである。手元で替えたときは、約4分20秒後に新しい方に切り替わった（1回）。前のトークンがGitHubに断られたときは、t3がすぐに読み直す。急ぐときは「保存して止める」の後に「起動して開く」を押す。
+
+### コミットの名前とメール
+
+トークンの持ち主の名前（無ければlogin）と、`<ID>+<login>@users.noreply.github.com`を使う。ownerごとに持ち主が違えば、repoのリモートを見て使い分ける。repoか`~/.gitconfig`で自分で設定したものがあれば、そちらが優先される。
+
+### organizationの側の設定で使えないとき
+
+文書で読んだだけで、実際のorganizationでは試していない。
+
+| 場合 | 起きること | 出典 |
+| --- | --- | --- |
+| fine-grainedの承認（organizationの既定） | organizationのownerが承認するまで、公開のもの以外を読めない。ownerが自分で作ったものは承認が要らない | [policy](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/setting-a-personal-access-token-policy-for-your-organization)、[requests](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/managing-requests-for-personal-access-tokens-in-your-organization) |
+| classicの禁止 | 403で断られる。既定では禁じられていない | [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) |
+| SAML SSO | classicは、作った後にGitHubの画面でorganizationごとに承認する。していないと403か404になり、一覧からはそのorganizationのrepoが抜ける。fine-grainedは作るときに承認する | [Authorizing a token](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)、[REST APIの認証](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api) |
+| fine-grainedの期限 | organizationの既定の上限は366日 | policy（上と同じ） |
+
+## repoを開く
+
+画面の「repoを開く」は、トークンで読めるrepoを新しくpushされた順に300件まで候補に出す。候補に無いrepoも、名前を入れれば開ける。fine-grainedのトークンで一覧のAPIが何を返すかは文書に無いため、手で入れる道を残している。
+
+押した後の処理は、Durable Objectの`openRepo`にまとめてある。画面を開いていなくても進み、何度呼んでも同じ結果になる。
+
+1. そのownerのトークンを選び、GitHubで読めることを確かめる
+2. 止まっていれば起動する
+3. 無ければ`~/work/<owner>/<repo>`へcloneする。あれば取り込む。手元に変更があるときや、早送りできないときは、ファイルを動かさない
+4. t3のプロジェクトに無ければ足す
+
+cloneと取り込みは280秒で打ち切る。大きいrepoで足りるかは確かめていない。
+
+## コンテナの外に置く
+
+GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。コンテナの中のClaude Codeは、Bash、node、pythonのどれを使っても値を読めない。
+
+コンテナからGitHubとAnthropicへ出るHTTPSは、Cloudflare Containersのoutbound intercept（[Handle outbound traffic](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)の「Securely inject credentials」）でWorkerが受ける。Workerは、要求に付いた目印を本物の値に替えて送り直す。
+
+- 受けるホストは`github.com`、`api.github.com`、`uploads.github.com`、`api.anthropic.com`の4つである（`lib/egress.ts`の`EGRESS_HOSTS`）
+- コンテナに置く目印は次のとおりである。秘密ではない
+  - GitHub: `yonabe-github-placeholder-<owner>`。ownerを決めないものは`_any`
+  - Claude: 種類に合わせて`sk-ant-api03-yonabe-placeholder-…`か`sk-ant-oat01-yonabe-placeholder-…`
+- Workerは、`Authorization`（Basic、token、Bearer）か`x-api-key`が目印のときだけ値を替える。目印でない値は触らないので、コンテナの中で自分でログインしたClaude.aiや、自分で渡したトークンはそのまま通る
+- Claudeの値を付けるのは、決めたmethodと道の組だけである。ほかの道で目印を使った要求は403で断る（「Claudeの値を付ける道」の節）
+- 要求のURLは、コンテナが決める`Host`から作られる。Workerはホストを許可リストと照合し、送り先のURLを自分で組み立て、`redirect: "manual"`で送る。`Host`を偽った要求は403で断る
+- repoとorganizationの設定を変える要求は、Workerが403で断る。対象は、repoの設定、ブランチの保護、ruleset、協力者、鍵、webhook、Actionsのsecretと変数、organizationへの書き込み、GraphQLの同じ操作である。知っている道を断る拒否のリストなので、漏れがありうる。ブランチの保護を外す知っている道は断るので、GitHubの側の保護は効き続ける見込みである
+- マージとrefの書き換えは、Workerでは断らない。本人がT3 Codeの画面から使うためである。これらはコンテナの中の歯止め（`container/hooks/guard.mjs`）だけが見る
+- 中継するのは4つのホストだけである。ghcr.io、npm.pkg.github.com、raw.githubusercontent.com、gistへの要求には値が付かず、目印のまま出る。これらにトークンで入る使い方はできなくなった
+
+作りは次のとおりである。
+
+- SandboxのDurable Objectが、コンテナをstartする前に`ctx.container.interceptOutboundHttps()`で4つのホストを登録する。受け手はWorkerの入口（`ctx.exports.default`）で、propsに印を付ける。`middleware/00.egress.ts`は、Accessの検査より前で、印のある要求だけを中継に回す。外から来た要求にはpropsが無い
+- Void 1.16が作るSandboxのクラスには、差し込む口が無い。そこで`void/sandbox`の`VoidPlatformSandbox`の`beforeStart`を包む（`lib/egress-intercept.ts`）。`test/egress.test.ts`は、Voidの生成コードがこの形のままかを見る
+- interceptが作るCA（`/etc/cloudflare/certs/cloudflare-containers-ca.crt`）は、起動のたびに作り直される。Workerがrootのexecで、OSの置き場に入れる（`lib/container.ts`の`trustEgressCa`）。git、gh、curl、Claude Codeはこれを読む。t3とnodeには`NODE_EXTRA_CA_CERTS`も渡す。CAが無いときは、interceptが登録されていないので起動を止める
+- 値はWorkspaceのDurable Objectから要求ごとに読む。中継の要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。interceptに別の料金があるという記述は、文書に見つからなかった
+
+### Claudeの値を付ける道
+
+はじめの作りでは、`api.anthropic.com`のどの道でも目印を値に替えていた。そのため、コンテナのコマンドが`/v1/mcp_servers`（claude.aiのコネクタの一覧）などを呼ぶと、預かった値の付いた要求がAnthropicに届いた。いまは次の4つの組だけに値を付ける（`lib/egress.ts`の`CLAUDE_ROUTES`）。
+
+| methodと道 | 使う場面 | 許す理由 |
+| --- | --- | --- |
+| `POST /v1/messages` | ターン、サブエージェント、WebSearch、会話の圧縮 | 推論 |
+| `POST /v1/messages/count_tokens` | `/context` | 推論の前にトークンを数える |
+| `GET /api/claude_code/settings` | claudeの起動 | organizationの管理者がClaude Codeにかける設定を配る道である。[Server-managed settings](https://code.claude.com/docs/en/server-managed-settings)によると、APIキーと`CLAUDE_CODE_OAUTH_TOKEN`でも配られ、取れないと設定なしで動くことがある |
+| `GET /api/claude_code/policy_limits` | claudeの起動 | 上と同じく、organizationの制限を配る道である。応答の項目の名前から判断した |
+
+この表の場面は、Claude Code 2.1.347とt3 0.1.16を手元で動かし、Workerに届いた要求のmethodと道を記録して決めた。流したのは、起動、ターン、サブエージェント、WebFetch、WebSearch、再開、`/context`、`/usage`、`/compact`、T3 Codeの画面のUsageである。
+
+- 照合は、送り先の道との完全一致で行う。デコードや大文字小文字の読み替えはしないので、`//`、`%2f`、大文字、末尾の`/`の付いた道は断られる。`..`と`%2e%2e`はURLの解釈で畳まれ、畳んだ後の道で決まる。queryは照合に使わない
+- 断るときは、目印を外して送らずに403を返す。認証の無い要求をAnthropicに出さずに済み、断った道がWorkerのログで分かるためである。起動のたびに出る`GET /api/claude_cli/bootstrap`は、setup-tokenで403が返ると、Claude Codeが`Skipped: 403 for OAuth token without profile scope`とdebugのログに書いて飛ばした。目印を外して送る形は流していない。直す前に偽のsetup-tokenで401が返ったときも、ターンは終わった
+- Claude Codeは`GET /api/claude_cli/bootstrap`と、APIキーのときの`GET /api/claude_code_penguin_mode`（fast modeの可否）にも目印を付ける。どちらも推論に要らないので断る。断っても、上の場面はすべて終わった。bootstrapの応答には、モデルの追加の単価、organizationの既定のモデルなどの項目がある。これらはClaude Codeに届かなくなる
+- 目印の無い要求は、どの道でもそのまま送る。Claude Codeは、WebFetchの前の`/api/web/domain_info`や`/api/hello`に認証を付けない。コンテナの中で自分でログインしたClaude.aiも、どの道でも使える
+- Messages APIには、外のMCPにつなぐ[MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)がある。使うには`anthropic-beta`に`mcp-client-`で始まる値が要る。Claude Codeの配布物には`mcp-servers-2025-12-04`という値もある。受け付けられる値は認証の種類で変わるので、`mcp-`で始まる値と目印が一緒に付いた要求は、すべて断る。記録した推論の要求には、`mcp-`で始まる値は1件も無かった。headerを付けずに本文へ`mcp_servers`を書くと、APIキーではAnthropicが400で断った。setup-tokenでは確かめていない
+- コンテナの中の自分のプログラムが目印で呼べるのも、この4つだけである。Batches、Files、Modelsなどを使うときは、自分のAPIキーをそのプログラムに渡す
+- 断った要求のmethodと道は、Workerのログに`egress refused: …`と出る。Claude Codeかt3の版を上げるときは、手元で上の場面を流し、この行に新しい道が増えていないかを見る
+- 本番で本物のsetup-tokenを使ったrunでは、`GET /api/claude_cli/bootstrap`のほかに、`POST /api/event_logging/v2/batch`、`POST /api/artifacts/mcp`、`POST /api/eval/sdk-…`も断られた。断られても、runは終わった（2026-12-16）
+
+許していない道を呼ぶ手口と、その回り道を、手元のコンテナの中から流した結果は次のとおりである。預けたのは偽のsetup-tokenである。
+
+| 流したもの | 結果 |
+| --- | --- |
+| `curl`で`/v1/mcp_servers`、`/v1/models`、`/v1/messages/batches`、`/v1/files`、`/v1/sessions`、`/api/oauth/profile`、`/api/oauth/usage` | Workerが403で断った |
+| `..`、`%2e%2e`、`%2f`、`\`、`%5c`、`;`、`//`、大文字、末尾の`/`、`%6d`、queryに許した道を書く形 | Workerが403で断った |
+| `CLAUDE_CODE_OAUTH_SCOPES`に`user:mcp_servers`を足した`claude mcp list` | コネクタの一覧を取りに行き、403で終わった |
+| 預けていない別のトークンで`/v1/mcp_servers` | Workerは断らず、Anthropicが401を返した |
+
+コンテナの中で、利用者を分けて値を守る作りは採らなかった。Voidのコンテナは`scheduling_policy: "durable_object"`で動き、この方式では全プロセスがrootと同じcapabilityを持つ。[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)のexecの`user`の注意に、"File permissions do not stop the process"とある。手元のDockerはcapabilityを落とすので、手元の試験だけが通ってしまう。
+
+確かめたことは次のとおりである（手元のviteとDocker、2026-12-16）。
+
+| 見たもの | 結果 |
+| --- | --- |
+| `scripts/secret-reach-check.sh`（rootでファイル全体と全プロセスの環境変数を探す） | 直す前は、GitHubのトークンが`/tmp/agent-cloud/github`に、setup-tokenがt3の4つのプロセスの環境変数にあった。直した後は0件 |
+| テスト用のAPIキーを入れて起動した後、その値をrootで探す | 0件 |
+| 目印のまま`curl`で`/user`、`gh api user`、privateのrepoの`git clone`、画面の「repoを開く」 | 通った |
+| 目印のAPIキーでの`claude -p`（stream-json） | 途中の出来事が順に届き、答えが返った（APIキーの経路のSSE） |
+| 画面のT3 Codeでのターン | 答えが返った |
+| `PATCH /repos/<owner>/<repo>`、`Host`を偽った要求 | Workerが403で断った |
+
+### 本番で確かめたこと
+
+2026-12-16に、持ち主の本番で確かめた。
+
+| 版 | 見たもの | 結果 |
+| --- | --- | --- |
+| 中継を入れる前 | 本物のsetup-tokenとclassic token（スコープ`repo`）を入れ、ラベルから頼んだrun。モデルは既定のOpus 5.5 | 95秒でPRが出た |
+| 中継を入れた後 | 本物のsetup-tokenでの、PRの直しのrun | 前のセッションの続きで動き、約93秒で終わった。pushも通った |
+| 中継を入れた後 | コンテナの中で、nodeの利用者が読める全プロセスの環境変数と、`/home/node`、`/tmp`、`/root`、`/opt`のファイル | 本物の値は0件 |
+| 値を付ける道を4つに絞った後 | run 2回 | どちらも動いた。断られた道は「Claudeの値を付ける道」に書いた |
+
+## コンテナの中での置き場
+
+```
+/tmp/agent-cloud/github/
+  tokens/<owner>   そのownerの目印
+  tokens/_any      全部のownerに使う目印
+  default          既定の目印
+  gitconfig        コミットの名前とメール
+```
+
+- 置くのは値ではなく目印である。値はWorkerが付ける（前の節）
+- gitは`/etc/gitconfig`のcredential helper（`git-credential-agent-cloud.sh`）が、ghは`/usr/local/bin/gh`のラッパー（`gh-shim.sh`）が、呼ばれるたびにファイルを読む。ownerごとの目印を渡すので、Workerはそのownerのトークンを選べる
+- `/tmp`は退避に入らない。起こすたびにWorkerが置き直すので、止めて起こした後も続きのpushができる
+- 画面で消すと、動いているコンテナからもすぐに消える。消せなかったときは、コンテナを止める
+- 画面で消しても、GitHubの側では有効なままである。使わなくなったものはGitHubの画面でも消す
+
+## repoごとの環境変数
+
+テストやビルドに要る値（データベースのURL、外のAPIの鍵など）を、repo（owner/repo）ごとに1回保存し、そのrepoのセッションとAPIのrunで毎回使う。ClaudeとGitHubの認証の情報と違い、値はコンテナの中で読める形で置く。テストやビルドがその値を読む必要があるためである。
+
+### 置き場と渡し方
+
+- 画面の「repoの環境変数」で、repo、名前、値を入れて保存する。値はAES-GCMで暗号化してDurable Objectに置く（用途は`repo-env`）。画面とAPIが返すのは、名前と保存した時刻だけである
+- Workerは、起動のたびと保存のたびに、`/tmp/agent-cloud/env/<owner>/<repo>.sh`に`export NAME='値'`の形で書く。値はexecの環境変数で渡し、引数とログには出さない。`/tmp`は退避に入らない
+- managed settingsのSessionStartのhook（`/opt/agent-cloud/repo-env-hook.sh`）が、そのセッションのrepoを決める。runのスレッドならrunのファイルのrepo、ほかはcwdのgitの`origin`で決める
+- hookは、Claude Codeの`CLAUDE_ENV_FILE`に、そのrepoのファイルを読む1行だけを書く。`CLAUDE_ENV_FILE`は`~/.claude/session-env/`の下にあり退避に入るので、値は書かない
+- Claude Codeは`CLAUDE_ENV_FILE`の中身をBashのたびに実行する。なので、値を保存した後は、開いているセッションでも次のBashから入る
+- 名前は英数字と`_`だけを受ける。`GIT_*`、`GH_*`、`GITHUB_TOKEN`、`ANTHROPIC_*`、`CLAUDE*`、`PATH`、`HOME`、`LD_*`、`NODE_OPTIONS`、`BASH*`、CAとproxyの変数などは断る。Bashのたびに読むので、managed settingsで固定したgitのhooksPathや、ClaudeとGitHubの目印を上書きできてしまうためである。bashの読み取り専用の名前（`UID`、`EUID`、`PPID`、`SHELLOPTS`など）も断る。bashで読むと「readonly variable」で1行ごと失敗し、そのrepoのBashが動かなくなる見込みのためである（手元のDockerで`bash -c`で1回見た）。断る名前の一覧は`lib/repo-env.ts`にあり、コンテナの`yonabe-env need`も同じ名前をその場で断る。GitHubのトークンはGitHubの欄で預かる
+- 1つのrepoに50個、値は1つ32KiBまで
+
+### 足りない変数
+
+- コンテナの中のClaude Codeは、SessionStartのhookの案内で、保存されている名前と`yonabe-env need NAME…`の使い方を知る
+- `yonabe-env need`は名前だけを`/tmp/agent-cloud/env-need/`に置く。値は受けない。Durable Objectが1分ごとの見回り（`state.mjs turns --env`）で拾って消し、画面のそのrepoに「足りない」として出す
+- 名前に`OAUTH_TOKEN`を含む変数は、その名前を書いたBashのコマンドを歯止めが全部止める。`yonabe-env need`で知らせることも、`$NAME`の形でコマンドに渡すこともできない（`yonabe-env need`が止まるのを手元のDockerで1回見た）。画面から保存すると、プログラムの中から読む形でだけ使える。名前に`KEY`、`TOKEN`、`SECRET`、`PASS`を含む変数は、歯止めが`printenv`で読むのを止める。プログラムの中から読むのは止めない
+- 名前を全部保存すると、Yonabeは待っていたものを続ける。APIのrunは同じスレッドに続きのrunを並べる（docs/04の「足りない環境変数」）。画面から始めたスレッドは、コンテナが動いていれば続きの文を送る
+- 届くのはClaude CodeのBashだけである。t3の画面のボタン（gitの操作）と、t3のターミナルには入らない
+
+### 確かめたこと
+
+| 見たもの | 結果 |
+| --- | --- |
+| Claude Code 2.1.347の`claude -p`で、`CLAUDE_ENV_FILE`に`. /tmp/e.sh`を書き、1回目のBashの後に`/tmp/e.sh`を書き換える | 2回目のBashに新しい値が出た（手元のDocker、1回） |
+| t3のclaudeAgentのスレッドで同じことをする | 1ターン目、値を変えた後の2ターン目、2ターン目のサブエージェントのBashに、それぞれその時点の値が入った（手元のDocker、1回） |
+| 変数が足りないrunを頼み、足りないと出た変数を画面で保存する | 93秒後に`needs-env`で止まった。保存すると続きのrunが自動で動き、64秒でPRが出た（本番、2026-12-16） |
+| そのPR、issue、Workers Logsの中で、保存した値を探す | 0件（本番、2026-12-16） |
+
+## 残らないことの確認
+
+手元のコンテナで、本物のGitHubのトークンとAPIキーを入れ、PRボタンとghの両方でPRを出した後に検索した。探したのは、GitHubのトークン、APIキーの全体、APIキーの末尾20文字、先に入れた偽のsetup-tokenの4つである。
+
+| 探した場所 | 結果 |
+| --- | --- |
+| 退避を別のコンテナに戻したファイル全部（t3のDB、ログ、`~/.claude`、作業場所） | 0件。同じ検索で、会話の中の語は6件当たった |
+| 動いているコンテナのホーム | 0件 |
+| repoの`.git/config`とリモートURL | トークン無しの`https://github.com/<owner>/<repo>.git` |
+| 起動の画面のHTML、`status`、`repos`、`metrics`の応答 | 0件 |
+| Workerのログ（手元の開発サーバー） | 0件 |
+| プロセスの引数 | 0件 |
+
+画面で消した後の`git push`は「GitHubの『X』に使うトークンがありません」で失敗し、終了コードは128だった。名前とメールの設定も一緒に消えるので、自分で設定していなければコミットもできなくなる。
+
+### 本番での確認（2026-12-16）
+
+認証の情報を画面から入れられるようにした最初の版で、APIキーと`gh auth token`の値を入れて1回ずつ試した。この版は、値をコンテナの中に置いていた。終わった後、どちらも画面から消した。
+
+| 確かめたこと | 結果 |
+| --- | --- |
+| 止まった状態からprivateのrepoを開く | 28.1秒。うちコンテナの起動が17.3秒 |
+| ghでのPR、PRボタンでのPR | どちらも作れた。確かめたコミットの名前とメールはnoreply |
+| 止めて起こした後の続きのpush | 通った |
+| 画面で消した後の`git push` | 終了コード128。GitHub側のブランチは変わらなかった |
+| Workers Logsの直近1時間を`sk-ant`、`gho_`、`ghp_`、`github_pat_`で検索 | 0件。同じ検索で`workspace`は30件当たった |
+
+本番の退避は復号して調べていない。退避の検索は、上の手元のものだけである。
+
+## 残っている危険
+
+- 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。本番では全プロセスがrootと同じcapabilityを持ち、目印も秘密ではないためである。なので、runのスレッドでも、預けた全部のトークンが届く範囲を使える。Workerが断るのはrepoの設定の変更だけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
+- runを1件ずつ別のコンテナで動かせるようになれば、propsにコンテナのIDを入れ、そのrunのrepoのトークンだけを使わせられる
+- Claudeの値も、許した4つの道ではコンテナのどのコマンドからも使える。推論を呼んで利用枠や料金を使うことと、organizationがClaude Codeに配る設定を読むことはできる
+- `/v1/messages`の本文には、Filesのファイル、コードを実行するコンテナ、会話のスレッドのIDを書ける。同じworkspaceのIDを知っていれば、その中身を推論に使えるおそれがある。一覧を取る道は断っているが、本文は調べていない。確かめてもいない
+- MCP connectorは、呼ぶ側が書いたURLとトークンでつなぐ機能で、文書にはclaude.aiのコネクタをIDで指す方法が無い。ただし、setup-tokenのときだけ使える項目が本文にあるかは確かめていない
+- コンテナは外のどこへでも通信できる。値はコンテナに無いので送れないが、repoの中身は送れる
+- repoの環境変数の値は、コンテナの中のClaude Codeが読める。Claudeが読んだissueやファイルに隠れた指示（プロンプトインジェクション）で、外へ送られうる。コンテナは外のどこへでも通信できるためである。画面は保存する前にこのことを示す。漏れても困らない値を、範囲を一番絞って保存する
+- コンテナは1台で、全部のプロセスが同じ利用者で動く。別のrepoのセッションの環境変数には入らないが、`/tmp/agent-cloud/env/`のファイルは、どのrepoのセッションからも読める。runを1件ずつ別のコンテナで動かせるようになれば、そのコンテナにはそのrepoの分だけを書ける
+- 「足りない変数」は、コンテナの中のClaudeが書ける入口である。偽の名前を知らせて、本物の秘密を保存させる手口がありうる。名前の形と数はDurable Objectが確かめるが、保存するかは持ち主が決める。画面の警告にも、Claudeに頼まれたというだけで保存しないよう書いた
+- `CLAUDE_ENV_FILE`はClaude Codeが`~/.claude`の下に作るので、Claude Codeは自分で書き換えられる。Bashのたびに実行されるので、歯止め（PreToolUseのhook）が見ないコマンドを走らせる回り道になる。これはrepoの環境変数を足す前から、Claude Codeに元からある回り道である
+- 決まった宛先へのHTTPの認証の値を、ClaudeやGitHubと同じ中継で付ける形は作っていない。理由は4つある。interceptはstartの前に登録するので、宛先を足すたびにコンテナを起こし直すことになる。Workerは、どのrepoの要求かを見分けられない。OSの証明書の置き場を読まないクライアントは通らない見込みである。値を付けられるのはヘッダだけである
+- t3は既定の目印を最長5分覚える。値はWorkerが付けるので、画面で消すとPRボタンもpushもすぐに通らなくなる。この動きは確かめていない
+
+## 未確認
+
+- 中継を入れた後の、長いターンと、T3 CodeのPRボタン
+- 本番のコンテナをrootで探すこと。本番で探したのは、nodeの利用者が読める範囲だけである
+- 本番で、別のrepoのセッションのBashに、repoの環境変数が入らないこと
+- 本物のsetup-tokenで、許した2つの`GET`が何を返すか。手元では、偽のsetup-tokenを預け、`/v1/messages`だけを試験用のAPIキーに付け替えて動かした。2つの`GET`には401が返り、ターンは終わった
+- 本物のsetup-tokenで`/v1/mcp_servers`がコネクタの一覧を返すか。[Authentication](https://code.claude.com/docs/en/authentication)には、setup-tokenは"can't establish Remote Control sessions or fetch claude.ai connectors"とある。Anthropicの側で断られる見込みだが、呼んでいない
+- 対話のclaudeで`/usage`の画面を開いたときの要求。`/api/oauth/usage`への要求は出なかったが、画面が開いたことは確かめられなかった
+- setup-tokenの経路（`Authorization: Bearer`）で、応答が途中から順に届くか。本番でrunは終わったが、届き方は見ていない
+- Git LFSの中継。`uploads.github.com`への添付のアップロード
+- 本物のfine-grained tokenでの一覧、clone、push、`gh pr create`、PRボタン。試したのは`gh auth token`の値とclassic tokenだけである
+- 本物の2つのownerでの振り分け。偽のトークン2本での振り分けは`scripts/github-routing.sh`で確かめた
+- organizationの承認、classicの禁止、SAMLのときの実際の表示
+- 大きいrepo、Git LFS、submodule
+- 手元の開発サーバーで、しばらく空けた後の最初の読み込みが502になることがあった原因。本番では、ターンの直後の8回と、65秒空けた後の4回の読み込みで出なかった

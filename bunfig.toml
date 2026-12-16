@@ -1,0 +1,3 @@
+[test]
+# artifacts/ の下に書き出した公開版の写しの試験を拾わない
+root = "test"

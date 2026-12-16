@@ -1,0 +1,84 @@
+---
+name: verify-yonabe
+description: Yonabe（T3 Code と Claude Code のコンテナを Void で Cloudflare に載せた Web アプリ）を、画面から操作して動きを確かめる。起動と停止、Claude と GitHub の認証の保存、repo を開いて PR を出すまで、issue の番号を POST して PR が出る API、MCP の道具、スレッドのターン、止めた後の復元、未ログインの拒否、速さの計測を含む。Yonabe のコードを変えた後、PR を出す前、本番のデプロイの後に使う。
+---
+
+# Yonabe を画面から確かめる
+
+触る面は Web の画面1つで、2種類ある。`/yonabe` が起動、停止、認証、repo を開く画面、それ以外の経路が t3 の画面。操作は `agent-browser` だけで行い、台本は `scripts/cloud.sh` にある。
+
+画面の文は、ブラウザの一番の言語が日本語なら日本語、ほかは英語で出る。この文書の「起動して開く」などの名前は日本語の画面のもの。判定は文でなく id と data 属性で見る。言語を決めて開くときは `--args "--lang=en-US,--accept-lang=en-US"`（日本語は `ja-JP`）を付ける。
+
+コンテナは1台しか動かない。本番を2人で同時に操作しない。先に `scripts/cloud.sh phase` を見て、`stopped` でなければ本人が使っている可能性があるので、止めずに確かめる。
+
+## Launch
+
+公開した先（既定。どこを開くかは `yonabe.config.json` の `domain` か `workersSubdomain` で決まる。無ければ `bun run setup` で作るか、持ち主からもらう）
+
+```sh
+AC_EMAIL=<Access のポリシーに入っている email> scripts/cloud.sh login   # 入っていれば何もしない。PIN は gog で自分の Gmail から読む。gog が無ければ、`--headed` の agent-browser で手で入る
+AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> scripts/cloud.sh key      # 鍵が無いときだけ。値を画面の欄に入れる。値は出ない
+scripts/cloud.sh start    # t3 の画面が出たら戻る。{"openSeconds":…} が出れば使える状態
+```
+
+手元（Docker が要る。Cloudflare には触らない。Anthropic には課金される）
+
+```sh
+printf 'AGENT_CLOUD_SECRET=%s\nDEV_NO_AUTH=1\n' "$(openssl rand -base64 32)" > .env   # 無いときだけ
+bun install && mkdir -p artifacts && (nohup bunx vite --port 5291 --strictPort > artifacts/dev.log 2>&1 & echo $! > artifacts/dev.pid)
+until curl -sf -o /dev/null http://localhost:5291/yonabe/api/status; do sleep 2; done   # 初回はイメージを組むので1分ほど
+export AC_URL=http://localhost:5291 AC_SESSION=yonabe-local AC_PROFILE=$(mktemp -d)
+```
+
+`localhost:3773` はこの Mac の t3 で、別のもの。触らない。
+
+## Doctor
+
+```sh
+scripts/cloud.sh open && scripts/cloud.sh status | jq '{phase,lastError,key,github,repo,usage}'   # 終了コード3なら login が要る
+scripts/cf-instance.sh        # Cloudflare 側の状態。running が 0 か 1
+bun run check       # 未ログインが全部断られる
+```
+
+本番のデプロイの直後は、5分待ってから `stop` と `start` をする。動いている Durable Object は最長5分、コンテナは止めるまで、前の版のまま残る。
+
+`lastError` が null で、`phase` と `running` が合っていれば操作してよい。
+
+## Drive
+
+| 命令 | すること |
+| --- | --- |
+| `scripts/cloud.sh start` / `stop` | 「起動して開く」「保存して止める」を押して待つ |
+| `scripts/cloud.sh project` | 起動した直後の t3 に `~/work/demo` を足す。復元した後は要らない |
+| `scripts/cloud.sh new [worktree]` | 新しいスレッドの下書きを開く。プロジェクトは `AC_PROJECT` で選ぶ（既定は demo） |
+| `scripts/cloud.sh claude` / `github [owner]` | 標準入力の値を画面の欄から保存する。`key` は API キー |
+| `scripts/cloud.sh repo <owner/repo>` | 「repo を開く」で開き、t3 の画面に移るまで待つ |
+| `scripts/cloud.sh github-default <owner>` / `github-delete <owner>` | 既定にする、消す。owner の無いものは `*` |
+| `scripts/cloud.sh turn '<文>'` | Haiku 5.5 で送り、「Stop generation」が消えるまで待つ |
+| `scripts/cloud.sh status` / `metrics` | 状態、ターンの数、メモリの JSON |
+| `scripts/runs.sh post <owner/repo> <issue>` / `wait <id>` / `cancel <id>` / `raw` | `POST /api/runs` を外から叩く。トークンはファイルで渡す（`features/runs-api.md`） |
+| `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |
+| `scripts/cloud.sh env` / `env-set <owner/repo> <名前>` / `env-enter …` / `env-delete …` | repo の環境変数の一覧、保存（値は標準入力）、足りない行から保存、削除（`features/repo-env.md`） |
+| `scripts/cloud.sh history [語]` / `open-session <threadId>` | 履歴の一覧の JSON。一覧の行を押して t3 のそのスレッドに移る（`features/history.md`） |
+| `scripts/measure-prod.sh starts 5` など | 速さの計測。1試行1行の JSON |
+
+判定は、`main` の `data-phase`、ボタンの名前、API の JSON で行う。画面の文章では判定しない。機能ごとの手順は `features/README.md` にある。
+
+## Evidence
+
+- 置き場は、worktree ではない本体の checkout の `artifacts/verify/<日時>/`（gitignore 済み）。`scripts/cloud.sh shot <ファイル>` で撮る
+- 操作の前と後の両方を残す。ターンは、画面の「done」だけでなく「Changes」の差分でファイルが変わったことを見る
+- 止まったことは、画面でなく `scripts/cf-instance.sh` で見る。一覧は遅れるので、`running` が 0 というだけで決めず、動いていたときと `started_at` が同じ行が `failed` か `stopped` に変わったことを見る
+- API を直接叩いた結果だけで、画面の動きを確かめたことにしない
+- 鍵とトークンの値、Cookie、PIN を証拠に入れない
+
+## Cleanup
+
+```sh
+scripts/cf-instance.sh; scripts/cloud.sh stop      # 先に started_at を控える。動いている間は課金される
+sleep 40; scripts/cf-instance.sh                   # 同じ started_at の行が failed か stopped になっていること
+scripts/cloud.sh key-delete; scripts/cloud.sh github-delete '*'    # 試験の鍵とトークンを入れたときだけ
+scripts/cloud.sh close
+[ -f artifacts/dev.pid ] && kill "$(cat artifacts/dev.pid)" && rm artifacts/dev.pid    # 手元で立てたときだけ。自分の pid だけを止める
+ls artifacts/verify                                # 証拠が残っていること
+```

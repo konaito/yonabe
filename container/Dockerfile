@@ -1,0 +1,71 @@
+# agent-cloud の試作: t3 のサーバーと Claude Code を1つのコンテナで動かす
+# Cloudflare Containers は linux/amd64 を求めるので、ビルドは --platform linux/amd64 で行う
+FROM node:24-trixie-slim
+
+# t3 の Linux 用ネイティブモジュールは libatomic1 にリンクしている（docs.docker.com の t3-code 連携の文書）
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates libatomic1 ripgrep curl procps tini \
+  && rm -rf /var/lib/apt/lists/*
+
+# t3 0.1.16 は gh の 2.81.0 以降を求める。Debian の gh は 2.46.0 なので、公式の deb を入れる
+ARG GH_VERSION=2.107.0
+ARG GH_SHA256=eef63efde703127117947baa68b4b21d29b3959a839a5ff131bcbad5e1967ba2
+RUN curl -fsSL -o /tmp/gh.deb "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.deb" \
+  && echo "${GH_SHA256}  /tmp/gh.deb" | sha256sum -c - \
+  && dpkg -i /tmp/gh.deb && rm /tmp/gh.deb
+
+ARG T3_VERSION=0.1.16
+ARG CLAUDE_CODE_VERSION=2.1.347
+RUN npm install -g "t3@${T3_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+  && npm cache clean --force
+
+# Void の sandbox.files が使う補助のバイナリ。版は node_modules/@cloudflare/sandbox に合わせる（test/versions.test.ts が確かめる）
+COPY --from=docker.io/cloudflare/sandbox:1.0.3 /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
+# Void は起動のたびに mkdir -p /workspace を走らせ、exec の既定の cwd にする
+RUN mkdir -p /workspace && chown node:node /workspace
+
+# root では動かさない。t3 の文書（docs/user/remote-access.md）が root での実行を避けるよう書いている。
+# Claude Code が root で bypassPermissions を断るかは、この試作では試していない
+USER node
+ENV HOME=/home/node
+# 利用者のデータを t3 の利用統計に送らない（docs/user/telemetry.md の DO_NOT_TRACK）
+ENV DO_NOT_TRACK=1
+WORKDIR /home/node
+# npm の t3 は 24KB の起動役で、最初の起動で GitHub Release から約 530MB の実行環境を ~/.t3/runtime に落とす。
+# 起動のたびに落とさないよう、ビルドの時に1回走らせてイメージに焼く
+RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | sed 's/^t3 v//')/.install-complete"
+# Worker（Durable Object）が exec で呼ぶ台本と、歯止め（hooks、gh のラッパー、managed settings）。
+# t3 の実行環境を焼く層より後に置き、台本を直しても 530MB の層を作り直さない。
+# /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh は root の持ち物にし、node（Claude Code）からは書き換えられない
+USER root
+COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
+# 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数
+COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-env.mjs repo-env-hook.sh /opt/agent-cloud/
+# repo ごとの環境変数の名前を見る、足りない名前を知らせる道具。Claude Code が Bash で呼ぶ
+COPY yonabe-env.sh /usr/local/bin/yonabe-env
+# GitHub: git と gh は、Worker が /tmp/agent-cloud/github に置くトークンを、repo の owner ごとに選んで毎回読む（docs/03）。
+# 設定は /etc/gitconfig に置き、退避に入る ~/.gitconfig にも、clone のリモート URL にもトークンを入れない。
+# gh は /usr/local/bin のラッパーが /usr/bin/gh より先に見つかる
+COPY gh-shim.sh /usr/local/bin/gh
+# 歯止め。PreToolUse の hook（guard.sh → guard.mjs）と git の hook（pre-push、pre-commit、repo の hook への呼び継ぎ）。
+# managed settings に置くので、repo の .claude/settings.json の disableAllHooks では外れない
+COPY hooks/ /opt/agent-cloud/hooks/
+COPY managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code \
+  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/yonabe-env /opt/agent-cloud/*.sh \
+    /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
+  && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \
+       ln -s _chain "/opt/agent-cloud/hooks/$h"; done \
+  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/yonabe-env \
+  && git config --system credential.https://github.com.helper /opt/agent-cloud/git-credential-agent-cloud.sh \
+  && git config --system credential.https://github.com.useHttpPath true \
+  && git config --system include.path /tmp/agent-cloud/github/gitconfig \
+  && git config --system core.hooksPath /opt/agent-cloud/hooks
+USER node
+EXPOSE 3780
+# PID 1 が node だと git の子プロセスが <defunct> のまま残った（ps で確認）。tini に刈り取らせる
+ENTRYPOINT ["/usr/bin/tini", "--"]
+# Cloudflare では待つだけにして、Worker が復元の後に start-t3.sh を exec で呼ぶ
+# （Void の sandbox は起動時に環境変数を渡せないので、鍵は exec の env で渡す）。
+# 手元の docker で t3 を直接立てるときは /usr/local/bin/agent-cloud-entrypoint を渡す
+CMD ["sleep", "infinity"]

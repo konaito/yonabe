@@ -1,0 +1,399 @@
+# Yonabe
+
+[T3 Code](https://github.com/pingdotgg/t3code)とClaude Codeを自分のCloudflareアカウントで動かし、ブラウザから使うための道具です。issueの番号を送ってPRを受け取ることもできます。
+
+- **要るもの**は、Workers Paidに入ったCloudflareアカウント、Claudeの支払い手段（APIキーかサブスクリプション）、導入の間だけ動かすDockerです。[全部の一覧](#要るもの)
+- **費用**は、Workers Paidの月5ドルです。既定の上限の月40時間を使い切ると、見積もりで2.24ドルが足されます。Claudeの料金は別です。[内訳](#費用)
+
+Yonabeは非公式の道具です。T3 Tools, Inc.ともAnthropicとも関係がなく、承認や支援も受けていません。
+
+English: [README.md](README.md)
+
+## できること
+
+- ブラウザでT3 Codeを開きます。Claude Codeも同じコンテナで動き、ブラウザを閉じても作業が続きます
+- APIに[issueの番号を送ると、そのissueを直してPRを出します](#apiでissueを直す)。[ラベルから頼む](#ラベルからrunを頼む)GitHub Actionsの例もあります
+- [PRへの直し](#prへの直しを頼む)を、そのPRを出したセッションの続きとして頼めます。自分の文、レビューの指摘、落ちたCIを渡せます
+- [過去のセッション](#過去のセッション)を一覧し、開き直せます。一覧はコンテナが止まっていても見られます
+- 手元のClaude Codeなどから、[MCPで頼めます](#claudeからmcpで使う)
+- [repoごとの環境変数](#repoごとの環境変数)を保存できます。足りない変数で止まったrunは、その値を保存すると続きが動きます
+- 作業場所を暗号化して自分のR2に保存し、次の起動で戻します
+- 自動で止まります。既定では、何も動いていない時間が15分続いたとき、続けて6時間動いたとき、月40時間に届いたときに止まります。[上限は画面から変えられます](#画面から上限を変える)
+- Cloudflare Accessで、決めたメールアドレスの人だけを通します
+
+1つの導入を1人で使います。複数人で使うサービスではありません。
+
+## 要るもの
+
+| もの | 説明 |
+| --- | --- |
+| Workers Paidに入ったCloudflareアカウント | 無料プランではコンテナを使えません。月5ドルからです |
+| Cloudflare Zero Trust | 無料プランで足ります。<https://one.dash.cloudflare.com/>を一度開き、チーム名を決めてください |
+| [Bun](https://bun.sh) 1.4以上とGit | |
+| Docker | 導入と更新の間だけ動かします。Docker DesktopやOrbStackなどが使えます |
+| Claudeの支払い手段 | [ClaudeとGitHubの認証情報](#claudeとgithubの認証情報)を見てください |
+
+独自ドメインは要りません。
+
+## 構成
+
+```mermaid
+flowchart LR
+  B[ブラウザ] --> A[Cloudflare Access<br>メールのコードでログイン]
+  A --> W[Worker<br>ログインをもう一度確かめる]
+  W --> D[Durable Object<br>起動、停止、上限、暗号化した鍵]
+  W --> C[コンテナ<br>T3 CodeとClaude Code]
+  D --> C
+  D --> R[(R2<br>暗号化した退避)]
+  C --> E[Worker<br>保存した認証の値を付ける]
+  E --> G[GitHub、Anthropic]
+```
+
+[Void](https://void.cloud)のアプリです。`lib/settings.ts`が設定をWorkerの構成に直し、`durable-objects/workspace.ts`がコンテナの起動と停止を決めます。
+
+このリポジトリには、T3 Codeのソース、ロゴ、ビルド済みのイメージを入れていません。コンテナを組むときに、あなたのコンピューターが公式の`t3`と`@anthropic-ai/claude-code`をnpmから入れます。どちらも改変しません。
+
+## 導入
+
+```sh
+git clone https://github.com/konaito/yonabe.git
+cd yonabe
+bun install
+bun run setup
+```
+
+`bun run setup`は、ブラウザを開いてCloudflareにログインし、誰のメールアドレスを通すかを尋ね、プラン、Docker、Zero Trustを確かめます。次に、作るもの、公開されるもの、費用がかかるものを表示し、`y`の入力を待ちます。それまでは何も作りません。計画だけを見るときは`bun run setup --plan`を使います。
+
+そのあと、次の順に作ります。
+
+1. Workerと、新しい暗号化の鍵
+2. 公開する住所のAccessのログインと、デプロイがアプリの状態を確かめるためだけに使うサービストークン。何かを配信する前に用意します
+3. 非公開のR2バケット
+4. コンテナのイメージ。手元で組み、デプロイします
+5. ログインしていない要求が断られることの確認
+
+Appleシリコンのmacで試したときは、コンテナの層が手元に残っている状態で、デプロイの段階に約3分かかりました。コンテナを一から組む時間は、それだけで1分41秒でした。どちらも1回だけの計測です。導入の全部では、イメージが送信済みのときの72秒から、214秒までの幅がありました。
+
+途中で止まったら、もう一度`bun run setup`を流してください。できている所の続きから進みます。
+
+終わったら、**`~/.config/yonabe/<名前>/master-key`の控えを取ってください**。この鍵を失うと、保存した認証情報と作業場所を開けなくなります。
+
+### 引数
+
+| 引数 | 意味 |
+| --- | --- |
+| `--name <名前>` | Workerの名前。バケットとコンテナの名前の元にもなります。既定は`yonabe`です |
+| `--email <a,b>` | ログインできる人。Accessのログインを初めて作るときだけ使います |
+| `--domain <ホスト名>` | workers.devの代わりに独自ドメインを使います。次の節を見てください |
+| `--account <ID>` | 使えるCloudflareアカウントが複数あるときに要ります |
+| `--plan` | 計画を表示して終わります |
+| `--yes` | 確認の質問を飛ばします |
+
+### 独自ドメインを使う
+
+既定の住所は`https://<名前>.<自分のサブドメイン>.workers.dev`です。同じCloudflareアカウントのゾーンにあるホスト名を使うときは、次のようにします。
+
+```sh
+bun run setup --domain yonabe.example.com
+```
+
+導入のときにも、後からでもできます。すでにDNSレコードがあるホスト名は断ります。手元で試したときは、切り替えに89秒のときと20分を超えたときがありました。新しい住所に手元から届くまで、最長で35分ほどかかることがあります。「見つからない」というDNSの答えが、その間覚えられることがあるためです。setupは届くまで待ちます。導入済みのものを切り替えるときは、先にworkers.devの住所を閉じるので、待つ間はどちらの住所も使えないことがあります。Cloudflareは、本番の用途ではworkers.devよりドメインを勧めています。元に戻すときは、`yonabe.config.json`の`domain`と、CloudflareのダッシュボードのWorkerのDomains & Routesにあるドメインを消してから、`bun run setup`を流します。
+
+## 使い方
+
+1. `https://<自分の住所>/yonabe`を開き、メールで届いたコードでログインします
+2. 認証情報を入れます（次の節）
+3. 「起動して開く」を押します。準備ができるとT3 Codeが開きます
+4. 終わったら「保存して止める」を押します。放っておいても自動で止まります
+
+手元の計測では、起動に5〜7秒かかりました。導入や更新の後の最初の起動は、9秒から111秒まで幅がありました。
+
+`/yonabe`の画面の文は、ブラウザの一番の言語が日本語なら日本語、ほかは英語で出ます。コンテナの中の文とissueへのコメントは、いつも英語です。
+
+### ClaudeとGitHubの認証情報
+
+**Claude。** `/yonabe`の画面で、次のどちらか1つを保存します。入れ直すと置き換わり、動いているコンテナは止まります。
+
+| 認証情報 | 説明 |
+| --- | --- |
+| APIキー | [Claude Console](https://platform.claude.com/)で作ります。使った分だけ課金されます。保存する前に、Anthropicに問い合わせて使えるかを確かめます |
+| setup-token | 自分の端末で`claude setup-token`を実行して作ります。Claudeのサブスクリプションを使い、期限は1年です。形だけを見て保存するので、間違っていると最初のターンで失敗します |
+
+どちらも入れずに起動し、コンテナの中のClaude Codeに自分でログインすることもできます。そのログインは保存しないので、止めると消えます。
+
+入れるのは自分の認証情報だけにしてください。Anthropicの[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)には、"developers may not collect, store, or intermediate Claude.ai credentials or session tokens"とあります。自分のトークンを自分のCloudflareに置く使い方は、作者がトークンに触れないので当たらないと解釈しています。この解釈はAnthropicに確かめていません。他人のトークンを預かるサービスとして動かさないでください。
+
+**GitHub。** privateのリポジトリ、push、PRに要ります。
+
+| トークン | 説明 |
+| --- | --- |
+| classic token（スコープ`repo`） | 1本で、自分が入れる全部のリポジトリに使えます。ownerの欄は空けます |
+| fine-grained token | owner（個人かorganization）ごとに1本です。選んだリポジトリだけに絞れます。ContentsとPull requestsの読み書きが要ります。本物では、まだ試していません |
+
+`.github/workflows`の変更をpushするには、workflowの権限も要ります。どちらのトークンでも、`main`へのpushとマージができます。YonabeはClaude Codeが走らせるコマンドを見てそれを止めますが、回り道があるので、GitHubのブランチの保護かrulesetを使ってください。
+
+トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。
+
+トークンを保存したら、「repo を開く」に`owner/repo`を入れます。cloneして、T3 Codeのプロジェクトに足します。T3 Codeの画面のPRボタンは、いつも既定のトークンを使います。ほかのownerのリポジトリでは、Claude CodeにPRを出すよう頼んでください。
+
+画面で消しても、トークンは無効になりません。GitHubやAnthropicの側でも消してください。詳しくは[docs/03-credentials.md](docs/03-credentials.md)にあります。
+
+### 過去のセッション
+
+「履歴」の節に、過去のセッションが最後に動いた順で並びます。repo、ブランチ、PR、状態も出ます。題、ブランチ、`#12`のような番号で探し、repoと状態で絞れます。コンテナが止まっていても開きます。押すと、止まっていれば起動して、T3 Codeでそのセッションを開きます。同じ会話の続きとして頼めます。T3 Codeの画面で始めたセッションも並びます。
+
+### repoごとの環境変数
+
+データベースのURLのような、テストやビルドに要る値を、repoごとに1回保存します。`/yonabe`の画面の「repo の環境変数」で、repo、名前、値を入れます。そのrepoのセッションとAPIのrunで、Claude CodeのBashが毎回読みます。開いているセッションにも、次のBashから入ります。
+
+- Claude Codeが足りないと知らせた変数の名前は、画面の同じ場所に出ます。足りなくて進めないAPIのrunは`needs-env`で終わり、Yonabeがissueに足りない名前だけを書きます。値は書きません
+- 足りない値を全部保存すると、Yonabeが同じセッションで続けます。APIのrunでは、続きのrunが自動で動きます。T3 Codeの画面で始めたセッションが続くのは、コンテナが動いているときだけです
+- 変数が入るのは、Claude CodeのBashだけです。T3 Codeの端末とgitのボタンには入りません
+- **値は、コンテナの中のClaude Codeから読めます。** Claudeが読んだissueやファイルに隠れた指示（プロンプトインジェクション）からも読めます。コンテナは1台なので、どのrepoのセッションからも、全部のrepoの値を読めます。漏れても困らない値を、範囲を一番絞って保存してください
+- `PATH`、`GITHUB_TOKEN`、`GIT_*`、`ANTHROPIC_*`のように、Yonabe、git、Claude Codeの動きを変える名前は断ります。1つのrepoに50個まで、値は1つ32KiBまでです
+
+詳しくは[docs/03-credentials.md](docs/03-credentials.md)と[docs/04-runs-api.md](docs/04-runs-api.md)にあります。
+
+### APIでissueを直す
+
+`POST /api/runs`にissueの番号を送ると、コンテナのClaude Codeがそのissueを直し、本文に`Closes #N`を書いたPRを出します。ブラウザは要りません。PRのマージは自分でします。詳しくは[docs/04-runs-api.md](docs/04-runs-api.md)にあります。
+
+最初に1回だけ用意します。
+
+1. Yonabeの画面の「API トークン」でトークンを作ります。runを起こしてよいrepoを`owner/repo`、`owner/*`、`*`で並べます。issueに無い文（`text`）を送るときだけ「文を受ける」を選びます。値は`yon_`で始まり、作った直後に1回だけ表示されます
+2. Zero Trustのダッシュボードで、Access > Service credentialsからサービストークンを作り、Client IDとClient Secretを控えます
+3. Access > Applicationsで、自分のホスト名にself-hostedのアプリを足します。パスは`api/runs`と`api/runs/*`の2つです。方針は1つで、アクションを**Service Auth**にし、そのサービストークンだけを入れます。ホスト名全体のアプリはそのままにします
+4. 新しいアプリのAUDを`yonabe.config.json`の`access.runsAud`に書き、もう一度`bun run setup`を流します
+
+サービストークンで通れるのは`/api/runs`だけです。画面とT3 Codeを含むほかの道は、Workerが断ります。
+
+APIトークンとサービストークンの組を持つ人は、許したrepoで、預けたGitHubのトークンとClaudeの鍵を使ってClaude Codeを動かせます。コンテナの歯止めには回り道があります。組が漏れたときは、GitHubのトークンが漏れたときと同じに扱ってください。許すrepoで絞れるのは、runを起こすrepoだけです。コンテナから、預けたGitHubのトークンで操作できる範囲は変わりません。範囲の外のrepoと、「文を受ける」を選んでいないトークンからの`text`は、403で断ります。どちらも、後から画面の「範囲」で変えられます。
+
+```sh
+curl -X POST https://<自分のホスト>/api/runs \
+  -H "CF-Access-Client-Id: $CLIENT_ID" -H "CF-Access-Client-Secret: $CLIENT_SECRET" \
+  -H "Authorization: Bearer $YONABE_TOKEN" \
+  -H "Idempotency-Key: owner-repo-12" \
+  -H "content-type: application/json" \
+  -d '{"repo":"owner/repo","issue":12}'
+# 202 {"run":{"id":"r_…","state":"queued","branch":"yonabe/issue-12-…",…}}
+
+curl https://<自分のホスト>/api/runs/r_… -H …   # state、threadUrl、prUrl、error
+curl -X POST https://<自分のホスト>/api/runs/r_…/cancel -H …
+curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
+```
+
+本文は`{"repo","issue"}`か`{"url":"https://github.com/owner/repo/issues/12"}`です。`source`（絞り込みに使う短い名前）と`model`も書けます。`model`を省くと、`/yonabe`の「既定のモデル」で選んだモデルを使います。選んでいなければClaude Opus 5.5（`claude-opus-5-5`）です。同じ既定は、T3 Codeの画面で新しく始める会話にも使います。T3 Codeの設定で既定のモデルを自分で選んでいれば、そちらが優先です。選び直してもコンテナは止まらず、次に始める会話から使います。同じ`Idempotency-Key`を送り直すと、同じrunが返ります。動いているrunがあるissueをもう一度送ると409です。
+
+エラーは`{"error":"…","code":"run_exists"}`の形で返ります。プログラムでは、変わらない`code`を見てください。`error`は人が読む文で、`Accept-Language`の一番の言語が日本語のときは日本語になります。失敗したrunの`error`にも、`kind`と`message`と一緒に`code`が入ります。
+
+止まっているコンテナは起動します。APIだけで起動したコンテナは、runが終わって3分で止まります。1件は30分までで、送るターンは3回までです。最初の依頼、Claudeが質問したときの答え1回、PRが出ないときの催促1回です。runが失敗したときは、Yonabeがissueに失敗の種類を1回書きます。人が止めたものと中止したものには書きません。同時に動くのは2件で、残りは20件まで順番を待ちます。
+
+| 設定 | 既定 | 意味 |
+| --- | --- | --- |
+| `access.runsAud` | なし | `/api/runs`のAccessアプリのAUD。無ければ、ログインできる人だけが`/api/runs`に届きます |
+| `access.mcpAud` | なし | `/api/mcp`のAccessアプリのAUD。無ければ`/api/mcp`は誰も通しません |
+| `limits.parallelRuns` | `2` | 同時に動かすrunの数。1〜4 |
+| `limits.runMinutes` | `30` | 1件の上限 |
+
+Claudeの利用上限（429、overloaded、hit your limit）に当たったら、やり直しません。runにリセットの時刻を書き、その時刻まで新しいrunを断ります。認証と権限のエラーは1回で止めます。ほかのエラーは、1分、2分、4分の間をあけて3回までやり直します。
+
+issueの本文とコメントは、そのissueに書ける人なら誰でも書けます。Claudeに渡すのは、持ち主、組織のメンバー、協力者（OWNER、MEMBER、COLLABORATOR）が書いた文だけで、ほかの人が立てたissueは題だけを渡します。渡す文にも、信用できない入力として印を付けます。Claude Codeは、既定のブランチへのpush、force push、ブランチの削除、PRのマージ、トークンの表示も止められます。この確かめはClaudeが走らせるコマンドを見るだけで、回り道があります。GitHubのブランチの保護かrulesetも使ってください。
+
+#### ラベルからrunを頼む
+
+issueにラベル`yonabe`を付けると、そのissueの番号を送るGitHub Actionsのworkflowです。
+
+```yaml
+on:
+  issues:
+    types: [labeled]
+jobs:
+  run:
+    if: github.event.label.name == 'yonabe'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf -X POST "https://${{ vars.YONABE_HOST }}/api/runs" \
+            -H "CF-Access-Client-Id: ${{ secrets.YONABE_CLIENT_ID }}" \
+            -H "CF-Access-Client-Secret: ${{ secrets.YONABE_CLIENT_SECRET }}" \
+            -H "Authorization: Bearer ${{ secrets.YONABE_TOKEN }}" \
+            -H "Idempotency-Key: ${{ github.repository }}-${{ github.event.issue.number }}-${{ github.run_id }}" \
+            -H "content-type: application/json" \
+            -d '{"repo":"${{ github.repository }}","issue":${{ github.event.issue.number }},"source":"label"}'
+```
+
+issueを立てる観測のボットのような自分のサービスからも、`"source":"observation"`を付けて同じように呼べます。あとで`?source=observation`でそのrunだけを一覧できます。
+
+### PRへの直しを頼む
+
+PRを出したセッションに、続きを頼めます。頼むたびに新しいrunになります。
+
+```sh
+curl -X POST https://<自分のホスト>/api/runs -H … -d '{"repo":"owner/repo","pr":34,"text":"テストを足して"}'
+curl -X POST https://<自分のホスト>/api/runs -H … -d '{"repo":"owner/repo","pr":34}'   # レビューの指摘と落ちたCIを直す
+curl -X POST https://<自分のホスト>/api/runs/r_…/messages -H … -d '{"text":"READMEも直して"}'
+```
+
+- `text`を省くと、解決していないレビューのスレッド、最後のコミットより後のレビューとコメント、落ちたチェックを読み、信用できない入力としてClaudeに渡します。レビューとコメントは持ち主、組織のメンバー、協力者のものだけで、forkのPRのチェックは渡しません
+- そのPRを出したセッションが無ければ404です。PRのブランチから新しく始めるときは`"new": true`を付けます
+- マージ済みか閉じたPRでは、最新の既定のブランチから新しいブランチを切り、新しいPRを出すようClaudeに伝えます
+- 動いているセッションへの依頼は、順番を待ちます
+
+詳しくは[docs/05-history.md](docs/05-history.md)にあります。
+
+### ClaudeからMCPで使う
+
+同じrunを、リモートのMCPサーバ`https://<自分のホスト>/api/mcp`からも使えます。道具は`create_run`、`list_runs`、`get_run`、`cancel_run`の4つです。claude.ai、Claudeのスマホのアプリ、Claude Codeからrunを頼めます。OAuthのサーバはCloudflare Accessなので、つなげるのはAccessの方針に入れた人だけです。ヘッダでつなぐ形は、Claude Codeで確かめました。claude.aiとスマホのアプリからつなぐことは、まだ試していません。読むだけの道具も3つあります。`list_sessions`と`get_session`は過去のセッションの題、repo、ブランチ、状態、PR、つながるrunを返し、会話の本文は返しません。`get_status`は、コンテナが動いているか、次に止まる時刻、今月のコンテナの時間、順番待ちのrun、Claudeの利用上限を返します。詳しくは[docs/06-mcp.md](docs/06-mcp.md)にあります。
+
+最初に1回だけ用意します。
+
+1. Zero TrustのダッシュボードのAccess > Applicationsで、自分のホスト名にself-hostedのアプリを足します。パスは`api/mcp`です。方針はアクションを**Allow**にし、自分のメールアドレスだけを入れます。ほかのアプリはそのままにします
+2. そのアプリのAdvanced settingsで**Managed OAuth**を有効にします。Claude Codeのために**Allow localhost clients**と**Allow loopback clients**も有効にし、Allowed redirect URIsに`https://claude.ai/api/mcp/auth_callback`と`https://claude.com/api/mcp/auth_callback`を足します
+3. アプリのAUDを`yonabe.config.json`の`access.mcpAud`に書き、もう一度`bun run setup`を流します。それまで`/api/mcp`は誰も通しません
+
+**claude.aiとスマホのアプリ**では、claude.aiのSettings > Connectorsでカスタムコネクタを足し、URLに`https://<自分のホスト>/api/mcp`を入れ、接続してログインします。OAuthのclient IDとsecretは空のままにします。
+
+**Claude Codeでブラウザからログインする**とき
+
+```sh
+claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp
+# そのあと Claude Code の中で /mcp を開き、ログインする
+```
+
+**Claude Codeでブラウザを使わず、ヘッダでつなぐ**ときは、アプリにアクションが**Service Auth**の方針をもう1つ足してサービストークンを入れ、Yonabeの画面でAPIトークンを作ります。
+
+```sh
+claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
+  --header "CF-Access-Client-Id: $CLIENT_ID" --header "CF-Access-Client-Secret: $CLIENT_SECRET" \
+  --header "Authorization: Bearer $YONABE_TOKEN"
+```
+
+この値はClaude Codeの設定ファイルに保存されます。先にAccessが断るので、APIトークンだけではつながりません。
+
+## 設定
+
+`bun run setup`が`yonabe.config.json`を作ります。書き換えたら、もう一度`bun run setup`を流すと反映されます。秘密の値は入らず、Gitは無視します。
+
+| キー | 既定 | 意味 |
+| --- | --- | --- |
+| `name` | `yonabe` | Workerの名前。導入した後は変えないでください |
+| `accountId` | setupが入れる | Cloudflareのアカウント |
+| `domain` | なし | 独自のホスト名 |
+| `workersSubdomain` | setupが入れる | `.workers.dev`の前の部分 |
+| `access.teamDomain`、`access.aud` | setupが入れる | Accessのチームとアプリ。無いときは、Workerが全部の要求を断ります |
+| `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
+| `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
+| `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
+| `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
+| `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
+| `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |
+
+ログインできる人は、このファイルにはありません。Zero TrustのダッシュボードのAccessで、導入の名前が付いたアプリを開いて変えてください。
+
+### 画面から上限を変える
+
+`/yonabe`の「コンテナの設定」を開くと、デプロイし直さずに上限を変えられます。変えられるのは、画面にログインした人だけです。APIトークンと、`/api/runs`のAccessアプリからは変えられません。
+
+| 設定 | 設定ファイルの項目 | 画面で選べる範囲 |
+| --- | --- | --- |
+| 1か月のコンテナの時間 | `limits.monthlyHours` | 1〜744（31日×24時間） |
+| 1回に続けて動かせる時間 | `limits.sessionHours` | 0.5〜24 |
+| ターンが無いときに止まるまでの分 | `limits.idleMinutes` | 1〜240 |
+| APIだけで起こしたときに止まるまでの分 | なし（`3`） | 1〜60 |
+| APIのrunの同時の本数 | `limits.parallelRuns` | 1〜4 |
+| run 1件の時間の上限（分） | `limits.runMinutes` | 5〜360 |
+
+- 画面で保存した値を、設定ファイルの値より先に使います。「設定ファイルの値に戻す」で画面の値を消します。設定ファイルと同じ値は保存しないので、後で設定ファイルを変えればそちらが効きます
+- 範囲の外の値は、直さずに理由を出して断ります
+- 保存した値は1分以内に効き、動いているコンテナは起動し直しません。下げた上限をもう超えていれば、次の見回りで止まります。動いているAPIのrunは止めません。同時の本数を下げると次のrunを待たせ、runの時間を下げると、もう超えているrunは時間切れにします。今月使った時間は消えません
+- 画面には、その時間を1か月で使い切ったときと、1回分の最大の費用を出します
+- `disabled`と`instanceType`は設定ファイルにだけ置きます。大きさは起動のときには選べません。Voidがアプリを組むときに固定するためです。画面には、いまの大きさと1時間あたりの費用を出します
+
+## 費用
+
+2026年12月の[コンテナ](https://developers.cloudflare.com/containers/pricing/)と[Workers](https://developers.cloudflare.com/workers/platform/pricing/)の単価から計算した見積もりです。実際の請求額ではありません。
+
+仮定は3つあります。大きさは`standard-1`（1/2 vCPU、4GiB、8GB）、CPUは動いている間ずっと使い切る、プランに含まれる分をほかのアプリが使わない、です。
+
+| 1か月のコンテナの時間 | Workers Paidの5ドルに足される額 |
+| --- | --- |
+| 10時間 | 0.14ドル |
+| 20時間 | 0.77ドル |
+| 40時間（既定の上限） | 2.24ドル |
+
+- 動いている1時間あたりの上限は0.074ドルです。内訳は、メモリ0.036ドル、CPU最大0.036ドル、ディスク0.002ドルです。CPUは使った分だけ課金されるので、実際はこれより安くなります。止まっている間はかかりません
+- Workers Paidには、毎月25GiB時のメモリ、375 vCPU分、200GB時のディスクが含まれます。同じアカウントのほかのアプリが使い切っていると、1時間ごとに最大0.074ドルかかります
+- 退避は新しい3つを残します。手元の例では1つ約10MBでした。R2には月10GBの無料枠があります
+- Workerの要求とDurable Objectの時間は、1人で使うなら含まれる分に収まる計算です。実測はしていません
+- Claudeの利用料は、Anthropicから別に請求されます
+
+上限が効くのは、このアプリの分だけです。Cloudflareには支出を止める上限が無いので、ダッシュボードで予算の通知も設定してください。
+
+## 安全の注意
+
+- **既定で閉じています。** Accessの値が無いときと、ログインのトークンが無い、期限切れ、偽物、別のアプリ向けのどれかのときは、Workerが要求を断り、何も渡しません。`bun run check`で、ログインしていない要求が断られることを外から確かめられます
+- **AccessはWorkerではなくホスト名に付けています。** Worker単位のAccessは、T3 Codeが使うWebSocketに対応していません。手で別のルートやドメインを足してもWorkerが断りますが、そこにもAccessを付けてください
+- **Claude Codeは、コンテナの中でどんなコマンドも実行できます。** インターネットのどこへでも通信できます。画面で保存したClaudeの鍵とGitHubのトークンの値は読めませんが、それを使って、Claudeを呼ぶことと、トークンの権限でGitHubを操作することはできます。キーには支出の上限を付け、トークンは要るリポジトリだけに絞ってください
+- **コンテナの中にある値は、Claude Codeから読めます。** repoごとの環境変数の値と、コンテナの中で自分でClaude Codeにログインしたときの情報が、これに当たります
+- 認証情報とrepoごとの環境変数は、マスター鍵で暗号化してから保存します。退避は、それぞれ別の鍵で暗号化します。あなたのCloudflareアカウントにWorkerをデプロイできる人は、どちらも取り出せます
+- `~/.config/yonabe/`は秘密として扱ってください。マスター鍵とデプロイ用のトークンが入っています
+- 許可したメールの受信箱を読める人は、誰でもログインできます
+
+Cloudflare、Anthropic、T3 Codeの規約は、使う人が守ってください。
+
+## 更新
+
+先に「保存して止める」を押してから、次を流します。
+
+```sh
+git pull
+bun install
+bun run setup
+```
+
+動いているコンテナは、止まるまで前のイメージのままです。Durable Objectも、5分ほど前の版のまま動くことがあります。
+
+別のコンピューターから更新するときは、`~/.config/yonabe/<名前>/`を写してから、`bun run setup --name <名前>`を流してください。設定の写しもこのディレクトリにあります。
+
+## 消し方
+
+残したい作業は、先にGitのリモートへpushしてください。消した後は戻せません。
+
+```sh
+bun run teardown
+```
+
+setupが作ったものを一覧にし、名前の入力を求めます。消すのは、IDを記録してある次のものだけです。Workerとその住所とDurable Object、コンテナのアプリとイメージ、R2バケット、Accessのアプリ、サービストークン、手元のファイルです。`bun run teardown --plan`は一覧だけを出します。
+
+`/api/runs`と`/api/mcp`のAccessアプリと、そのために足したサービストークンは、手で作ったものなのでteardownは知らず、残します。Zero Trustのダッシュボードで、Access > ApplicationsとAccess > Service credentialsから消してください。
+
+Workers Paidのプラン、Zero Trustのチーム、One-time PINのログイン方法は残します。同じアカウントのほかのアプリが使うことがあるためです。Workers Paidが要らなくなったら、自分で解約してください。
+
+## 制限
+
+- 1つの導入につき、コンテナは1台、作業場所は1つです
+- 保存するのは`~/work`、T3 Codeのデータとworktree、`~/.claude`、`~/.gitconfig`だけです。ほかの場所に入れた道具は、止めると消えます
+- 保存するのは、ターンの終わり、長いターンの10分ごと、止めるときです。コンテナが突然落ちると、最後の保存より後の作業は失われます
+- 保存のたびに作業場所の全部をまとめるので、大きいリポジトリでは起動と停止が遅くなります。どこまで実用になるかは測っていません
+- 古い会話の記録を消さないので、履歴が増えると退避が大きくなり、起動が延びます。1件1MBの合成した会話300件（退避44MB）では、画面が開くまでの中央値が6秒から17秒に延びました（[docs/05-history.md](docs/05-history.md)）
+- 決まった版のT3 Codeの内部の作りに頼っています。確かめずに`container/Dockerfile`の版を変えないでください
+- Claude Codeがrepoごとの環境変数などの秘密の値を会話に書き出すと、その会話と暗号化した退避に残ります
+- 止まった後も、開いたままのT3 Codeの画面は再接続中と出続けます。読み込み直してください
+- 次は試していません。Zero Trustやworkers.devを一度も使っていないアカウント、複数のCloudflareアカウントからの選択、setupの中での初めてのCloudflareへのログイン、最初の導入での`--domain`、上の手順でドメインからworkers.devへ戻すこと、WindowsとLinuxからの導入、スマートフォン。また、認証の値をWorkerが付けるいまの作りでは、長いターン、T3 CodeのPRボタン、Git LFSを試していません
+
+## 開発
+
+```sh
+bun install
+bunx void prepare
+bun test
+printf 'AGENT_CLOUD_SECRET=%s\nDEV_NO_AUTH=1\n' "$(openssl rand -base64 32)" > .env
+bun run dev    # Dockerが要る。Cloudflareには触らない
+```
+
+`DEV_NO_AUTH`はlocalhostだけで効き、`.env`はデプロイされません。内部の名前の一部は、最初の名前`agent-cloud`のままです。保存したデータがその名前に頼っているためです。
+
+## ライセンス
+
+[MIT](LICENSE)です。T3 CodeとClaude Codeには、それぞれのライセンスと規約があります。

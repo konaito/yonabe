@@ -1,0 +1,399 @@
+# Yonabe
+
+Run [T3 Code](https://github.com/pingdotgg/t3code) and Claude Code in your own Cloudflare account, and use them from any browser. You can also send an issue number and get a pull request back.
+
+- **You need** a Cloudflare account on the Workers Paid plan, a way to pay for Claude (an API key or a subscription), and Docker while you install. [Full list](#what-you-need)
+- **It costs** $5 a month for Workers Paid, plus an estimated $2.24 in a month that uses all 40 container hours of the default limit. Claude is paid separately. [Details](#cost)
+
+Yonabe is an unofficial tool. It is not affiliated with, endorsed by, or supported by T3 Tools, Inc. or Anthropic.
+
+日本語: [README.ja.md](README.ja.md)
+
+## What it does
+
+- Opens T3 Code in a browser, with Claude Code running next to it in one container. Work continues after you close the browser
+- [Fixes an issue and opens a pull request](#fixing-an-issue-through-the-api) when you send the issue number to its API. A GitHub Actions example [starts it from a label](#starting-a-run-from-a-label)
+- [Continues on a pull request](#following-up-on-a-pull-request) in the session that opened it, from your text, review comments or failed checks
+- Lists [past sessions](#past-sessions), even while the container is stopped, and reopens them
+- Takes requests [over MCP](#using-it-from-claude-over-mcp), for example from Claude Code on your computer
+- Keeps [environment variables for each repository](#environment-variables-for-each-repository), and continues a run when you save the one it was missing
+- Saves the workspace, encrypted, to your own R2 bucket, and restores it on the next start
+- Stops by itself: after 15 idle minutes, after 6 hours in a row, and at 40 hours a month. You can [change these limits on the page](#changing-limits-on-the-page)
+- Lets in only the email addresses you choose, through Cloudflare Access
+
+One installation is for one person. It is not a multi-user service.
+
+## What you need
+
+| What | Notes |
+| --- | --- |
+| Cloudflare account on Workers Paid | Containers are not available on the free plan. From $5 a month |
+| Cloudflare Zero Trust | The free plan is enough. Open <https://one.dash.cloudflare.com/> once and choose a team name |
+| [Bun](https://bun.sh) 1.4 or later, and Git | |
+| Docker | Running while you install or update. Docker Desktop, OrbStack and similar all work |
+| A way to pay for Claude | See [Claude and GitHub credentials](#claude-and-github-credentials) |
+
+You do not need a domain.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  B[Your browser] --> A[Cloudflare Access<br>login by email code]
+  A --> W[Worker<br>checks the login again]
+  W --> D[Durable Object<br>start, stop, limits, encrypted keys]
+  W --> C[Container<br>T3 Code + Claude Code]
+  D --> C
+  D --> R[(R2<br>encrypted backups)]
+  C --> E[Worker<br>adds the saved credentials]
+  E --> G[GitHub, Anthropic]
+```
+
+It is a [Void](https://void.cloud) app. `lib/settings.ts` turns your settings into the Worker configuration, and `durable-objects/workspace.ts` decides when the container starts and stops.
+
+This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container.
+
+## Install
+
+```sh
+git clone https://github.com/konaito/yonabe.git
+cd yonabe
+bun install
+bun run setup
+```
+
+`bun run setup` opens your browser to sign in to Cloudflare, asks which email may log in, and checks the plan, Docker and Zero Trust. Then it prints what it will create, what becomes public and what costs money, and waits for your `y`. Nothing is created before that. To only see the plan, run `bun run setup --plan`.
+
+It then creates these, in this order:
+
+1. The Worker, with a new encryption key
+2. The Access login for its address, so that the login exists before anything is served, and a service token that only the deploy uses to check the app's health page
+3. A private R2 bucket
+4. The container image, built on your computer, and the deployment
+5. A check that signed-out requests are refused
+
+In our test on an Apple silicon Mac, with the container layers already cached, the deployment step took about 3 minutes. Building the container from nothing took 1 minute 41 seconds on its own. Both were measured once. The whole install took between 72 seconds, with the image already uploaded, and 214 seconds.
+
+If it stops partway, run `bun run setup` again. It continues from what already exists.
+
+When it finishes, **back up `~/.config/yonabe/<name>/master-key`**. Without that key, saved credentials and workspaces cannot be opened.
+
+### Options
+
+| Option | Meaning |
+| --- | --- |
+| `--name <name>` | Worker name. The bucket and container are named after it. Default `yonabe` |
+| `--email <a,b>` | Who may sign in. Used only when the Access login is first created |
+| `--domain <host>` | Use your own domain instead of workers.dev. See below |
+| `--account <id>` | Needed when you can use several Cloudflare accounts |
+| `--plan` | Show the plan and stop |
+| `--yes` | Skip the confirmation |
+
+### Using your own domain
+
+By default the address is `https://<name>.<your subdomain>.workers.dev`. To use a hostname in a zone of the same Cloudflare account:
+
+```sh
+bun run setup --domain yonabe.example.com
+```
+
+You can do this at install time or later. Setup refuses a hostname that already has a DNS record. In our tests the switch took 89 seconds once and more than 20 minutes another time. The new address can take up to about 35 minutes to become reachable from your computer, because a "not found" DNS answer may be remembered for that long. Setup waits for it. When you switch an existing installation, workers.dev is turned off first, so neither address may work during that wait. Cloudflare recommends a domain over workers.dev for production use. To go back, remove `domain` from `yonabe.config.json` and the domain from the Worker's Domains & Routes in the Cloudflare dashboard, then run `bun run setup`.
+
+## Use
+
+1. Open `https://<your address>/yonabe` and sign in with the code sent to your email
+2. Add your credentials (next section)
+3. Press **Start and open**. T3 Code opens when it is ready
+4. Press **Save and stop** when you are done, or leave it. It stops by itself
+
+In our measurements a start took 5 to 7 seconds. The first start after an install or update took from 9 to 111 seconds.
+
+The page at `/yonabe` and its messages are in English, or in Japanese when that is the first language in your browser. Messages inside the container and comments on issues are always in English.
+
+### Claude and GitHub credentials
+
+**Claude.** Save one of these on the `/yonabe` page. Saving a new one replaces the old one and stops a running container.
+
+| Credential | Notes |
+| --- | --- |
+| API key | From the [Claude Console](https://platform.claude.com/). Billed per use. Checked with Anthropic before it is saved |
+| Setup token | Run `claude setup-token` on your own computer. Uses your Claude subscription and lasts one year. Only its format is checked, so a wrong one fails on the first turn |
+
+You can also start without either and sign in to Claude Code yourself inside the container. That sign-in is not saved, so it is gone after a stop.
+
+Use only your own credentials. Anthropic's [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) page says "developers may not collect, store, or intermediate Claude.ai credentials or session tokens". We read that as not covering your own token in your own Cloudflare account, which we never see. We have not confirmed this reading with Anthropic. Do not run Yonabe as a service that holds other people's tokens.
+
+**GitHub.** Needed for private repositories, pushes and pull requests.
+
+| Token | Notes |
+| --- | --- |
+| Classic token, scope `repo` | One token for every repository you can access. Leave the owner empty |
+| Fine-grained token | One token for each owner (you or an organization), limited to the repositories you pick. Needs read and write for Contents and Pull requests. We have not tested a real one yet |
+
+Add workflow permission if you want to push changes to `.github/workflows`. Either kind can also push to `main` and merge. Yonabe checks the commands Claude Code runs and blocks those, but the checks can be bypassed, so use branch protection or rulesets on GitHub.
+
+The token and the Claude key never enter the container. The Worker receives the container's traffic to GitHub and Anthropic and adds the credential there. The Claude key is added only to the requests Claude Code needs for model calls and for your organization's settings, not to other Anthropic APIs. Claude Code inside the container cannot read the values, but it can still act with the token's permissions. If you use runs, use a fine-grained token limited to the repositories you run on, not a classic token.
+
+Once a token is saved, enter `owner/repo` under **Open a repository** to clone it and add it to T3 Code. T3 Code's own pull request button always uses the default token. For other owners, ask Claude Code to open the pull request.
+
+Deleting a credential on the page does not revoke it. Revoke it at GitHub or Anthropic too. Details, in Japanese: [docs/03-credentials.md](docs/03-credentials.md).
+
+### Past sessions
+
+The **History** section lists past sessions, newest activity first, with repository, branch, pull request and state. You can search by title, branch or `#12`, and filter by repository and state. It opens while the container is stopped. Press a session to start the container if needed and open it in T3 Code, where you can keep asking in the same conversation. Sessions started in T3 Code show up too.
+
+### Environment variables for each repository
+
+Save the values your tests and builds need, such as a database URL, once for each repository. On the `/yonabe` page, under **Repository environment variables**, enter the repository, a name and a value. Claude Code reads them in every Bash command of that repository's sessions and API runs, including sessions that are already open.
+
+- When Claude Code reports that a variable is missing, its name appears in the same place on the page. An API run that cannot go on without it ends with `needs-env`, and Yonabe writes the missing names, but no values, on the issue
+- When you save all the missing values, Yonabe continues in the same session. For an API run, it starts a follow-up run by itself. A session you started in T3 Code continues only if the container is running
+- Only the Bash commands of Claude Code get the variables. T3 Code's terminal and Git buttons do not
+- **Claude Code can read these values**, and so can instructions hidden in an issue or a file it reads (prompt injection). Every session can read the values of every repository, because they all run in one container. Save only values you could afford to leak, with the narrowest scope
+- Names that Yonabe, Git or Claude Code depends on are refused, such as `PATH`, `GITHUB_TOKEN`, `GIT_*` and `ANTHROPIC_*`. A repository can have up to 50 variables of up to 32 KiB each
+
+Details, in Japanese: [docs/03-credentials.md](docs/03-credentials.md) and [docs/04-runs-api.md](docs/04-runs-api.md).
+
+### Fixing an issue through the API
+
+Send an issue number to `POST /api/runs`, and Claude Code in the container fixes the issue and opens a pull request with `Closes #N` in its body. No browser is needed. You merge the pull request yourself. Details, in Japanese: [docs/04-runs-api.md](docs/04-runs-api.md).
+
+Set it up once:
+
+1. On the Yonabe page, under **API tokens**, create a token. List the repositories it may start runs in as `owner/repo`, `owner/*`, or `*`. Turn on **Accept text** only if you will send your own instructions (`text`) that are not in an issue. The value starts with `yon_` and is shown only once
+2. In the Zero Trust dashboard, under Access > Service credentials, create a service token. Note its Client ID and Client Secret
+3. Under Access > Applications, add a self-hosted application for your hostname with two paths: `api/runs` and `api/runs/*`. Give it one policy with the action **Service Auth** that includes only that service token. Leave the application for the whole hostname as it is
+4. Copy the new application's AUD into `yonabe.config.json` as `access.runsAud`, then run `bun run setup` again
+
+The service token reaches only `/api/runs`. The Worker refuses it everywhere else, including the page and T3 Code.
+
+Whoever holds an API token together with the service token can run Claude Code in the allowed repositories with the GitHub token and the Claude key you stored. The container's guard can be bypassed, so treat a leak of the pair like a leak of your GitHub token. The allowed list limits only which repositories a run can start in. It does not narrow what the container can do with your GitHub token. Requests for a repository outside the list, and `text` from a token without **Accept text**, get 403. You can change both later with **Scope** on the page.
+
+```sh
+curl -X POST https://<your host>/api/runs \
+  -H "CF-Access-Client-Id: $CLIENT_ID" -H "CF-Access-Client-Secret: $CLIENT_SECRET" \
+  -H "Authorization: Bearer $YONABE_TOKEN" \
+  -H "Idempotency-Key: owner-repo-12" \
+  -H "content-type: application/json" \
+  -d '{"repo":"owner/repo","issue":12}'
+# 202 {"run":{"id":"r_…","state":"queued","branch":"yonabe/issue-12-…",…}}
+
+curl https://<your host>/api/runs/r_… -H …   # state, threadUrl, prUrl, error
+curl -X POST https://<your host>/api/runs/r_…/cancel -H …
+curl "https://<your host>/api/runs?state=failed&source=ci" -H …
+```
+
+The body is `{"repo","issue"}` or `{"url":"https://github.com/owner/repo/issues/12"}`. Optional: `source`, any short label you can filter by, and `model`. Without `model`, the run uses the default model chosen under "Default model" on `/yonabe`, or Claude Opus 5.5 (`claude-opus-5-5`) if none is chosen. The same default applies to new conversations you start in T3 Code, unless you chose a default model in T3 Code's own settings. Changing it does not stop the container and applies from the next conversation. Sending the same `Idempotency-Key` again returns the same run. A second request for an issue that already has a running run gets 409.
+
+Errors look like `{"error":"…","code":"run_exists"}`. Branch on `code`, which does not change. `error` is for people, and is in Japanese when `Accept-Language` asks for Japanese first. A failed run has the same `code` in its `error`, next to `kind` and `message`.
+
+It starts a stopped container. A container started only by the API stops 3 minutes after its runs end. Each run gets 30 minutes and at most 3 turns: the request, one answer if Claude asks a question, and one reminder if no pull request appears. When a run fails, Yonabe writes the kind of failure on the issue once, unless someone stopped or cancelled it. Two runs go at once. More wait in a queue of up to 20.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `access.runsAud` | none | AUD of the `/api/runs` Access application. Without it only people who can sign in reach `/api/runs` |
+| `access.mcpAud` | none | AUD of the `/api/mcp` Access application. Without it `/api/mcp` refuses everyone |
+| `limits.parallelRuns` | `2` | Runs at the same time, 1 to 4 |
+| `limits.runMinutes` | `30` | Longest single run |
+
+If Claude hits a usage limit (429, overloaded, "hit your limit"), Yonabe does not retry. It records the reset time on the run and refuses new runs until then. Authentication and permission errors stop at once. Other errors are retried up to 3 times, after 1, 2 and 4 minutes.
+
+Issue text and comments come from anyone who can write on the issue. Only text written by the owner, organization members and collaborators (OWNER, MEMBER, COLLABORATOR) goes to Claude; for an issue opened by anyone else, Claude gets the title only. That text is still marked as untrusted input. Claude Code is also blocked from pushing to the default branch, force pushing, deleting branches, merging pull requests and printing tokens. Those checks read the commands Claude runs and can be bypassed, so turn on branch protection or rulesets on GitHub as well.
+
+#### Starting a run from a label
+
+This GitHub Actions workflow sends the issue when you add the label `yonabe`.
+
+```yaml
+on:
+  issues:
+    types: [labeled]
+jobs:
+  run:
+    if: github.event.label.name == 'yonabe'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf -X POST "https://${{ vars.YONABE_HOST }}/api/runs" \
+            -H "CF-Access-Client-Id: ${{ secrets.YONABE_CLIENT_ID }}" \
+            -H "CF-Access-Client-Secret: ${{ secrets.YONABE_CLIENT_SECRET }}" \
+            -H "Authorization: Bearer ${{ secrets.YONABE_TOKEN }}" \
+            -H "Idempotency-Key: ${{ github.repository }}-${{ github.event.issue.number }}-${{ github.run_id }}" \
+            -H "content-type: application/json" \
+            -d '{"repo":"${{ github.repository }}","issue":${{ github.event.issue.number }},"source":"label"}'
+```
+
+A service of your own, such as an observation bot that files issues, can call it the same way with `"source":"observation"` and later list its runs with `?source=observation`.
+
+### Following up on a pull request
+
+Ask the session that opened a pull request for more changes. Each request becomes a new run.
+
+```sh
+curl -X POST https://<your host>/api/runs -H … -d '{"repo":"owner/repo","pr":34,"text":"Add tests"}'
+curl -X POST https://<your host>/api/runs -H … -d '{"repo":"owner/repo","pr":34}'   # fix review comments and failed checks
+curl -X POST https://<your host>/api/runs/r_…/messages -H … -d '{"text":"Update the README too"}'
+```
+
+- Without `text`, Yonabe reads unresolved review threads, reviews and comments after the last commit, and failed checks, and passes them to Claude as untrusted input. Only reviews and comments from the owner, organization members and collaborators are included, and checks are skipped for pull requests from forks
+- If no session opened that pull request, you get 404. Add `"new": true` to start a new session from the pull request's branch
+- For a merged or closed pull request, Claude is told to branch from the latest default branch and open a new pull request
+- Requests for a session that is busy wait their turn
+
+Details, in Japanese: [docs/05-history.md](docs/05-history.md).
+
+### Using it from Claude over MCP
+
+The same runs are available as a remote MCP server at `https://<your host>/api/mcp`, with the tools `create_run`, `list_runs`, `get_run` and `cancel_run`. You can ask for a run from claude.ai, the Claude mobile app or Claude Code. Cloudflare Access is the OAuth server, so only the people in your Access policy can connect. We have connected Claude Code with headers, but have not yet tried claude.ai or the mobile app. Three more tools only read: `list_sessions` and `get_session` show past sessions (title, repo, branch, state, pull request, linked run, but no conversation text), and `get_status` shows whether the container is running, when it stops next, this month's container time, queued runs and Claude's usage limit. Details, in Japanese: [docs/06-mcp.md](docs/06-mcp.md).
+
+Set it up once:
+
+1. In the Zero Trust dashboard, under Access > Applications, add a self-hosted application for your hostname with the path `api/mcp`. Give it a policy with the action **Allow** that includes only your email address. Leave the other applications as they are
+2. In its advanced settings, turn on **Managed OAuth**. Turn on **Allow localhost clients** and **Allow loopback clients** for Claude Code, and add `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` to the allowed redirect URIs
+3. Copy the application's AUD into `yonabe.config.json` as `access.mcpAud`, then run `bun run setup` again. Until then `/api/mcp` refuses everyone
+
+**claude.ai and the mobile app**: on claude.ai, open Settings > Connectors, add a custom connector with the URL `https://<your host>/api/mcp`, then connect and sign in. Leave the OAuth client ID and secret empty.
+
+**Claude Code, signing in with a browser**:
+
+```sh
+claude mcp add --transport http yonabe https://<your host>/api/mcp
+# then run /mcp inside Claude Code and sign in
+```
+
+**Claude Code, with headers and no browser**: add a second policy to the application with the action **Service Auth** that includes a service token, and create an API token on the Yonabe page.
+
+```sh
+claude mcp add --transport http yonabe https://<your host>/api/mcp \
+  --header "CF-Access-Client-Id: $CLIENT_ID" --header "CF-Access-Client-Secret: $CLIENT_SECRET" \
+  --header "Authorization: Bearer $YONABE_TOKEN"
+```
+
+Claude Code saves these values in its settings file. The API token alone is not enough, because Access stops the request first.
+
+## Settings
+
+`bun run setup` writes `yonabe.config.json`. Edit it and run `bun run setup` again to apply. It holds no secrets, and Git ignores it.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | `yonabe` | Worker name. Do not change it after installing |
+| `accountId` | set by setup | Cloudflare account |
+| `domain` | none | Your own hostname |
+| `workersSubdomain` | set by setup | The part before `.workers.dev` |
+| `access.teamDomain`, `access.aud` | set by setup | Your Access team and application. Without them the Worker refuses every request |
+| `limits.monthlyHours` | `40` | Container hours per month (UTC). It will not start past this, and stops when it gets there |
+| `limits.sessionHours` | `6` | Longest single run |
+| `limits.idleMinutes` | `15` | Minutes without a running turn before it stops |
+| `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
+| `disabled` | `false` | `true` refuses to start and stops a running container |
+| `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing |
+
+Who may sign in is not in this file. Change it in the Zero Trust dashboard, under Access, in the application with your installation's name.
+
+### Changing limits on the page
+
+Open "Container settings" on `/yonabe` to change the limits without deploying again. Only someone signed in to the page can change them. API tokens and the `/api/runs` Access application cannot.
+
+| Setting | From the file | Range on the page |
+| --- | --- | --- |
+| Container hours per month | `limits.monthlyHours` | 1 to 744 (31 days of 24 hours) |
+| Longest single session (hours) | `limits.sessionHours` | 0.5 to 24 |
+| Minutes without a turn before it stops | `limits.idleMinutes` | 1 to 240 |
+| Minutes before a container started only by the API stops | none, `3` | 1 to 60 |
+| API runs at the same time | `limits.parallelRuns` | 1 to 4 |
+| Longest single API run (minutes) | `limits.runMinutes` | 5 to 360 |
+
+- A value saved on the page wins over the file. "Reset to the config file" removes the page values. A value equal to the file's is not kept, so later changes to the file still apply
+- Values outside the range are refused with the reason. They are not adjusted
+- Saved values apply within a minute and do not restart a running container. If a running container is already past a lowered limit, it stops at the next check. Running API runs keep going. Fewer runs at the same time makes the next ones wait, and a shorter run limit times out runs already past it. Hours used this month are kept
+- The page shows the most a full month at the chosen hours, and one session, can cost
+- `disabled` and `instanceType` stay in the file. The size cannot be chosen when starting, because Void fixes it when it builds the app. The page shows the current size and its cost per hour
+
+## Cost
+
+Estimated from Cloudflare's list prices for [containers](https://developers.cloudflare.com/containers/pricing/) and [Workers](https://developers.cloudflare.com/workers/platform/pricing/), as of December 2026. These are not from an actual bill.
+
+Assumptions: `standard-1` (1/2 vCPU, 4 GiB, 8 GB), the CPU fully busy the whole time, and nothing else in the account using the included amounts.
+
+| Container hours in a month | On top of the $5 Workers Paid plan |
+| --- | --- |
+| 10 | $0.14 |
+| 20 | $0.77 |
+| 40 (the default limit) | $2.24 |
+
+- A running hour is at most $0.074: memory $0.036, CPU up to $0.036, disk $0.002. CPU is billed only for what is used, so real use costs less. A stopped container costs nothing
+- Workers Paid includes 25 GiB-hours of memory, 375 vCPU-minutes and 200 GB-hours of disk each month. If other apps in your account use them up, expect up to $0.074 for every hour
+- Backups keep the three newest copies. Ours were about 10 MB each. R2 includes 10 GB a month
+- Worker requests and Durable Object time should stay within the included amounts for one person. We calculated this and did not measure it
+- Claude usage is billed separately by Anthropic
+
+The limits apply to this app only. Cloudflare has no hard spending cap, so also set a budget alert in the dashboard.
+
+## Security
+
+- **The default is closed.** If the Access values are missing, or a login token is absent, expired, forged or for another application, the Worker refuses the request and passes nothing on. `bun run check` confirms from outside that signed-out requests are refused
+- **Access sits on the hostname, not on the Worker.** Cloudflare's Worker-level Access does not support WebSockets, which T3 Code needs. If you add another route or domain by hand, the Worker still refuses it, but put Access there too
+- **Claude Code can run any command in the container** and can reach the whole internet. It cannot read the Claude key or the GitHub token you saved on the page, but it can use them: to call Claude, and to do on GitHub what the token allows. Give it keys with a spending limit and tokens for only the repositories it needs
+- **Claude Code can read what is inside the container**, including the repository environment variables, and your Claude sign-in if you sign in there yourself
+- Saved credentials and repository environment variables are encrypted with your master key before they are stored. Backups are encrypted with a key of their own. Anyone who can deploy Workers in your Cloudflare account can still get at them
+- Treat `~/.config/yonabe/` as secret. It holds the master key and the deploy token
+- Anyone who can read the email inbox you allowed can sign in
+
+You are responsible for following the terms of Cloudflare, Anthropic and T3 Code.
+
+## Update
+
+Press **Save and stop** first, then:
+
+```sh
+git pull
+bun install
+bun run setup
+```
+
+A container that is already running keeps its old image until it stops. The Durable Object can keep running the old code for about five minutes.
+
+To update from another computer, copy `~/.config/yonabe/<name>/` there, then run `bun run setup --name <name>`. Your settings are kept in that folder too.
+
+## Remove
+
+Push any work you want to keep to a Git remote first. The workspace cannot be recovered afterwards.
+
+```sh
+bun run teardown
+```
+
+It lists everything setup created and asks you to type the name. It deletes only those items, by ID: the Worker with its address and Durable Objects, the container application and its images, the R2 bucket, the Access application, the service token, and the local files. `bun run teardown --plan` only prints the list.
+
+The Access applications for `/api/runs` and `/api/mcp`, and the service tokens you added for them, were made by hand, so teardown does not know about them and leaves them. Delete them in the Zero Trust dashboard, under Access > Applications and Access > Service credentials.
+
+It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login method, because other apps in your account may use them. Cancel Workers Paid yourself if you no longer need it.
+
+## Limits
+
+- One container and one workspace per installation
+- Only `~/work`, T3 Code's data and worktrees, `~/.claude` and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
+- The workspace is saved when a turn ends, every 10 minutes during a long turn, and at stop. If the container crashes, work since the last save is lost
+- Each save packs the whole workspace, so large repositories make starting and stopping slower. We have not measured how large is practical
+- Old conversations are kept, so the backup grows with history and starts get slower. With 300 synthetic 1 MB conversations (a 44 MB backup), the page took a median of 17 seconds to open instead of 6 ([docs/05-history.md](docs/05-history.md))
+- It depends on internal details of the pinned T3 Code version. Do not change the version in `container/Dockerfile` without testing
+- If Claude Code prints a secret in a conversation, such as a repository environment variable, it stays in that conversation and in its encrypted backup
+- After a stop, an open T3 Code tab keeps saying it is reconnecting. Reload it
+- Not tested: an account that has never used Zero Trust or workers.dev, choosing between several Cloudflare accounts, the first browser sign-in to Cloudflare during setup, using `--domain` on the very first install, going back from a domain to workers.dev with the dashboard steps above, installing from Windows or Linux, and phones. With credentials added by the Worker, as they are now, we have also not tested long turns, T3 Code's pull request button, or Git LFS
+
+## Development
+
+```sh
+bun install
+bunx void prepare
+bun test
+printf 'AGENT_CLOUD_SECRET=%s\nDEV_NO_AUTH=1\n' "$(openssl rand -base64 32)" > .env
+bun run dev    # needs Docker. Does not touch Cloudflare
+```
+
+`DEV_NO_AUTH` works only on localhost, and `.env` is never deployed. Some internal names still say `agent-cloud`, the project's first name. Saved data depends on them.
+
+## License
+
+[MIT](LICENSE). T3 Code and Claude Code have their own licenses and terms.

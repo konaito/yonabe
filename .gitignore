@@ -1,0 +1,13 @@
+artifacts/
+node_modules/
+dist/
+.void/
+.env
+.env.*
+.wrangler/
+.void-wrangler.jsonc
+.cloudflare/
+yonabe.config.json
+.private-values
+# 導入ごとの記録。bun run setup が ~/.config/yonabe/<名前>/ に写しを置く
+void.lock.json

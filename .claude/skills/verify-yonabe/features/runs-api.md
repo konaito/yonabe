@@ -1,0 +1,36 @@
+# issue の番号から PR を出す API
+
+台本は `scripts/runs.sh`。ブラウザは使わない。仕組みは `docs/04-runs-api.md` にある。
+
+## 前に要るもの
+
+- Claude の試験の鍵と、試験用 repo の owner の GitHub のトークンを、画面から入れてある（`claude-auth.md`、`github.md`）。本番に本人の鍵やトークンが入っていたら、触らずに止まる
+- 画面の「API トークン」で作った値を、本体の checkout の `artifacts/` の下のファイルに1行で置き、`RUNS_TOKEN_FILE` で渡す。作るときに、許す repo に試験用 repo を入れる。`text` を試すときだけ「文を受ける」を選ぶ
+- 本番だけ: `/api/runs` の Access アプリに入れたサービストークンを `{"client_id","client_secret"}` のファイルにし、`RUNS_ACCESS_FILE` で渡す
+- 試験用の private repo に issue を作る。`gh issue create -R <owner/repo> --title … --body …`
+
+## 手順
+
+```sh
+export RUNS_TOKEN_FILE=… RUNS_ACCESS_FILE=…      # 手元は RUNS_URL=http://localhost:5291 も
+scripts/cloud.sh status | jq .phase             # stopped から始める
+id=$(scripts/runs.sh post <owner/repo> <issue> key-1 | jq -r .run.id)
+scripts/runs.sh wait "$id" | jq '.run|{state,prUrl,error,threadUrl}'
+gh pr view <番号> -R <owner/repo> --json headRefName,body,files    # ブランチが run の branch、本文の1行目が Closes #N、差分が issue のとおり
+```
+
+| 確かめること | 命令 | 終わったと言える状態 |
+| --- | --- | --- |
+| 止まった状態から PR まで | 上の手順 | `state` が done、`prUrl` の PR の head が run の `branch` |
+| model を省く | 画面の「既定のモデル」で `claude-haiku-5-5` を選び、`RUNS_MODEL= scripts/runs.sh post …` | `state` が done、run の `model` が選んだ値。`#model-section` の `data-model` も同じ値 |
+| 同時の2件が混ざらない | 2件を続けて `post` し、両方 `wait` | PR が2つ、ブランチと差分がそれぞれの issue のものだけ |
+| 断り方 | `raw POST /api/runs '<本文>'`、トークンを外す（`RUNS_TOKEN_FILE` に違う値） | 401、403（消したトークン、範囲の外の repo、文を受けないトークンの `text`）、404（無い issue）、409（閉じた issue、動いている同じ issue）、422（PR の番号、トークンの無い owner）、同じ Idempotency-Key は 200 で同じ id |
+| トークンの範囲 | 手元で `RUNS_URL=http://localhost:5291 scripts/token-scope-check.sh` | 全行 OK で終了コード0。範囲の外の repo（`repo`、`url`、PR）と、文を受けないトークンの `text` と `messages` が 403。範囲の中は 403 以外 |
+| 途中で止める | 長いコマンドを頼む issue で `post` し、`running` になってから `cancel` | `cancelled`。コンテナの中にそのスレッドの claude と子のコマンドが残らない |
+| Access | サービストークンで `/yonabe`、`/yonabe/api/status`、`/`、`/api/projects` を叩く | 全部 403。`/api/runs` だけ通る |
+
+## 片付け
+
+- 試験の run が動いていれば `cancel`
+- 画面の「API トークン」で試験のトークンを消し、`raw GET /api/runs` が 403 になることを見る
+- 試験のトークンのファイルを消す。試験用 repo の PR と issue は閉じる

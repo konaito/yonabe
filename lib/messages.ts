@@ -1,0 +1,507 @@
+// 画面とエラーの文（英語と日本語）の置き場。文を足すときはここに [英語, 日本語] の組で足す。片方が欠けると型で落ちる。
+//
+//   - 既定は英語。Accept-Language で一番に望まれている言語が日本語のときだけ日本語を出す。切り替えの設定は無い
+//   - ERRORS のキーは、API の応答の code になる。呼ぶ側が読むので、決めたら変えない（test/messages.test.ts が一覧を見る）
+//   - Durable Object は言語を知らないまま文を作って保存するので、文でなく Msg（code と args）を渡す。文にするのは routes と画面だけ。
+//     保存した古い記録と、入れ替わる前の Durable Object は文字列を返すので、Text は文字列も受けてそのまま出す
+//   - コンテナの中の文、issue に書くコメント、Claude への依頼、ログは英語だけ
+import { redact } from "./redact";
+
+export type Lang = "en" | "ja";
+type Pair = readonly [en: string, ja: string];
+
+const ERRORS = {
+  // 要求の形
+  no_route: ["No such path or method", "その道か method はありません"],
+  invalid_body: ["The body must be a JSON object", "本文は JSON のオブジェクトにしてください"],
+  unknown_field: ["Unknown field: {name}", "知らない項目です: {name}"],
+  url_invalid: [
+    "url must look like https://github.com/owner/repo/issues/12 or …/pull/34, and cannot be combined with repo, issue or pr",
+    "url は https://github.com/owner/repo/issues/12 か …/pull/34 の形で、repo、issue、pr と一緒には書かないでください",
+  ],
+  repo_required: ["repo is required, as owner/repo. This API token has no default repository", "repo を owner/repo の形で書いてください（この API トークンには既定の repo がありません）"],
+  repo_invalid: ["repo must be owner/repo", "repo は owner/repo の形で書いてください"],
+  issue_or_pr: ["Use either issue or pr, not both", "issue と pr はどちらか1つにしてください"],
+  issue_invalid: ["issue must be an integer of 1 or more", "issue は1以上の整数で書いてください"],
+  pr_invalid: ["pr must be an integer of 1 or more", "pr は1以上の整数で書いてください"],
+  source_invalid: ["source must be up to 64 letters, digits or ._:/- characters", "source は64文字までの英数字と ._:/- にしてください"],
+  limit_out_of_range: ["{name} must be a number from {min} to {max}", "{name} は {min} から {max} までの数にしてください"],
+  limit_out_of_range_integer: ["{name} must be a whole number from {min} to {max}", "{name} は {min} から {max} までの整数にしてください"],
+  model_invalid: ["model must be a model name such as claude-haiku-5-5", "model は claude-haiku-5-5 のようなモデルの名前にしてください"],
+  text_invalid: ["text must be a string of 1 to 20000 characters", "text は1文字以上20000文字までの文字列にしてください"],
+  new_invalid: ["new must be true or false", "new は true か false にしてください"],
+  pr_only_fields: ["text and new can only be used with pr", "text と new は、pr を指定したときだけ使えます"],
+  idempotency_key_invalid: ["Idempotency-Key must be up to 200 printable ASCII characters", "Idempotency-Key は200文字までの表示できる ASCII にしてください"],
+  state_invalid: ["state must be one of {states}", "state は {states} のどれかです"],
+  thread_id_invalid: ["threadId is not valid", "threadId の形が違います"],
+  id_invalid: ["id is not valid", "id がおかしいです"],
+
+  // API トークン
+  api_token_missing: ["API token required. Send Authorization: Bearer yon_…", "API トークンがありません。Authorization: Bearer yon_… を付けてください"],
+  api_token_malformed: ["The API token is not in the right format", "API トークンの形が違います"],
+  api_token_rejected: ["This API token does not work. It was deleted, or belongs to another Yonabe", "この API トークンは使えません。消されたか、別の Yonabe のものです"],
+  api_token_name_invalid: ["Enter a name of up to 40 characters", "名前は40文字までで入れてください"],
+  api_token_repo_invalid: ["Enter the default repository as owner/repo", "既定の repo は owner/repo の形で入れてください"],
+  api_token_limit: ["You can have up to 20 API tokens. Delete one you do not use", "API トークンは20本までです。使わないものを消してください"],
+  api_token_not_found: ["That API token does not exist", "その API トークンはありません"],
+  api_token_allow_invalid: ["List the allowed repositories as owner/repo, owner/* or *", "許す repo は owner/repo、owner/*、* を並べて書いてください"],
+  api_token_allow_empty: ["List at least one allowed repository, such as owner/repo or owner/*", "許す repo を1つ以上書いてください（例: owner/repo、owner/*）"],
+  api_token_allow_too_many: ["You can list up to {max} allowed repositories", "許す repo は{max}個までにしてください"],
+  api_token_allow_entry: ["The allowed repository \"{entry}\" must be owner/repo, owner/* or *", "許す repo の「{entry}」は owner/repo、owner/*、* のどれかの形にしてください"],
+  api_token_text_flag_invalid: ["text must be true or false", "text は true か false にしてください"],
+  api_token_default_outside: ["Add the default repository ({repo}) to the allowed repositories", "既定の repo（{repo}）を許す repo に入れてください"],
+  api_token_out_of_scope: [
+    "{repo} is not among this API token's allowed repositories. Add it to the token under API tokens on the Yonabe page",
+    "{repo} はこの API トークンの範囲の外です。Yonabe の画面の「API トークン」で、このトークンの許す repo に足してください",
+  ],
+  api_token_no_text: [
+    "This API token does not accept text. To send text, turn on Accept text for the token under API tokens on the Yonabe page",
+    "この API トークンは持ち主の文（text）を受けません。送るなら、Yonabe の画面の「API トークン」で、このトークンの「文を受ける」を選んでください",
+  ],
+
+  // Claude の認証
+  claude_auth_invalid: [
+    "Enter an API key from the Claude Console (sk-ant-api… or sk-ant-usr…) or a token from claude setup-token (sk-ant-oat…)",
+    "使えるのは、Claude Console の API キー（sk-ant-api… か sk-ant-usr…）と、claude setup-token のトークン（sk-ant-oat…）です",
+  ],
+  claude_unreachable: ["Could not reach Anthropic to check the API key. Nothing was saved", "Anthropic に届かず、API キーを確かめられませんでした。保存していません"],
+  claude_key_rejected: ["Anthropic rejected this API key. Nothing was saved", "この API キーは Anthropic に受け付けられませんでした。保存していません"],
+  claude_key_unchecked: ["Could not check the API key (Anthropic returned {status}). Nothing was saved", "API キーを確かめられませんでした（Anthropic の応答 {status}）。保存していません"],
+
+  // GitHub
+  github_token_invalid: [
+    "Enter a GitHub fine-grained token (github_pat_…), a classic token (ghp_…) or a gh token (gho_…)",
+    "使えるのは、GitHub の fine-grained token（github_pat_…）、classic token（ghp_…）、gh のトークン（gho_…）です",
+  ],
+  github_owner_invalid: ["The owner must be a GitHub user or organization name", "owner は、GitHub の個人か organization の名前にしてください"],
+  github_owner_not_found: ["GitHub has no owner named {owner}", "GitHub に「{owner}」という owner がありません"],
+  github_token_not_saved: ["{reason}. Nothing was saved", "{reason}。保存していません"],
+  github_token_not_found: ["That token does not exist", "そのトークンはありません"],
+  github_token_missing: [
+    "No GitHub token for {owner}. Add one on the Yonabe page with {owner} as the owner",
+    "「{owner}」に使う GitHub のトークンがありません。Yonabe の画面で owner を「{owner}」にして足してください",
+  ],
+  github_unreachable: ["Could not reach GitHub", "GitHub に届きませんでした"],
+  github_unauthorized: ["GitHub rejected this token. It has expired or was revoked", "このトークンは GitHub に受け付けられませんでした。期限が切れているか、取り消されています"],
+  github_forbidden: [
+    "GitHub refused this token (403). The organization may not allow this kind of token, SAML approval may be needed, or a permission is missing",
+    "GitHub がこのトークンを断りました（403）。organization がこの種類のトークンを禁じているか、SAML の承認か、権限が足りません",
+  ],
+  github_not_found: ["Not found. The name is wrong, or the token has no access", "見つかりません。名前が違うか、トークンに権限がありません"],
+  github_status: ["GitHub returned {status}", "GitHub の応答が {status} でした"],
+  github_scope_missing: ["This token does not have the repo scope", "このトークンには repo のスコープがありません"],
+  github_user_unreadable: ["Could not read the GitHub user", "GitHub の利用者を読めませんでした"],
+  github_owner_unreadable: ["Could not read the GitHub owner", "GitHub の owner を読めませんでした"],
+  github_repo_unreadable: ["Could not read the GitHub repository", "GitHub の repo を読めませんでした"],
+  github_reviews_unreadable: ["Could not read the reviews of pull request #{pr}", "PR #{pr} のレビューを読めませんでした"],
+  github_reviews_failed: ["Could not read the reviews of pull request #{pr}: {reason}", "PR #{pr} のレビューを読めませんでした: {reason}"],
+  about_repo: ["{repo}: {reason}", "{repo}: {reason}"],
+
+  // 起動、停止、repo を開く
+  disabled: ["Starting is turned off (disabled in yonabe.config.json)", "起動は止めてあります（yonabe.config.json の disabled）"],
+  month_limit: ["This month's container hours have reached the limit ({hours} hours)", "今月のコンテナの時間が上限（{hours}時間）に届いています"],
+  not_running: ["Not running", "動いていません"],
+  stopping: ["Yonabe is stopping. Try again once it has stopped", "止めているところです。止まってからもう一度押してください"],
+  stopped: ["Yonabe is stopped", "Yonabe: 止まっています"],
+  container_unreachable: ["Yonabe could not reach the container", "Yonabe: コンテナに届きませんでした"],
+  repo_busy: ["{repo} is being opened. Try again when it is done", "{repo} を開いているところです。終わってからもう一度押してください"],
+  repo_open_interrupted: ["Interrupted twice", "2回途中で切れました"],
+  repo_open_stopped: ["The container stopped before the repository was opened", "開く前にコンテナが止まりました"],
+  boot_failed: ["Could not start: {reason}", "起動に失敗しました: {reason}"],
+  boot_interrupted: ["Starting was interrupted twice", "起動が2回途中で切れました"],
+  container_lost: ["The container stopped unexpectedly. The next start restores the last backup", "コンテナが途中で止まりました。最後に保存したところから戻せます"],
+  save_failed: ["Could not save before stopping (attempt {tries}): {reason}", "止める前の保存に失敗しました（{tries}回目）: {reason}"],
+  destroy_failed: ["Could not remove the container: {reason}", "コンテナを消せませんでした: {reason}"],
+  backups_broken: ["No backup can be restored. All of them are damaged", "戻せる退避がありません。どれも壊れていました"],
+  backup_missing: ["Backup {object} is not in R2", "退避 {object} が R2 にありません"],
+  backup_restore_failed: ["Could not restore any backup (tried {count}): {reason}", "退避を戻せませんでした（{count}つ）: {reason}"],
+  backup_unreadable: ["Could not read the backup file", "退避のファイルが読めません"],
+  backup_size_mismatch: ["The backup in R2 has the wrong size ({got} / {want})", "R2 に置いた大きさが違います（{got} / {want}）"],
+  t3_token_rejected: ["T3 Code rejected the token it just issued", "発行した t3 のトークンが通りません"],
+  t3_thread_id_missing: ["t3 thread start did not return a thread id", "t3 thread start がスレッドの id を返しませんでした"],
+  t3_mcp_status: ["T3 Code's MCP server returned {status}", "t3 の MCP の応答が {status} でした"],
+  t3_mcp_unauthorized: ["T3 Code's MCP server rejected the token", "t3 の MCP のトークンが通りませんでした"],
+  t3_mcp_failed: ["T3 Code's MCP server failed ({tool})", "t3 の MCP の {tool} が失敗しました"],
+  t3_mcp_error: ["T3 Code's MCP server failed ({tool}): {reason}", "t3 の MCP の {tool}: {reason}"],
+  secret_invalid: ["AGENT_CLOUD_SECRET must be 32 bytes in base64", "AGENT_CLOUD_SECRET は base64 の32バイトにしてください"],
+  ciphertext_short: ["The encrypted value is too short", "暗号文が短すぎます"],
+
+  // run を受け付けるとき
+  mcp_issue_only: ["MCP accepts issues only. To continue a pull request, use POST /api/runs", "MCP で受けるのは issue だけです。PR への続きは POST /api/runs で送ってください"],
+  run_not_found: ["That run does not exist", "その run はありません"],
+  issue_not_found: ["{repo}#{issue} was not found. The number is wrong, or the token has no access", "{repo} の #{issue} が見つかりません。番号が違うか、トークンに権限がありません"],
+  pr_not_found: ["Pull request {repo}#{pr} was not found. The number is wrong, or the token has no access", "{repo} の PR #{pr} が見つかりません。番号が違うか、トークンに権限がありません"],
+  repo_archived: ["{repo} is archived", "{repo} はアーカイブされています"],
+  issue_is_pr: ['#{issue} is a pull request. To follow up on it, send "pr": {issue}', '#{issue} は PR の番号です。PR への続きは "pr": {issue} で送ってください'],
+  issue_closed: ["#{issue} is closed", "#{issue} は閉じた issue です"],
+  run_exists: ["{repo}#{issue} already has a run in progress ({run})", "{repo} の #{issue} はもう動いています（{run}）"],
+  container_stopping: ["The container is stopping. Send this again in about a minute", "コンテナを止めている途中です。1分ほど待って送り直してください"],
+  claude_limit_hold: [
+    "Claude hit a usage limit. New runs are refused until {until} ({reason})",
+    "Claude の利用上限に当たっています。{until} まで新しい run を受けません（{reason}）",
+  ],
+  queue_full: ["The queue is full ({count} runs)", "順番待ちが上限（{count}件）に届いています"],
+  run_ended: ["The run has already ended ({state})", "もう終わっています（{state}）"],
+  run_no_thread: ["That run has no thread yet. Send this after it starts", "その run にはスレッドがまだありません。始まってから送ってください"],
+  run_no_pr: ["This run has no pull request yet. Write what you want in text", "この run にはまだ PR がありません。頼むことを text に書いてください"],
+  pr_from_fork: [
+    "Pull request #{pr} comes from a branch in another repository (a fork). You can only follow up on pull requests from the same repository",
+    "PR #{pr} は別の repo（fork）のブランチから出ています。続きを頼めるのは、同じ repo のブランチの PR だけです",
+  ],
+  pr_nothing_to_fix: [
+    "Pull request #{pr} has no unresolved review comments or failed checks. Write what you want in text",
+    "PR #{pr} に、まだ対応していないレビューの指摘も、落ちた CI もありません。頼むことを text に書いてください",
+  ],
+  pr_session_not_found: [
+    'No session opened pull request {repo}#{pr}. Add "new": true to start a new one from its branch',
+    '{repo} の PR #{pr} を出したセッションが見つかりません。PR のブランチから新しく始めるときは "new": true を付けてください',
+  ],
+
+  // 履歴から開くとき
+  session_not_found: ["That session does not exist", "そのセッションはありません"],
+  session_gone: [
+    "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
+    "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
+  ],
+
+  // run が終わった理由（run の error）。claude_ の3つは Claude Code が出した文をそのまま見せる
+  claude_limit: ["{text}", "{text}"],
+  claude_auth: ["{text}", "{text}"],
+  claude_error: ["{text}", "{text}"],
+  claude_limit_previous: ["An earlier run hit a Claude usage limit: {reason}", "前の run が Claude の利用上限に当たりました: {reason}"],
+  unknown_reason: ["Unknown reason", "理由は分かりません"],
+  run_timeout: ["Stopped at the limit for one run ({minutes} minutes)", "1件の上限（{minutes}分）に届いたので止めました"],
+  run_timeout_unreadable: ["Reached the time limit for one run while its thread could not be read: {reason}", "スレッドを読めないまま1件の上限の時間に届きました: {reason}"],
+  run_needs_input: ["Stopped because it kept waiting for an answer. Open the thread to continue", "人の答えを待つ状態が続いたので止めました。スレッドを開けば続きを頼めます"],
+  run_needs_env: [
+    "Stopped because these repository environment variables are not set: {names}. Save them on the Yonabe page and the run continues in the same thread",
+    "repo の環境変数が足りないので止めました: {names}。Yonabe の画面で保存すると、同じスレッドで続きます",
+  ],
+  run_without_pr: ["No pull request was opened", "PR が出ませんでした"],
+  run_without_pr_reply: ["No pull request was opened. Last reply: {reply}", "PR が出ませんでした。最後の返事: {reply}"],
+  run_thread_stopped: ["The T3 Code thread ended as {status}", "t3 のスレッドが {status} になりました"],
+  run_cancelled: ["Cancelled through the API", "API から中止しました"],
+  run_start_interrupted: ["Interrupted twice while starting the thread", "スレッドを起こす途中で2回切れました"],
+  run_start_failed: ["Could not start the thread: {reason}", "スレッドを起こせませんでした: {reason}"],
+  run_follow_up_failed: ["Could not send the follow-up: {reason}", "続きを送れませんでした: {reason}"],
+  run_issue_closed: ["#{issue} was closed", "#{issue} は閉じられました"],
+  run_pr_missing: ["This run has no pull request", "この run には PR がありません"],
+  stopped_idle: ["The container stopped while idle", "動いていない間にコンテナが止まりました"],
+  stopped_session_limit: ["The container reached the limit for one session", "連続で動かせる時間の上限でコンテナが止まりました"],
+  stopped_month_limit: ["The container reached this month's limit", "今月のコンテナの時間の上限で止まりました"],
+  stopped_disabled: ["Stopped by the settings", "設定で止めました"],
+  stopped_by_user: ["Stopped from the page", "画面から止めました"],
+  stopped_key_changed: ["Stopped because the credentials changed", "認証の情報が変わったので止めました"],
+  stopped_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
+  stopped_boot_failed: ["The container could not start", "コンテナの起動に失敗しました"],
+
+  // repo の環境変数
+  env_name_invalid: ["Enter a name of letters, digits and _, not starting with a digit, up to 128 characters", "名前は英字、数字、_ で、数字で始めず、128文字までにしてください"],
+  env_name_reserved: [
+    "{name} cannot be set here because it would change how Yonabe or its guard works. Use another name. GitHub tokens go in the GitHub section",
+    "{name} は Yonabe や歯止めの動きを変えてしまうので、ここには置けません。別の名前にしてください。GitHub のトークンは GitHub の欄に入れてください",
+  ],
+  env_value_invalid: ["Enter a value. It cannot contain a NUL character", "値を入れてください。NUL の文字は使えません"],
+  env_value_too_long: ["A value can be up to {max} KiB", "値は{max}KiBまでです"],
+  env_repo_too_many: ["A repository can have up to {max} variables. Delete one you do not use", "1つの repo に置ける変数は{max}個までです。使わないものを消してください"],
+  env_repos_too_many: ["Variables can be kept for up to {max} repositories. Delete the ones you do not use", "変数を置ける repo は{max}個までです。使わない repo の変数を消してください"],
+  env_repo_too_large: ["The variables of this repository are too large in total. Delete one you do not use", "この repo の変数の合計が大きすぎます。使わないものを消してください"],
+
+  // code の無い文（ほかの道具のエラーなど）に付ける code
+  internal_error: ["{text}", "{text}"],
+} as const satisfies Record<string, Pair>;
+
+/** /yonabe の HTML の文。HTML の印を含む。値は差し込まない */
+const HTML = {
+  checking: ["Checking", "確認中"],
+  start: ["Start and open", "起動して開く"],
+  open: ["Open", "開く"],
+  stop: ["Save and stop", "保存して止める"],
+  history: ["History", "履歴"],
+  history_note: [
+    "You can see the list while Yonabe is stopped. Press a session to open it. Yonabe starts first if needed.",
+    "止まっていても一覧は見られます。押すと、止まっていれば起動して、そのセッションを開きます。",
+  ],
+  history_search: ["Search by title, branch, or issue or pull request number", "題、ブランチ、issue と PR の番号で探す"],
+  history_search_hint: ["Title, #12, …", "題、#12 など"],
+  history_repo: ["Filter by repository", "repo で絞る"],
+  history_state: ["Filter by state", "状態で絞る"],
+  all_repos: ["All repos", "全部の repo"],
+  all_states: ["All states", "全部の状態"],
+  claude_note: [
+    "Enter an API key from the Claude Console, or the token you get by running <code>claude setup-token</code> on your own computer.",
+    "Claude Console の API キーか、自分の端末で <code>claude setup-token</code> を実行して出たトークンを入れます。",
+  ],
+  claude_input: ["Claude API key or setup token", "Claude の API キーか setup-token"],
+  save: ["Save", "保存"],
+  delete: ["Delete", "削除"],
+  gh_note: [
+    "The pull request button in T3 Code always uses the default token. For repositories of other owners, ask Claude Code to open the pull request. A new default takes up to 5 minutes to apply.",
+    "T3 Code の画面の PR ボタンは、どの repo でも既定のトークンを使います。既定の owner でない repo では、Claude Code に PR を出すよう頼んでください。既定を替えると、最長5分で効きます。",
+  ],
+  gh_classic: [
+    'One token for every organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=Yonabe&scopes=repo" target="_blank" rel="noreferrer">create a classic token</a> with the repo scope. It can read and write every repository you can access. Leave the owner empty.',
+    '1本で全部の organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=Yonabe&scopes=repo" target="_blank" rel="noreferrer">classic token を作る</a>。スコープは repo。自分が入れる全部の repo を読み書きできます。owner は空けておきます。',
+  ],
+  gh_fine: [
+    'One token for each owner: <a id="gh-fine" target="_blank" rel="noreferrer">create a fine-grained token</a> with read and write for Contents and Pull requests, and read for Metadata. It can use only the repositories you pick. You need one for each owner.',
+    'owner ごとに絞る: <a id="gh-fine" target="_blank" rel="noreferrer">fine-grained token を作る</a>。権限は Contents と Pull requests の読み書き、Metadata の読み。選んだ repo だけを扱えます。owner ごとに1本要ります。',
+  ],
+  gh_owner: ["Owner (a user or organization name)", "owner（個人か organization の名前）"],
+  gh_owner_hint: ["Owner (empty for classic)", "owner（classic なら空でよい）"],
+  gh_token: ["GitHub token", "GitHub のトークン"],
+  gh_token_hint: ["ghp_… or github_pat_…", "ghp_… か github_pat_…"],
+  repo_title: ["Open a repository", "repo を開く"],
+  env_title: ["Repository environment variables", "repo の環境変数"],
+  env_note: [
+    "Save a value once per repository. Claude Code reads it in every Bash command of that repository's sessions and API runs, including sessions that are already open. When Claude reports a missing variable, it appears here.",
+    "repo ごとに1回保存すれば、その repo のセッションと API の run で、Claude Code の Bash が毎回読みます。開いているセッションにも、次の Bash から入ります。Claude が足りないと知らせた変数は、ここに出ます。",
+  ],
+  env_warn: [
+    "Claude Code in the container can read these values, and so can instructions hidden in an issue or a file it reads (prompt injection). Every session can read the values of every repository, because they all run in one container. Save only values you could afford to leak, with the narrowest scope. Do not save a value only because Claude asked for it.",
+    "コンテナの中の Claude Code はこの値を読めます。Claude が読んだ issue やファイルに隠れた指示（プロンプトインジェクション）からも読めます。コンテナは1台なので、どの repo のセッションからも、全部の repo の値を読めます。漏れても困らない値を、範囲を一番絞って保存してください。Claude に頼まれたというだけで保存しないでください。",
+  ],
+  env_repo: ["Repository", "repo"],
+  env_name: ["Name", "名前"],
+  env_name_hint: ["Name (for example, DATABASE_URL)", "名前（例: DATABASE_URL）"],
+  env_value: ["Value", "値"],
+  env_value_hint: ["Value (not shown again after saving)", "値（保存した後は表示しません）"],
+  tokens_title: ["API tokens", "API トークン"],
+  tokens_note: [
+    "Send an issue number to <code>POST /api/runs</code>, and Claude Code fixes the issue and opens a pull request. These tokens are for that. Each value is shown only once, right after you create it.",
+    "<code>POST /api/runs</code> に issue の番号を送ると、Claude Code がその issue を直して PR を出します。そのときに使うトークンです。値は作った直後に1回だけ表示します。",
+  ],
+  token_new: ["New token (copy it now, it is not shown again):", "新しいトークン（もう表示できません。今控えてください）:"],
+  token_name: ["Token name", "トークンの名前"],
+  token_name_hint: ["Name (for example, curl)", "名前（例: curl）"],
+  token_repo: ["Default repository (optional)", "既定の repo（省略可）"],
+  token_create: ["Create", "作る"],
+  token_power: [
+    "Whoever holds one of these tokens together with the <code>/api/runs</code> service token can run Claude Code in the allowed repositories, with the GitHub token and the Claude key stored here. The container's guard can be bypassed, so treat a leak of the pair like a leak of your GitHub token. The allowed list limits only which repositories a run can start in. It does not narrow what the container can do with your GitHub token. Turn on Accept text to also accept instructions (<code>text</code>) that are not in an issue.",
+    "このトークンと <code>/api/runs</code> のサービストークンの組を持つ人は、許した repo で、ここに預けた GitHub のトークンと Claude の鍵を使って Claude Code を動かせます。コンテナの歯止めには回り道があるので、組が漏れたときは GitHub のトークンが漏れたときと同じに扱ってください。許す repo で絞れるのは run を起こす repo だけで、コンテナから GitHub のトークンで操作できる範囲は変わりません。「文を受ける」を選ぶと、issue に無い任意の文（<code>text</code>）も送れます。",
+  ],
+  token_allow: ["Allowed repositories", "許す repo"],
+  token_allow_hint: ["Allowed repositories (for example, owner/repo owner/*)", "許す repo（例: owner/repo owner/*）"],
+  token_text: ["Accept text", "文を受ける"],
+  token_save: ["Save", "保存"],
+  token_cancel: ["Cancel", "やめる"],
+  model_title: ["Default model", "既定のモデル"],
+  model_note: [
+    "The model for new conversations in T3 Code, and for <code>POST /api/runs</code> requests without <code>model</code>. Existing conversations keep their model. Changing it does not stop the container and applies from the next conversation. If you have chosen a default model in T3 Code's settings, T3 Code uses that one.",
+    "T3 Code の画面で新しく始める会話と、<code>POST /api/runs</code> で <code>model</code> を省いた run に使うモデルです。今ある会話のモデルは変わりません。変えてもコンテナは止まらず、次に始める会話から使います。T3 Code の設定で既定のモデルを自分で選んでいれば、T3 Code の画面ではそちらを使います。",
+  ],
+  model_input: ["Default model", "既定のモデル"],
+  settings_title: ["Container settings", "コンテナの設定"],
+  settings_note: [
+    "Saved values apply within a minute, without deploying again, and do not restart a running container. If a running container is already past a lowered limit, it stops at the next check, within a minute. Running API runs keep going: a lower number of runs at the same time makes the next ones wait, and a shorter run limit times out runs already past it. Hours used this month are kept.",
+    "保存した値は、デプロイし直さずに1分以内に効きます。動いているコンテナは起動し直しません。下げた上限をもう超えていれば、次の見回り（1分以内）で止まります。動いている API の run は止めません。同時の本数を下げると次の run を待たせ、run の時間を下げると、もう超えている run は時間切れにします。今月使った時間は消えません。",
+  ],
+  lim_monthlyHours: ["Container hours per month", "1か月のコンテナの時間（時間）"],
+  lim_sessionHours: ["Longest single session (hours)", "1回に続けて動かせる時間（時間）"],
+  lim_idleMinutes: ["Minutes without a turn before it stops", "ターンが無いときに止まるまで（分）"],
+  lim_apiIdleMinutes: ["Minutes before a container started only by the API stops after its runs end", "API だけで起こしたときに、run が終わってから止まるまで（分）"],
+  lim_parallelRuns: ["API runs at the same time", "API の run の同時の本数"],
+  lim_runMinutes: ["Longest single API run (minutes)", "run 1件の時間の上限（分）"],
+  settings_reset: ["Reset to the config file", "設定ファイルの値に戻す"],
+  size_title: ["Container size", "コンテナの大きさ"],
+  size_how: [
+    "The size cannot be chosen when starting. To change it, set <code>instanceType</code> in <code>yonabe.config.json</code> and run <code>bun run setup</code> again.",
+    "大きさは起動のときには選べません。変えるには <code>yonabe.config.json</code> の <code>instanceType</code> を書き換え、<code>bun run setup</code> を流し直します。",
+  ],
+  cost_note: [
+    'Costs are the most it can add to the $5 Workers Paid plan, with the CPU fully busy and nothing else in the account using the included amounts. <a href="https://developers.cloudflare.com/containers/pricing/" target="_blank" rel="noreferrer">Container pricing</a>',
+    '費用は、Workers Paid の $5 に足される最大の額です。CPU を使い切り、同じアカウントのほかのアプリが無料分を使っていない前提です。<a href="https://developers.cloudflare.com/containers/pricing/" target="_blank" rel="noreferrer">コンテナの料金</a>',
+  ],
+  settings_disabled: [
+    "Starting is turned off by <code>disabled</code> in <code>yonabe.config.json</code>. It cannot be turned back on from this page.",
+    "<code>yonabe.config.json</code> の <code>disabled</code> で起動を止めてあります。画面からは外せません。",
+  ],
+  usage_title: ["Usage and backups", "使った時間と保存"],
+  unofficial: [
+    "Yonabe is an unofficial tool for running T3 Code. It is not affiliated with T3 Tools, Inc. or Anthropic.",
+    "Yonabe は T3 Code を動かすための非公式の道具です。T3 Tools, Inc. とも Anthropic とも関係ありません。",
+  ],
+} as const satisfies Record<string, Pair>;
+
+/** /yonabe の script が使う文。textContent に入れるので、HTML の印を書かない */
+const SCRIPT = {
+  phase_stopped: ["Stopped", "止まっています"],
+  phase_starting: ["Starting", "起動しています"],
+  phase_running: ["Running", "動いています"],
+  phase_stopping: ["Saving and stopping", "保存して止めています"],
+  reason_idle: ["Stopped because no turn was running", "ターンが無いまま時間が過ぎたので止めました"],
+  "reason_max-session": ["Stopped at the limit for one session", "連続で動かせる時間の上限で止めました"],
+  "reason_month-limit": ["Stopped at this month's limit", "今月の時間の上限で止めました"],
+  reason_disabled: ["Stopped by the settings", "設定で止めました"],
+  reason_user: ["Stopped by you", "手で止めました"],
+  "reason_key-changed": ["Stopped because the credentials changed", "認証の情報を変えたので止めました"],
+  reason_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
+  "reason_boot-failed": ["Could not start", "起動に失敗しました"],
+  "kind_api-key": ["API key", "API キー"],
+  "kind_setup-token": ["Setup token", "setup-token"],
+  "kind_fine-grained": ["fine-grained", "fine-grained"],
+  kind_classic: ["classic", "classic"],
+  kind_oauth: ["gh token", "gh のトークン"],
+  join: [". ", "。"],
+  dot: [" · ", "・"],
+  failed: ["Failed ({status})", "失敗しました（{status}）"],
+  status_failed: ["Could not read the state. If you have been signed out, reload this page", "状態を読めませんでした。ログインが切れていれば、このページを読み込み直してください"],
+  starting_for: ["{sec}s elapsed", "{sec}秒経ちました"],
+  turn_active: ["A turn is running", "ターンが動いています"],
+  stops_at: ["Stops at {time} unless a turn starts", "{time} までにターンが始まらなければ止まります"],
+  key_saved: [
+    "{kind} saved ({time}). The value cannot be shown again. Changing it stops a running container",
+    "{kind}を保存済み（{time}）。値はもう表示できません。変えると動いているコンテナは止まります",
+  ],
+  key_untested: ["The first turn shows whether this token works", "このトークンが動くかは、最初のターンで分かります"],
+  key_none: [
+    "Nothing saved yet. You can start without it and sign in to Claude Code yourself inside the container",
+    "まだありません。無くても起動できます。そのときはコンテナの中の Claude Code に自分でログインします",
+  ],
+  all_owners: ["All owners", "全部の owner"],
+  gh_item: ["{owner} ({kind}, {login}, {time})", "{owner}（{kind}、{login}、{time}）"],
+  gh_default: [" · default", " 既定"],
+  make_default: ["Make default", "既定にする"],
+  make_default_label: ["Make the token for {owner} the default", "{owner} のトークンを既定にする"],
+  delete: ["Delete", "削除"],
+  gh_delete_label: ["Delete the token for {owner}", "{owner} のトークンを削除"],
+  repo_starting: ["Starting Yonabe to open {repo}", "{repo} を開くために起動しています"],
+  repo_opening: ["Opening {repo}", "{repo} を開いています"],
+  repo_ready: ["{repo} is now a project in T3 Code", "{repo} を T3 Code のプロジェクトに入れました"],
+  repo_note: ["Yonabe starts first if it is stopped. If a repository is not in the list, type its name", "止まっていれば起動します。一覧に無い repo は、名前を入れれば開けます"],
+  repo_failed: ["Could not open {repo}: {reason}", "{repo} を開けませんでした: {reason}"],
+  repos_failed: ["Could not read the repository list. You can still type a name to open one", "repo の一覧を読めませんでした。名前を入れれば開けます"],
+  usage: ["{used} of {limit} hours used this month", "今月 {used} 時間 / 上限 {limit} 時間"],
+  backup_last: ["Last backup {time} ({size} MB)", "最後の保存 {time}（{size} MB）"],
+  backup_none: ["No backup yet", "保存したものはまだありません"],
+  backup_fallback: [
+    "At the start on {time}, {skipped} newer backup(s) could not be restored, so the one from {from} was used",
+    "{time} の起動で、新しい退避 {skipped} つを戻せなかったので、{from} の退避から戻しました",
+  ],
+  tokens_failed: ["Could not read the API tokens", "API トークンの一覧を読めませんでした"],
+  token_item: ["{name}, created {time}", "{name}、{time} に作成"],
+  token_item_repo: ["{name} (default {repo}), created {time}", "{name}（既定 {repo}）、{time} に作成"],
+  token_used: [", last used {time}", "、最後に使った {time}"],
+  token_unused: [", not used yet", "、未使用"],
+  token_delete_label: ["Delete the API token {name}", "{name} の API トークンを削除"],
+  token_scope: [", allowed: {allow}, text {text}", "、許す repo {allow}、文を{text}"],
+  token_scope_all: ["all", "全部"],
+  token_text_on: ["accepted", "受ける"],
+  token_text_off: ["refused", "受けない"],
+  token_legacy: [
+    "Created before allowed repositories existed. It can start runs in every repository. Narrow it with Scope",
+    "許す repo を決める前に作ったトークンです。全部の repo に run を流せます。「範囲」から絞ってください",
+  ],
+  token_all_repos: ["It can start runs in every repository", "全部の repo に run を流せます"],
+  token_scope_button: ["Scope", "範囲"],
+  token_scope_label: ["Change the scope of the API token {name}", "{name} の API トークンの範囲を直す"],
+  token_failed: ["Could not create the token ({status})", "作れませんでした（{status}）"],
+  model_failed: ["Could not read the default model", "既定のモデルを読めませんでした"],
+  model_now: ["Current default: {model}", "いまの既定: {model}"],
+  model_fallback: ["Current default: {model} (used when none is chosen)", "いまの既定: {model}（選んでいないときの値）"],
+  all_repos: ["All repos", "全部の repo"],
+  settings_failed: ["Could not read the settings", "設定を読めませんでした"],
+  settings_saved: ["Saved", "保存しました"],
+  settings_stops: ["Saved. The running container stops within a minute: {reason}", "保存しました。動いているコンテナは1分以内に止まります: {reason}"],
+  lim_range: ["{min} to {max}. Config file: {file}", "{min}〜{max}。設定ファイルの値: {file}"],
+  lim_saved: ["set on this page", "画面で変えた値"],
+  cost_month: ["Using all {hours} hours costs up to ${cost} a month", "{hours}時間を使い切ると、月に最大 ${cost}"],
+  cost_session: ["One session of {hours} hours costs up to ${cost}", "1回 {hours}時間で最大 ${cost}"],
+  size: ["{type}: {cpu} vCPU, {memory} GiB memory, {disk} GB disk. Up to ${cost} for each running hour", "{type}（{cpu} vCPU、メモリ {memory} GiB、ディスク {disk} GB）。動いている1時間で最大 ${cost}"],
+  state_running: ["Running", "動いています"],
+  state_waiting: ["Waiting", "返事を待っています"],
+  state_failed: ["Failed", "失敗"],
+  state_open: ["PR open", "PR が開いています"],
+  state_merged: ["PR merged", "PR はマージ済み"],
+  state_closed: ["PR closed", "PR は閉じています"],
+  state_idle: ["No PR", "PR なし"],
+  history_empty: ["Nothing yet. Sessions started in T3 Code or through the API appear here", "まだありません。T3 Code の画面か API で始めたセッションが、ここに並びます"],
+  history_no_match: ["No matches", "当てはまるものがありません"],
+  history_count: ["{shown} of {total}", "{total} 件中 {shown} 件"],
+  history_updated: ["active {time}", "最後に動いた {time}"],
+  history_gone: ["No longer in T3 Code", "T3 Code から消えています"],
+  history_removed: ["The worktree was cleaned up. Opening the session creates it again from the branch", "worktree は片付けました。開くとブランチから作り直します"],
+  history_ended: ["To continue, ask for a new branch from the latest default branch", "続きは、最新の既定のブランチから新しいブランチを切るよう頼んでください"],
+  history_starting: ["Opens once Yonabe has started", "起動してから開きます"],
+  history_failed: ["Could not read the history", "履歴を読めませんでした"],
+  session_failed: ["Could not open it ({status})", "開けませんでした（{status}）"],
+  env_failed: ["Could not read the repository environment variables", "repo の環境変数を読めませんでした"],
+  env_saved: ["Saved. Claude Code reads it from the next Bash command", "保存しました。Claude Code は次の Bash から読みます"],
+  env_continued: ["Saved. Continued {count} session(s) that were waiting for these variables", "保存しました。この変数を待っていたセッションを {count} 件続けました"],
+  env_not_applied: [
+    "Saved, but it could not be written to the running container. It is used from the next start",
+    "保存しましたが、動いているコンテナに書けませんでした。次の起動から使います",
+  ],
+  env_saved_at: ["saved {time}", "{time} に保存"],
+  env_missing: ["missing, reported {time}", "足りない（{time} に知らせ）"],
+  env_enter: ["Enter value", "値を入れる"],
+  env_enter_label: ["Enter a value for {name} of {repo}", "{repo} の {name} の値を入れる"],
+  env_delete_label: ["Delete {name} of {repo}", "{repo} の {name} を消す"],
+  env_dismiss: ["Dismiss", "外す"],
+  env_dismiss_label: ["Dismiss the missing {name} of {repo}", "{repo} の足りない {name} を一覧から外す"],
+} as const satisfies Record<string, Pair>;
+
+export const TABLES = { ERRORS, HTML, SCRIPT };
+
+export type Code = keyof typeof ERRORS;
+type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
+export type Arg = string | number | Msg;
+/** 訳す前の文。args には別の Msg も入る（「起動に失敗しました: {reason}」の reason など） */
+export type Msg = { code: Code; args?: { [k: string]: Arg } };
+export type Text = string | Msg;
+
+type ArgsOf<C extends Code> = Vars<(typeof ERRORS)[C][0]>;
+/** 文を作る。差し込む値が足りないと型で落ちる。外の道具の文が入ることがあるので、値はここで伏せる */
+export function msg<C extends Code>(code: C, ...rest: [ArgsOf<C>] extends [never] ? [] : [args: Record<ArgsOf<C>, Arg>]): Msg {
+  const args = rest[0] as Record<string, Arg> | undefined;
+  if (!args) return { code };
+  return { code, args: Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === "string" ? redact(v) : v])) };
+}
+
+const at = (lang: Lang) => (lang === "ja" ? 1 : 0);
+
+export function render(t: Text, lang: Lang): string {
+  if (typeof t === "string") return t;
+  const pair: Pair | undefined = ERRORS[t.code];
+  // 新しい版が保存した code を、戻した古い版が読んだとき
+  if (!pair) return String(t.code);
+  return pair[at(lang)].replace(/\{(\w+)\}/g, (all, k: string) => {
+    const v = t.args?.[k];
+    return v === undefined ? all : typeof v === "object" ? render(v, lang) : String(v);
+  });
+}
+
+/** Accept-Language で一番に望まれているのが日本語なら ja。ほかは、ヘッダーが無いときも含めて en */
+export function pickLang(header: string | null | undefined): Lang {
+  let best = { tag: "", q: 0 };
+  for (const part of (header ?? "").split(",")) {
+    const [tag, ...params] = part.trim().split(";");
+    const given = params.map((p) => /^\s*q=([0-9.]+)\s*$/i.exec(p)?.[1]).find(Boolean);
+    const q = given === undefined ? 1 : Number(given);
+    if (tag && q > best.q) best = { tag, q };
+  }
+  return /^ja(-|$)/i.test(best.tag.trim()) ? "ja" : "en";
+}
+
+/** 機械が読む名前。前置きや後書きを足しただけの文では、中の理由のほうを返す */
+export function codeOf(t: Text): Code {
+  if (typeof t === "string") return "internal_error";
+  const inner = t.args?.reason;
+  return (t.code === "about_repo" || t.code === "github_token_not_saved") && inner !== undefined && typeof inner !== "number" ? codeOf(inner) : t.code;
+}
+
+/** API のエラーの応答。error は人が読む文、code は機械が読む名前 */
+export const errorBody = (t: Text, lang: Lang) => ({ error: render(t, lang), code: codeOf(t) });
+
+/** 画面に出してよい文を持つエラー。message は英語で、ログに出す */
+export class AppError extends Error {
+  constructor(readonly msg: Msg) {
+    super(render(msg, "en"));
+  }
+}
+
+/** 捕まえたエラーを、保存するか画面に出す文にする。AppError でなければ、文をそのまま使う */
+export const textOf = (e: unknown): Text => (e instanceof AppError ? e.msg : redact(e instanceof Error ? e.message : String(e)).slice(0, 500));
+
+export const html = (key: keyof typeof HTML, lang: Lang): string => HTML[key][at(lang)];
+export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));

@@ -1,0 +1,28 @@
+name: CI
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bunx void prepare
+      - run: bun run typecheck
+      - run: bun test
+        env:
+          # 形で分からない持ち主の値（1行1つ）。test/no-private-values.test.ts が見る
+          PRIVATE_VALUES: ${{ vars.PRIVATE_VALUES }}
+      - run: bun run build
+      # 本番と同じ Dockerfile が amd64 で組めて、保存と復元の台本が動くこと
+      - run: docker build --platform linux/amd64 -t yonabe:ci container
+      - run: ./scripts/state-roundtrip.sh yonabe:ci
+      - run: ./scripts/github-routing.sh yonabe:ci
