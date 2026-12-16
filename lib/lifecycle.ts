@@ -13,7 +13,7 @@
 import { Backups, type Backup } from "./backup";
 import { checkpointDue } from "./checkpoint";
 import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
-import type { Container } from "./container";
+import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
 import { monthOf, stopReason, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
@@ -73,7 +73,18 @@ export type Ledger = {
   pruneWorktrees(): Promise<void>;
 };
 
+/** 台が起動のときに読む台帳のキー */
+export type LedgerKey = "apiKey" | "githubRev" | "mcpRev" | "envRev";
+/** 台ごとに違うこと。渡さずに作ると、main の1台だけの動きになる（test/lifecycle.test.ts） */
+export type Unit = {
+  id: string;
+  read<T>(key: LedgerKey): Promise<T | undefined>;
+  /** 今月の使った時間。この台の今の起動の分は含めない */
+  used(now: number): Promise<number>;
+};
+
 const TICK_MS = 60_000;
+const MAIN: typeof MAIN_CONTAINER = "main";
 const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
 export const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 
@@ -87,8 +98,9 @@ export class Lifecycle {
     private readonly env: Env,
     private readonly container: Container,
     private readonly ledger: Ledger,
+    private readonly unit?: Unit,
   ) {
-    this.backups = new Backups(ctx.storage, env, container, (event, data) => ledger.note(event, data));
+    this.backups = new Backups(ctx.storage, env, unit?.id ?? MAIN, container, (event, data) => ledger.note(event, data));
   }
 
   private get kv() {
@@ -106,6 +118,12 @@ export class Lifecycle {
   }
   private limits() {
     return this.ledger.limits();
+  }
+  private read<T>(key: LedgerKey) {
+    return this.unit ? this.unit.read<T>(key) : this.kv.get<T>(key);
+  }
+  private async used(now: number) {
+    return this.unit ? this.unit.used(now) : usedMs(await this.kv.get<Usage>("usage"), now);
   }
 
   /** 中継に要るものだけ。動いていなければ null（中継はコンテナを起こさない） */
@@ -125,7 +143,7 @@ export class Lifecycle {
     const now = Date.now();
     const l = await this.limits();
     if (l.disabled) return { ok: false, error: msg("disabled") };
-    if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { ok: false, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
+    if ((await this.used(now)) >= l.monthMs) return { ok: false, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
     const next: Session = { id: crypto.randomUUID(), phase: "starting", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0, apiOnly };
     await this.kv.put("session", next);
     await this.kv.delete("lastError");
@@ -204,16 +222,16 @@ export class Lifecycle {
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
       await this.ledger.rewriteRunFiles();
       // トークンは /tmp にだけ置くので、起こすたびに渡し直す
-      githubRev = await this.kv.get<string>("githubRev");
+      githubRev = await this.read<string>("githubRev");
       await this.ledger.applyGitHub();
-      mcpRev = await this.kv.get<string>("mcpRev");
+      mcpRev = await this.read<string>("mcpRev");
       await this.ledger.applyMcp();
       // repo の環境変数も /tmp にだけ置く。書けなくても起動は止めない
-      envRev = await this.kv.get<number>("envRev");
+      envRev = await this.read<number>("envRev");
       await this.ledger.writeAllEnv();
       // t3 の画面の新しい会話にも同じ既定のモデルを効かせる。失敗しても起動は止めない
       await this.ledger.applyT3Defaults();
-      const key = await this.kv.get<StoredKey>("apiKey");
+      const key = await this.read<StoredKey>("apiKey");
       keySavedAt = key?.savedAt;
       const kind = key?.kind ?? "api-key";
       await this.container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
@@ -229,10 +247,10 @@ export class Lifecycle {
     await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });
     await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length) });
     // 起動の途中で鍵を変えたときは、古い鍵のまま動かさない
-    if ((await this.kv.get<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");
-    if ((await this.kv.get<string>("githubRev")) !== githubRev) await this.ledger.githubChanged();
-    if ((await this.kv.get<string>("mcpRev")) !== mcpRev) await this.ledger.applyMcp();
-    if ((await this.kv.get<number>("envRev")) !== envRev) await this.ledger.writeAllEnv();
+    if ((await this.read<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");
+    if ((await this.read<string>("githubRev")) !== githubRev) await this.ledger.githubChanged();
+    if ((await this.read<string>("mcpRev")) !== mcpRev) await this.ledger.applyMcp();
+    if ((await this.read<number>("envRev")) !== envRev) await this.ledger.writeAllEnv();
     // 候補の道具のファイル。repo が多いと数秒かかるので、起動は待たせない
     this.ctx.waitUntil(Promise.all([this.ledger.writeLinks(), this.ledger.writeClues()]));
     // 起動を待っていた run があれば、1分待たずに始める（起動ごとに1回だけ）
@@ -314,7 +332,7 @@ export class Lifecycle {
     // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
     const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
     await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, codexAuthAt: seen, tries: 0 });
-    const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: usedMs(await this.kv.get<Usage>("usage"), now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
+    const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: await this.used(now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();
   }
