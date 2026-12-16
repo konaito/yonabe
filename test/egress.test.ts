@@ -148,16 +148,13 @@ test("断った要求は Anthropic へ送らず、method と道だけをログ�
   }
 });
 
-test("Claude Code が目印を付けて呼ぶ知っている道は、断ってもログに出さない。似た道とほかの断りは出す", async () => {
+test("設定で止められず、Claude Code が目印を付けて呼ぶ道は、断ってもログに出さない。設定で止める道、似た道、ほかの断りは出す", async () => {
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
   const warned = spyOn(console, "warn").mockImplementation(() => {});
   const send = (url: string, method: string, extra: Record<string, string> = {}) =>
     relay(req(url, { ...placeholderHeaders, ...extra }, { method, body: method === "POST" ? "{}" : undefined }), async () => secrets());
   try {
     for (const [method, path] of [
-      ["POST", "/api/event_logging/v2/batch"],
-      ["POST", "/api/artifacts/mcp"],
-      ["POST", "/api/eval/sdk-AbC123xyz"],
       ["GET", "/api/claude_cli/bootstrap"],
       ["GET", "/api/claude_cli/bootstrap?model=claude-haiku-5-5"],
       ["GET", "/api/claude_code_penguin_mode"],
@@ -167,6 +164,10 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
     expect(fetched).not.toHaveBeenCalled();
 
     for (const [method, path] of [
+      ["POST", "/api/event_logging/v2/batch"],
+      ["POST", "/api/artifacts/mcp"],
+      ["POST", "/api/eval/sdk-AbC123xyz"],
+      ["GET", "/api/claude_code_penguin_mode/"],
       ["GET", "/api/event_logging/v2/batch"],
       ["POST", "/api/event_logging/v2/batch/"],
       ["POST", "/api/artifacts/mcp/pre-publish/a1"],
@@ -179,8 +180,12 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
     ] as const)
       expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
     expect((await send(`${ANTHROPIC}/v1/messages`, "POST", { "anthropic-beta": "mcp-client-2025-04-04" })).status).toBe(403);
-    expect((await send("https://api.anthropic.com:8443/api/event_logging/v2/batch", "POST")).status).toBe(403);
+    expect((await send("https://api.anthropic.com:8443/api/claude_cli/bootstrap", "GET")).status).toBe(403);
     expect(warned.mock.calls).toEqual([
+      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch"],
+      ["egress refused: POST api.anthropic.com/api/artifacts/mcp"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-AbC123xyz"],
+      ["egress refused: GET api.anthropic.com/api/claude_code_penguin_mode/"],
       ["egress refused: GET api.anthropic.com/api/event_logging/v2/batch"],
       ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch/"],
       ["egress refused: POST api.anthropic.com/api/artifacts/mcp/pre-publish/a1"],
@@ -191,7 +196,7 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
       ["egress refused: POST api.anthropic.com/api/claude_cli/bootstrap"],
       ["egress refused: GET api.anthropic.com/api/claude_code/organizations/metrics_enabled"],
       ["egress refused: POST api.anthropic.com/v1/messages"],
-      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch"],
+      ["egress refused: GET api.anthropic.com/api/claude_cli/bootstrap"],
     ]);
     expect(fetched).not.toHaveBeenCalled();
   } finally {

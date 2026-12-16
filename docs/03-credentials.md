@@ -177,7 +177,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - 目印の無い要求は、どの道でもそのまま送る。Claude Codeは、WebFetchの前の`/api/web/domain_info`や`/api/hello`に認証を付けない。コンテナの中で自分でログインしたClaude.aiも、どの道でも使える
 - Messages APIには、外のMCPにつなぐ[MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)がある。使うには`anthropic-beta`に`mcp-client-`で始まる値が要る。Claude Codeの配布物には`mcp-servers-2025-12-04`という値もある。受け付けられる値は認証の種類で変わるので、`mcp-`で始まる値と目印が一緒に付いた要求は、すべて断る。記録した推論の要求には、`mcp-`で始まる値は1件も無かった。headerを付けずに本文へ`mcp_servers`を書くと、APIキーではAnthropicが400で断った。setup-tokenでは確かめていない
 - コンテナの中の自分のプログラムが目印で呼べるのも、この4つだけである。Batches、Files、Modelsなどを使うときは、自分のAPIキーをそのプログラムに渡す
-- 断った要求のmethodと道は、Workerのログに`egress refused: …`と出る。Claude Codeが呼ぶと分かっている道は出さない（「ログに出さない道」の節）。Claude Codeかt3の版を上げるときは、手元で上の場面と`scripts/egress-quiet-check.sh`を流し、この行に新しい道が増えていないかを見る
+- 断った要求のmethodと道は、Workerのログに`egress refused: …`と出る。設定で止まらない2つの道は出さない（「ログに出さない道」の節）。Claude Codeかt3の版を上げるときは、手元で上の場面と`scripts/egress-quiet-check.sh`を流し、この行に新しい道が増えていないかを見る
 - 本番で本物のsetup-tokenを使ったrunでは、`GET /api/claude_cli/bootstrap`のほかに、`POST /api/event_logging/v2/batch`、`POST /api/artifacts/mcp`、`POST /api/eval/sdk-…`も断られた。断られても、runは終わった（2026-12-16）。いまは「断られる要求を減らす」の節の設定を渡すので、手元ではbootstrapのほかは出なくなった
 
 許していない道を呼ぶ手口と、その回り道を、手元のコンテナの中から流した結果は次のとおりである。預けたのは偽のsetup-tokenである。
@@ -216,24 +216,22 @@ Claudeの値を預けたとき、Workerは`startT3`のexecの環境変数で、�
   - Artifactの道具と、組み込みのplugin`cc-plugin-telemetry`（どちらの値でも）
   - 組み込みのスキルのartifact-capabilities、artifact-diagramming、design、slides、whiteboard（setup-token）。APIキーではartifact-diagrammingだけで、ほかの4つは渡す前から無かった
 - advisor、ship、steward、claude-approvals、eval-builder、access、restartは、どちらの値でも前後とも一覧に無かった
-- Artifactの[文書](https://code.claude.com/docs/en/artifacts#start-an-artifact-from-a-template)では、Claude Design、Whiteboardsなどのテンプレートは、artifactsを使えるセッションが前提である。値を預けたときは、artifactsの道`POST /api/artifacts/mcp`をWorkerが断っていた。消えた5つのスキルを、渡す前に流して最後まで動かないことは確かめていない
+- Artifactの道具とスキルを一覧から外すのは、公開まで届かないためである。Artifactの[文書](https://code.claude.com/docs/en/artifacts#start-an-artifact-from-a-template)では、Claude Design、Whiteboardsなどのテンプレートは、artifactsを使えるセッションが前提である。値を預けたときは、artifactsの道`POST /api/artifacts/mcp`をWorkerが断る。一覧に残っていると、Claudeが使い始めて途中で失敗する。一覧に無ければ、Claudeは初めから手元のファイルに書く
+- 消えた5つのスキルを、渡す前に流して最後まで動かないことは確かめていない
 - managed settingsの`env`には入れない。managed settingsは、コンテナの中で`/login`した人のclaudeにも効き、その人が使えている機能まで止めるためである。値を預けていないときは、何も渡さない
 - `GET /api/claude_cli/bootstrap`と、APIキーのときの`GET /api/claude_code_penguin_mode`は止めない。手元でこの2つを止めたのは`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`だけだった。この変数は、上の2つに加えて、release notes、`/feedback`、PRのバッジ、fast modeの可否の確認も止めるので、使わない
 
 ### ログに出さない道
 
-Workerは、断った要求のうち、次の道の`egress refused: …`の行を出さない（`lib/egress.ts`の`QUIET_REFUSALS`）。Claude Code 2.1.347が目印を付けて呼ぶと分かっている道である。照合は、`api.anthropic.com`の443番で、methodと道が完全に一致したときだけ行う。ほかの道を断ったときは今までどおり出すので、Claude Codeの新しい版が呼び始めた道は、この行で分かる。
+Workerは、断った要求のうち、次の2つの道の`egress refused: …`の行を出さない（`lib/egress.ts`の`QUIET_REFUSALS`）。Claude Code 2.1.347が目印を付けて起動のたびに呼び、上の設定では止まらない道である。照合は、`api.anthropic.com`の443番で、methodと道が完全に一致したときだけ行う。
 
-| methodと道 | 呼ぶ場面 | 設定を渡した後 |
+| methodと道 | 呼ぶ場面 | 断ったときに起きること |
 | --- | --- | --- |
-| `GET /api/claude_cli/bootstrap` | claudeの起動のたび | 断られ続ける。断っても動く（「Claudeの値を付ける道」の節） |
-| `GET /api/claude_code_penguin_mode` | APIキーのとき、claudeの起動のたび | 断られ続ける。断ると、fast modeを使えない |
-| `POST /api/event_logging/v2/batch` | 利用統計 | 送らない |
-| `POST /api/eval/sdk-<英数字>` | feature flagの取得 | 送らない |
-| `POST /api/artifacts/mcp` | Artifactの道具を使えるとき | 送らない |
+| `GET /api/claude_cli/bootstrap` | claudeの起動のたび | 断っても動く（「Claudeの値を付ける道」の節） |
+| `GET /api/claude_code_penguin_mode` | APIキーのとき、claudeの起動のたび | fast modeを使えない |
 
-- 下の3つは、設定が届いていれば送られない。黙らせると、設定が届かなくなったときもログに出ない。本番で設定が届いているかは、Workers Logsの呼び出しの記録か、コンテナの中のclaudeのプロセスで見る
-- APIキーのときの`GET /api/claude_code/organizations/metrics_enabled`は、`DISABLE_TELEMETRY`で送られなくなる。黙らせないので、この行が出たら、設定が届いていない
+- 設定で止める道（`POST /api/event_logging/v2/batch`、`POST /api/eval/sdk-…`、`POST /api/artifacts/mcp`、APIキーのときの`GET /api/claude_code/organizations/metrics_enabled`）は、断ったら今までどおりログに出す。設定が届いていれば、この行は出ない。出たら、設定がclaudeに届いていない
+- ほかの道を断ったときも今までどおり出すので、Claude Codeの新しい版が呼び始めた道は、この行で分かる
 
 ### 数え方
 

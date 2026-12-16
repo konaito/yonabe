@@ -46,20 +46,14 @@ const CLAUDE_ROUTES = new Set([
   "GET /api/claude_code/policy_limits",
 ]);
 /**
- * Claude Code 2.1.347 が目印を付けて呼び、CLAUDE_ROUTES に無いので断る道。断った記録をログに出さない。
- * ここに無い道を断ったときは今までどおり出し、Claude Code の新しい版が呼び始めた道に気づけるようにする（docs/03）
+ * Claude Code 2.1.347 が目印を付けて起動のたびに呼び、claudeLaunchEnv の設定では止まらない道。断った記録をログに出さない。
+ * 設定で止める道（claudeLaunchEnv）とここに無い道は今までどおり出し、設定が届かなくなったときと、新しい版が呼び始めた道に気づけるようにする（docs/03）
  */
-const QUIET_REFUSALS = new Set([
-  "POST /api/event_logging/v2/batch",
-  "POST /api/artifacts/mcp",
-  "GET /api/claude_cli/bootstrap",
-  "GET /api/claude_code_penguin_mode",
-]);
-const QUIET_EVAL = /^\/api\/eval\/sdk-[A-Za-z0-9]+$/;
+const QUIET_REFUSALS = new Set(["GET /api/claude_cli/bootstrap", "GET /api/claude_code_penguin_mode"]);
 const quietRefusal = (req: Request) => {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || url.hostname !== "api.anthropic.com" || url.port) return false;
-  return QUIET_REFUSALS.has(`${req.method} ${url.pathname}`) || (req.method === "POST" && QUIET_EVAL.test(url.pathname));
+  return QUIET_REFUSALS.has(`${req.method} ${url.pathname}`);
 };
 /**
  * Messages API から MCP につなぐ機能は、mcp-client- の beta の header が無いと使えない。受け付ける beta は認証の種類で変わり、
