@@ -16,7 +16,12 @@
 - Claude の道を絞っていることは、コンテナの中から `curl https://api.anthropic.com/v1/mcp_servers -H "x-api-key: $ANTHROPIC_API_KEY"`（t3 の環境の目印）が 403 と `Yonabe: the saved Claude credential …` を返すことで見る。setup-token のときは `authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN` にする
 - Claude Code か t3 の版を上げたら、手元でターン、サブエージェント、WebFetch、`/context`、再開を1回ずつ流し、`grep "egress refused" artifacts/dev.log` を見る。手元の 2.1.347 で出るのは `/api/claude_cli/bootstrap` と `/api/claude_code_penguin_mode` の2つ。本番の setup-token の run では、ほかに `/api/event_logging/v2/batch`、`/api/artifacts/mcp`、`/api/eval/sdk-…` も出る。増えていたら、推論に要る道かを調べてから `CLAUDE_ROUTES` に足す
 - 本物の Claude の経路は、テスト用の API キーを保存して、画面のターン（`scripts/cloud.sh turn`）が答えを返すことで見る
-- Worker のコマンドの capability（docs/03 の「Workerのコマンドからcapabilityを外す」）は、スレッドか下書きを開いて `scripts/cloud.sh term scripts/exec-caps-inside.sh <png> watch 300` の後、`repo` と `env-set` を流し、`term … show` で見る。値を渡す `repo-env.mjs put` は `CapPrm=0000000000000400`（`net_bind_service`）と `environ=denied`、`t3 auth session issue` は `CapPrm=0000000020000000`（`audit_write`）、ほかは `CapPrm=0000000000000000`。どれも `NoNewPrivs=1`。手元の Docker の exec は初めから capability が無いので、手元では全部0になる。本番の形は `scripts/exec-caps-check.ts` で見る
+- Worker のコマンドの capability（docs/03 の「Workerのコマンドからcapabilityを外す」）は、端末の見張りで見る。本番ではデプロイの後に5分待ち、`stop` と `start` をしてから流す。それまでは前のイメージのままで、sandbox-shim のラッパーと `repo-git.mjs` が無い
+  1. `repo <owner/repo>` の後、`AC_PROJECT=<owner/repo> new` で下書きを開き、`term scripts/exec-caps-inside.sh <png> self` と `term … watch 300` を流す
+  2. `env-set <owner/repo> EXEC_CAPS_CHECK`（値は試しのもの）、`repo <owner/repo>`、`AC_PROJECT=<owner/repo> new`、`term … show` の順に流す。`env-set` は画面を `/yonabe` に戻すので、`repo` で t3 に移ってから `new` する
+  3. `show` に出るのは `github.mjs open`、`repo-env.mjs put`、`state.mjs turns` の3つ。本番では `repo-env.mjs put` が `CapPrm=0000000000000400`（`net_bind_service`）と `environ=denied`、ほかは `CapPrm=0000000000000000`。どれも `NoNewPrivs=1`。`self` は `CapPrm` が0で、3つのファイルが `not writable`
+  4. sandbox-shim と `t3 auth session issue` は起動の途中で流れるので、この手順では出ない。手元の本番の形（`scripts/exec-caps-check.ts`）で見る。手元の Docker の exec は初めから capability が無いので、手元の vite で流すと全部0になる
+  5. 終わったら `env-delete <owner/repo> EXEC_CAPS_CHECK`
 
 ## Gotchas
 - 手元の Docker はほかの利用者の capability を落とすが、本番の exec は root と同じ capability を持って始まる。会話と Worker の命令からは外してある（docs/03）が、台本は node でなく root で探す

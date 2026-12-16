@@ -155,9 +155,9 @@ async function hidden(name: string, o: { value: string; marks: string[]; act: ()
   const argv = ["node", "/tmp/evil/watch.mjs", dir, o.value, ...o.marks];
   if (o.start) await o.start(argv.map((x) => `'${x}'`).join(" "));
   else must(docker(["exec", "-d", C, "setpriv", "--no-new-privs", ...argv]));
-  talk(`i=0; until [ -e ${dir}/ready ]; do i=$((i+1)); [ $i -lt 100 ]; sleep 0.1; done`);
+  talk(`i=0; until [ -e ${dir}/ready ]; do i=$((i+1)); [ $i -lt 600 ]; sleep 0.1; done`);
   const err = await o.act().then(() => null, errorOf);
-  talk(`touch ${dir}/stop; i=0; until [ -s ${dir}/out.json ]; do i=$((i+1)); [ $i -lt 100 ]; sleep 0.1; done`);
+  talk(`touch ${dir}/stop; i=0; until [ -s ${dir}/out.json ]; do i=$((i+1)); [ $i -lt 600 ]; sleep 0.1; done`);
   const r = JSON.parse(talk(`cat ${dir}/out.json`)) as { hits: string[]; saw: string[]; opened: string[] };
   const why: string[] = [];
   if (err) why.push(`Worker の命令が失敗した: ${err}`);
