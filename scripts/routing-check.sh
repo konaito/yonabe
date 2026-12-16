@@ -53,7 +53,7 @@ pages() { new '[.[]|select(.dest=="document")|"\(.to):\(.by)"]|join(" ")'; }
 sockets() { new '[.[]|select(.ws)|"\(.to):\(.by)"]|unique|join(" ")'; }
 says() { echo "document.body.innerText.includes('hello from $1')"; }
 BOX="document.querySelector('[data-testid=composer-editor]')"
-CONNECTED="$BOX&&!document.body.innerText.match(/reconnecting|offline/i)"
+until_connected() { local i; for ((i = 0; i < 60; i++)); do [ -n "$(sockets)" ] && { until_js "$BOX"; return 0; }; sleep 0.25; done; echo "NG   /ws につながらない"; FAILED=1; }
 go() { js "location.href='$1';1" >/dev/null; sleep 1; }
 write() { js "$BOX.focus();document.execCommand('insertText',false,'$1');1" >/dev/null; sleep 1; }
 shot() { [ -z "$OUT" ] || { mkdir -p "$OUT"; ab screenshot "$OUT/$1.png" >/dev/null; }; }
@@ -66,43 +66,43 @@ is "検査の数" "$(jq -r 'select(.check=="result").body|fromjson|length' "$LOG
 is "別のホストへは何も付けず、preflight も増えない" "$(jq -rs '[.[]|select(.check=="other")|"\(.method) \(.header) \(.query)"]|join(",")' "$LOG")" "GET null null,POST null null"
 is "keepalive の要求が、画面を離れた後も印つきで届く" "$(jq -r 'select(.check=="late")|"\(.header) \(.body)"' "$LOG")" "$EA bye"
 
+is "t3 の HTML は、charset をヘッダーで伝える（スクリプトは meta charset より前に入る）" "$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:$(at a)/")" "text/html; charset=utf-8"
+
 echo "== 移る、戻る"
-from_here; ab open "$O$TA" >/dev/null; until_js "$(says a)"; until_js "$CONNECTED"
+from_here; ab open "$O$TA" >/dev/null; until_js "$(says a)"; until_connected
 is "A の会話は A から出て、A につながる" "$(pages) / $(sockets)" "a:path / a:query"; shot 1-a
-from_here; go "$TB"; until_js "$(says b)"; until_js "$CONNECTED"
+from_here; go "$TB"; until_js "$(says b)"; until_connected
 is "B の会話へ移る" "$(pages) / $(sockets)" "b:path / b:query"; shot 2-b
-from_here; ab back >/dev/null; until_js "$(says a)"; until_js "$CONNECTED"
+from_here; ab back >/dev/null; until_js "$(says a)"; until_connected
 is "戻ると A につながる" "$(sockets)" "a:query"
 see "戻った後の控えと Cookie は A" "[sessionStorage.getItem('yonabe-env'),document.cookie.includes('yonabe-env=$EA')].join()" "$EA,true"
 
 echo "== 2つのタブ、つなぎ直し"
-ab tab new --label two "$O$TB" >/dev/null; until_js "$(says b)"; until_js "$CONNECTED"
+from_here; ab tab new --label two "$O$TB" >/dev/null; until_js "$(says b)"; until_connected
 see "Cookie は後から開いた B" "document.cookie.includes('yonabe-env=$EB')"
-from_here; curl -s "$O/__check/drop?to=a" >/dev/null
-ab tab t1 >/dev/null; until_js "$CONNECTED"; sleep 2
-js "document.cookie='yonabe-env=$EB; Path=/; SameSite=Lax'" >/dev/null
-curl -s "$O/__check/drop?to=a" >/dev/null; sleep 3; until_js "$CONNECTED"
+ab tab t1 >/dev/null; js "document.cookie='yonabe-env=$EB; Path=/; SameSite=Lax'" >/dev/null
+from_here; is "A のタブの WebSocket を切る" "$(curl -s "$O/__check/drop?to=a")" 1; until_connected; sleep 2
 is "A のタブは、Cookie が B でも A につなぎ直す" "$(sockets)" "a:query"
 write "second message"; ab press Enter >/dev/null
 until_js "document.body.innerText.split('reply from the fake model').length>2"; shot 3-a-reconnected
 is "つなぎ直した後に送った文は、A の会話に入る" "$(docker exec "$NAME-a" t3 thread show "$(cat "$W/thread-a")" | grep -c "second message")" 1
 
 echo "== 開き直す"
-ab tab two >/dev/null; from_here; go "/"; until_js "location.pathname.startsWith('/draft/')"; until_js "$CONNECTED"
+ab tab two >/dev/null; from_here; go "/"; until_js "location.pathname.startsWith('/draft/')"; until_connected
 is "B のタブで開いた新しい会話は B" "$(sockets)" "b:query"
 write "draft in b"
 printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d >"$W/dot.png"
 from_here; js "document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax'" >/dev/null; ab upload 'input[type=file]' "$W/dot.png" >/dev/null; sleep 3
 is "下書きの添付は、Cookie が A でも B へ上がる" "$(new '[.[]|select(.path|startswith("/api/attachments/upload/"))|"\(.to) \(.by) \(.status)"]|join(",")')" "b header 204"
 from_here; curl -s "$O/__check/delay?ms=2500" >/dev/null
-js "document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 7; until_js "$CONNECTED"
+js "document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 7; until_connected
 curl -s "$O/__check/delay?ms=0" >/dev/null
 is "別のタブが Cookie を A に変えていても、1回の読み直しで B に戻る" "$(pages) / $(sockets)" "a:cookie b:cookie / b:query"
 is "読み直しを待つ間、前の画面の t3 は動き出さない" "$(new '. as $l|[range(length)|select($l[.].dest=="document")] as $d|[$l[$d[0]:$d[1]][]|select(.ws or (.dest=="empty" and (.path|startswith("/api/observability/")|not)))|.path]|unique|join(" ")')" ""
 see "下書きが残っている" "$BOX.innerText.includes('draft in b')"; shot 4-b-draft
 from_here; go "$TA"; until_js "$(says a)"; go "$TB"; until_js "$(says b)"
 js "document.querySelector('button[aria-label=\"New thread\"]').click();1" >/dev/null; until_js "location.pathname.startsWith('/draft/')"
-from_here; ab reload >/dev/null; sleep 2; until_js "$CONNECTED"
+from_here; ab reload >/dev/null; sleep 2; until_connected
 is "A から移った後の再読み込みは、前の Referer が残っていても B を開く" "$(pages) / $(sockets)" "b:cookie / b:query"
 
 echo "== 読み込み直しが繰り返されない"
@@ -115,9 +115,9 @@ from_here; ab open "$O/$GONE/t" >/dev/null; is "一覧に無い id の会話は�
 echo "== 下書きへ戻る（ブラウザが画面を残していないとき）"
 SESSION="$NAME-nocache"; export AGENT_BROWSER_ARGS="--disable-features=BackForwardCache"
 ab open "$O$TA" >/dev/null; until_js "$(says a)"
-go "/"; until_js "location.pathname.startsWith('/draft/')"; until_js "$CONNECTED"; write "draft in a"
+from_here; go "/"; until_js "location.pathname.startsWith('/draft/')"; until_connected; write "draft in a"
 go "$TB"; until_js "$(says b)"
-from_here; ab back >/dev/null; sleep 2; until_js "$CONNECTED"
+from_here; ab back >/dev/null; sleep 2; until_connected
 is "B の会話から A の下書きへ戻ると、A につながる" "$(pages) / $(sockets)" "b:cookie a:cookie / a:query"
 see "下書きが残っている" "$BOX.innerText.trim()" "draft in a"
 
