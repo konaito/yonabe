@@ -315,6 +315,7 @@ Claude Code saves these values in its settings file. The API token alone is not 
 | `limits.monthlyHours` | `40` | Container hours per month (UTC). It will not start past this, and stops when it gets there |
 | `limits.sessionHours` | `6` | Longest single run |
 | `limits.idleMinutes` | `15` | Minutes without a running turn before it stops |
+| `limits.containers` | `1` | How many containers may run at once. Not changeable from the page |
 | `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true` refuses to start and stops a running container |
 | `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing |
@@ -388,6 +389,8 @@ bun run setup
 ```
 
 A container that is already running keeps its old image until it stops. The Durable Object can keep running the old code for about five minutes.
+
+To roll back to an earlier version, also press **Save and stop** first and wait until it has stopped. [docs/10](docs/10-containers.md) explains why (in Japanese).
 
 To update from another computer, copy `~/.config/yonabe/<name>/` there, then run `bun run setup --name <name>`. Your settings are kept in that folder too.
 
