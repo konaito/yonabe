@@ -37,7 +37,7 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 ### Codex（持ち主の環境で、本物のアカウントでログインした）
 
-持ち主の環境では、ChatGPTのPlusのアカウントで、次の手順3の端末からログインした。Providersに「Authenticated」と出た。
+持ち主の環境では、ChatGPTのアカウントで、次の手順3の端末からログインした。Providersに「Authenticated」と出た。
 
 1. ChatGPTのセキュリティの設定で、device codeでのログインを有効にする。workspaceのアカウントは、管理者がworkspaceの権限で有効にする（[Codexの認証の文書](https://developers.openai.com/codex/auth/)。手元で読んだときは、learn.chatgpt.comに転送された）
 2. t3の設定のProvidersで、Codexを有効にする。有効にする前は「Not installed.」と「Install Codex」のボタンが出るが、ボタンは押さない。有効にすると「Installed.」に変わる
@@ -263,7 +263,7 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 2026-12-17に、Cloudflareの上の持ち主の環境で、c494a69の版を画面から試した。どれも1回ずつで、t3の権限はfull accessである。
 
-- 持ち主が、会話の画面の端末の`codex login --device-auth`で、ChatGPTのPlusのアカウントにログインした。Providersの「Sign in」で、Googleのアカウントからagyにログインした。Providersは、どちらも「Authenticated」になった
+- 持ち主が、会話の画面の端末の`codex login --device-auth`で、ChatGPTのアカウントにログインした。Providersの「Sign in」で、Googleのアカウントからagyにログインした。Providersは、どちらも「Authenticated」になった
 - 新しい会話で、Codex（GPT-6-Luna）とAntigravity（Gemini 4 Hydrogen）に短い文を1ターンずつ送り、返事が来た
 - 「保存して止める」の後に「起動して開く」で起こし直すと、どちらも入り直さずに「Authenticated」のままだった。前の会話の続きに送った文にも、返事が来た
 - ログインの情報は、`~/.codex/auth.json`と、`~/.t3/userdata/providers/antigravity/<id>/antigravity-acp/antigravity-oauth-token`にあった。同じ`antigravity-acp/`の下に`cache/acp-auth-state.json`もあった。どれも権限は600だった
@@ -271,8 +271,6 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - ログインと1ターンの後、退避は約72MBから約103MBに増えた。`~/.codex/plugins/cache`が46MBあり、退避から外れていない（「退避」の節）
 - 起動して画面が開くまでの時間（「イメージの大きさ」の節の表）
 - Codexを有効にする前の画面には「Not installed.」と「Install Codex」が出て、有効にすると「Installed.」に変わった。有効にした後は「Sign in from Codex's provider settings, or run `codex login`」と出た
-
-持ち主は最初、`codex login --device-auth`を手元のパソコンの端末で打ち、手元のCodexがログインした。このため、「ログインの手順」のCodexの3に、コンテナの中の端末の見分け方を書いた。
 
 #### 手元のDockerで試した
 
