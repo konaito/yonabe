@@ -464,6 +464,8 @@ repoの`.git/config`と`~/.gitconfig`は、会話が書き換えられる。git�
 
 値を読めないことの試験は、1つ残すのをやめると6件とも落ちることを見た。
 
+本番のコンテナにはdocker execが無いので、`scripts/exec-caps-inside.sh`をt3の画面の端末で流して見る。会話の側から`/proc`を見張り、Workerのコマンドが動く間の、capability、`no-new-privs`、環境変数を開けるかを記録する。値は読まない。本番と同じcapabilityを付けた手元のコンテナで、値を渡す`repo-env.mjs put`は`net_bind_service`だけ、`t3 auth session issue`は`audit_write`だけ、ほかは0と出た。
+
 capabilityを外すと、会話が`chmod 000`にしたファイルが1つあるだけで、保存の`tar`が落ちた。保存は、読めないものがあったときだけ、持ち主の読む権限を足してもう1度まとめ、動いているコンテナの権限を元に戻す。戻した後のファイルには、持ち主の読む権限が付いたままになる。worktreeの片付けも、読めないか書けないディレクトリに権限を足してから見る。
 
 ### 残ること
