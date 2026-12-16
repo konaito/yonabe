@@ -1,22 +1,11 @@
-// 作業場所の持ち主。コンテナを起こす・止める・保存する判断と、鍵と使用時間の記録は全部ここに集める。
-//
-//   stopped → starting → running → stopping → stopped
-//
-// 費用の歯止め（数は lib/limits.ts と lib/settings.ts）
-//   - コンテナは1台だけ（lib/container.ts の ID が固定で、起こすのは start() だけ）
-//   - 今月の時間が上限なら start() が断る。動いている途中で届いたら止める
-//   - alarm は running の間だけ1分ごとに続く。ターンが動いていると確かめられたときだけ期限が延びる。
-//     確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
-//   - 失敗のやり直しは、保存が3回、停止が5回まで
-//   - API の run（lib/runs.ts）が動いている間は、ターンが動いているのと同じに扱う。run だけが起こしたコンテナは、
-//     run が全部終わってターンも無ければ3分で止める。run のための alarm は足さず、同じ1分ごとの alarm で進める
+// 作業場所の持ち主。鍵、GitHub と外部の MCP、repo の環境変数、つなぎ、run、履歴の記録は全部ここに集める。
+// コンテナを起こす・止める・保存する判断と、費用の歯止めは lib/lifecycle.ts、退避は lib/backup.ts にある
 import { DurableObject } from "cloudflare:workers";
 import { defineDurableObject } from "void/durable";
-import { createStorage } from "void/storage";
-import type { ClaudeAuth, ClaudeKind } from "../lib/claude-auth";
-import * as container from "../lib/container";
-import { checkpointDue } from "../lib/checkpoint";
-import { open, seal, toB64 } from "../lib/crypto";
+import type { Backup, RestoreFallback } from "../lib/backup";
+import { CLAUDE_PURPOSE, type ClaudeAuth, type ClaudeKind, type StoredKey } from "../lib/claude-auth";
+import { containerOf, MAIN_CONTAINER, McpAuthError } from "../lib/container";
+import { open, seal } from "../lib/crypto";
 import {
   commentIssue,
   commitIdentity,
@@ -40,6 +29,7 @@ import {
 import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
 import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
+import { Lifecycle, pending, type Env, type Phase, type RepoJob, type Result, type Session } from "../lib/lifecycle";
 import {
   checkOverrides,
   costRates,
@@ -57,9 +47,6 @@ import {
   type Usage,
 } from "../lib/limits";
 import {
-  actionable,
-  CLUES_MS,
-  defersSave,
   handover,
   hiddenThreads,
   isScratchThread,
@@ -92,7 +79,7 @@ import {
 import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
-import { redact } from "../lib/redact";
+import { message } from "../lib/redact";
 import {
   branchOf,
   buildPrompt,
@@ -134,49 +121,12 @@ import {
 } from "../lib/repo-env";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
 
-type Env = { AGENT_CLOUD_SECRET: string; STORAGE: R2Bucket } & Record<string, unknown>;
-type Phase = "stopped" | "starting" | "running" | "stopping";
-type Session = {
-  id: string;
-  phase: Phase;
-  startedAt: number;
-  /** 動いているターンを最後に確かめた時刻。始めは起動し終えた時刻 */
-  lastTurnAt: number;
-  turnActive: boolean;
-  savedAt: number;
-  /** 起動の各段が終わるまでの、押してからのミリ秒 */
-  marks: Record<string, number>;
-  reason?: StopReason;
-  tries: number;
-  /** API の run が起こし、人が起動も repo を開く操作もしていない */
-  apiOnly?: boolean;
-  /** 候補の道具が使う repo の一覧を、最後に GitHub から読み始めた時刻 */
-  cluesAt?: number;
-  /** 最後に見た Codex のログインのファイルの時刻（lib/checkpoint.ts） */
-  codexAuthAt?: number | null;
-};
-/** kind が無いのは、setup-token を受ける前に保存した API キー */
-type StoredKey = { box: string; savedAt: number; kind?: ClaudeKind };
+const container = containerOf(MAIN_CONTAINER);
+
 type Chosen = { owner: string | null };
-/** repo を開く仕事。alarm が順に進める。一度に1つだけ */
-type RepoJob = { name: string; state: "queued" | "opening" | "ready" | "failed"; at: number; tries: number; path?: string; error?: Text };
-/** 断るときは、言語を決めない文（lib/messages.ts の Msg）を返す。文にするのは routes */
-type Result = { ok: true } | { ok: false; error: Text };
-type Bearer = { box: string; issuedAt: number };
-/** broken は、戻そうとして戻せなかったもの。次からは試さず、次に保存したときに消す */
-type Backup = { object: string; keyBox: string; size: number; at: number; live: boolean; broken?: boolean };
-/** 一番新しい退避を戻せず、古いものから戻したときの記録。画面に出す */
-type RestoreFallback = { at: number; from: number; skipped: number; error: Text };
 type LogEntry = { at: number; event: string; [k: string]: unknown };
 
-const TICK_MS = 60_000;
-const KEEP_BACKUPS = 3;
-const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
-/** ログに出す英語の文 */
-const message = (e: unknown) => redact(e instanceof Error ? e.message : String(e)).slice(0, 500);
-const CLAUDE_PURPOSE = { "api-key": "anthropic-api-key", "setup-token": "claude-setup-token" } as const;
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
-const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
 /** 控えの PR の状態を GitHub で確かめ直す間隔と、1回に確かめる数 */
@@ -189,6 +139,31 @@ type ClaudeHold = { until: number; message: Text };
 export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text };
 
 class WorkspaceObject extends DurableObject<Env> {
+  private readonly life = new Lifecycle(this.ctx, this.env, container, {
+    note: (event, data) => this.note(event, data),
+    limits: () => this.limits(),
+    rewriteRunFiles: () => this.rewriteRunFiles(),
+    applyGitHub: () => this.applyGitHub(),
+    githubChanged: () => this.githubChanged(),
+    applyMcp: () => this.applyMcp(),
+    writeAllEnv: () => this.writeAllEnv(),
+    ingestEnvReports: (raw) => this.ingestEnvReports(raw),
+    applyT3Defaults: () => this.applyT3Defaults(),
+    writeLinks: () => this.writeLinks(),
+    writeClues: () => this.writeClues(),
+    ingestStarts: (raw) => this.ingestStarts(raw),
+    linkTick: () => this.linkTick(),
+    activeLinks: () => this.activeLinks(),
+    failLink: (id, error) => this.failLink(id, error),
+    dropLostTargets: (savedAt) => this.dropLostTargets(savedAt),
+    runRepoJob: () => this.runRepoJob(),
+    runTick: () => this.runTick(),
+    canStartRun: () => this.canStartRun(),
+    failActiveRuns: (reason) => this.failActiveRuns(reason),
+    syncSessions: () => this.syncSessions(),
+    pruneWorktrees: () => this.pruneWorktrees(),
+  });
+
   private get kv() {
     return this.ctx.storage;
   }
@@ -200,11 +175,10 @@ class WorkspaceObject extends DurableObject<Env> {
     return readLimits(this.env, await this.overrides());
   }
   private session() {
-    return this.kv.get<Session>("session");
+    return this.life.session();
   }
-  private async patch(p: Partial<Session>) {
-    const s = await this.session();
-    if (s) await this.kv.put("session", { ...s, ...p });
+  private patch(p: Partial<Session>) {
+    return this.life.patch(p);
   }
   private async note(event: string, data: Record<string, unknown> = {}) {
     const log = (await this.kv.get<LogEntry[]>("log")) ?? [];
@@ -254,40 +228,22 @@ class WorkspaceObject extends DurableObject<Env> {
     };
   }
 
-  /** 中継に要るものだけ。動いていなければ null（中継はコンテナを起こさない） */
-  async access(): Promise<{ bearer: string } | null> {
-    const [s, b] = await Promise.all([this.session(), this.kv.get<Bearer>("bearer")]);
-    if (s?.phase !== "running" || !b) return null;
-    return { bearer: await open(b.box, this.env.AGENT_CLOUD_SECRET, "t3-bearer") };
+  /** 中継に要るものだけ。動いていなければ null */
+  access() {
+    return this.life.access();
   }
 
-  /** apiOnly は API の run が起こすとき。人が起動したら（動いている途中でも）false に戻す */
-  async start(apiOnly = false): Promise<Result> {
-    const s = await this.session();
-    if (s && s.phase !== "stopped") {
-      if (!apiOnly && s.apiOnly) await this.patch({ apiOnly: false });
-      return { ok: true };
-    }
-    const now = Date.now();
-    const l = await this.limits();
-    if (l.disabled) return { ok: false, error: msg("disabled") };
-    if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { ok: false, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
-    const next: Session = { id: crypto.randomUUID(), phase: "starting", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0, apiOnly };
-    await this.kv.put("session", next);
-    await this.kv.delete("lastError");
-    await this.kv.setAlarm(now);
-    return { ok: true };
+  /** apiOnly は API の run が起こすとき */
+  start(apiOnly = false) {
+    return this.life.start(apiOnly);
   }
 
-  async stop(reason: StopReason = "user") {
-    const s = await this.session();
-    if (s?.phase === "stopping" && (await this.kv.getAlarm()) === null) {
-      await this.kv.setAlarm(Date.now());
-      return { ok: true as const };
-    }
-    if (s?.phase !== "running") return { ok: false as const, error: msg("not_running") };
-    await this.beginStop(reason);
-    return { ok: true as const };
+  stop(reason: StopReason = "user") {
+    return this.life.stop(reason);
+  }
+
+  alarm() {
+    return this.life.alarm();
   }
 
   /** 認証の情報は動いている t3 の環境変数に残るので、変えたら止める。新しいものは次の起動から使う */
@@ -537,7 +493,7 @@ class WorkspaceObject extends DurableObject<Env> {
     try {
       return await read(await this.mcpToken());
     } catch (e) {
-      if (!(e instanceof container.McpAuthError)) throw e;
+      if (!(e instanceof McpAuthError)) throw e;
       await this.kv.delete("mcpToken");
       return read(await this.mcpToken());
     }
@@ -1048,14 +1004,9 @@ class WorkspaceObject extends DurableObject<Env> {
     return { ...m, turns };
   }
 
-  /** 中継が届かなかったとき。次の alarm を早めて、コンテナが本当に動いているかを見る。失敗が続いても早めるのは30秒に1回まで */
-  private suspectedAt = 0;
-  async suspect() {
-    if (Date.now() - this.suspectedAt < 30_000) return;
-    this.suspectedAt = Date.now();
-    if ((await this.session())?.phase !== "running") return;
-    const at = await this.kv.getAlarm();
-    if (at === null || at > Date.now() + 5_000) await this.kv.setAlarm(Date.now() + 1_000);
+  /** 中継が届かなかったとき */
+  suspect() {
+    return this.life.suspect();
   }
 
   // ---- API の run（lib/runs.ts）
@@ -1271,6 +1222,17 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.delete(`run:${id}`);
   }
 
+  /** threadId のある run の分だけ、新しい run を優先して書く */
+  private async rewriteRunFiles() {
+    const files: Record<string, string> = {};
+    const ids = (await this.kv.get<string[]>("runIds")) ?? [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
+      for (const r of m.values()) if (r.threadId && !files[runFileName(r.threadId)]) files[runFileName(r.threadId)] = runFileBody(r);
+    }
+    if (Object.keys(files).length) await container.writeRunFiles(files);
+  }
+
   /** API が読む1件。その API トークンの範囲の外なら 403 で、中身は返さない */
   async run(id: string, tokenId: string): Promise<{ status: 200; run: Run } | { status: 403 | 404; error: Text }> {
     const r = await this.getRun(id);
@@ -1381,9 +1343,6 @@ class WorkspaceObject extends DurableObject<Env> {
     }
   }
 
-  /** この alarm で run を1件始めたか。next() が読んで戻す */
-  private startedRun = false;
-
   private async canStartRun() {
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
     if (hold && hold.until > Date.now()) return false;
@@ -1411,7 +1370,7 @@ class WorkspaceObject extends DurableObject<Env> {
           try {
             await this.pollRun(r);
           } catch (e) {
-            if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+            if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
             await this.note("run-poll-failed", { run: r.id, error: message(e) });
             // スレッドが読めないままでも、1件の上限の時間で終える
             if (r.startedAt !== undefined && now - r.startedAt >= (await this.limits()).runMs) {
@@ -1426,7 +1385,7 @@ class WorkspaceObject extends DurableObject<Env> {
         const next = pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns);
         if (next) {
           await this.startRun(next);
-          this.startedRun = true;
+          this.life.startedRun = true;
         }
       }
     } catch (e) {
@@ -1621,7 +1580,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.putRun(r);
       await this.note("run-started", { run: r.id, kind: r.kind, ms: Date.now() - now });
     } catch (e) {
-      if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+      if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       if (r.kind === "pr" && r.threadId) await container.stopThread(r.threadId).catch(() => {});
       if (e instanceof GitHubError) return this.endRun(r, "failed", { kind: "github", message: e.msg });
       const tries = (r.startTries ?? 0) + 1;
@@ -1779,7 +1738,7 @@ class WorkspaceObject extends DurableObject<Env> {
       // 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
       if (!list.nextCursor) for (const p of prev.values()) if (!seen.has(p.threadId) && !p.gone) await this.putSession({ ...p, gone: true });
     } catch (e) {
-      if (e instanceof container.McpAuthError) await this.kv.delete("mcpToken");
+      if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });
     }
   }
@@ -1904,301 +1863,6 @@ class WorkspaceObject extends DurableObject<Env> {
     if (!t) return null;
     if (!t.lastUsedAt || Date.now() - t.lastUsedAt > 60_000) await this.kv.put("apiTokens", list.map((x) => (x.id === t.id ? { ...x, lastUsedAt: Date.now() } : x)));
     return { id: t.id, repo: t.repo };
-  }
-
-  // ---- alarm
-
-  async alarm() {
-    const s = await this.session();
-    try {
-      if (s?.phase === "starting") await this.boot(s);
-      else if (s?.phase === "running") await this.tick(s);
-      else if (s?.phase === "stopping") await this.shutdown(s);
-      // 止めた後の1回だけの見回り。すれ違いの中継が空のコンテナを起こしていたら消す。次の alarm は予約しない
-      else if (await container.running()) {
-        await container.destroy();
-        await this.note("stray-container-destroyed");
-      }
-    } catch (e) {
-      console.error(`workspace alarm (${s?.phase}): ${message(e)}`);
-      await this.kv.put("lastError", textOf(e));
-      if (s?.phase === "running") {
-        // Sandbox の DO の入れ替わりなど、一時的な失敗で動いているターンを止めない。続けて3回なら止める
-        if (s.tries < 2) {
-          await this.patch({ tries: s.tries + 1 });
-          await this.kv.setAlarm(Date.now() + 30_000);
-        } else await this.beginStop("lost");
-      } else if (s?.phase === "starting") await this.beginStop("boot-failed");
-      // stopping は投げ直し、実行環境の再試行（間隔を伸ばして最大6回）に任せる。尽きたら stop() で1回ずつ動かせる
-      else if (s?.phase === "stopping") throw e;
-    }
-  }
-
-  private async boot(s: Session) {
-    const mark = async (name: string) => {
-      s.marks[name] = Date.now() - s.startedAt;
-      await this.patch({ marks: { ...s.marks } });
-    };
-    // デプロイなどで途中で切れた起動は、1回だけ最初からやり直す
-    if (s.tries >= 2) return this.failBoot(new AppError(msg("boot_interrupted")));
-    await this.patch({ tries: s.tries + 1 });
-    let keySavedAt: number | undefined;
-    let githubRev: string | undefined;
-    let mcpRev: string | undefined;
-    let envRev: number | undefined;
-    try {
-      if (await container.running()) await container.destroy();
-      await container.boot();
-      await container.trustEgressCa();
-      await mark("container");
-      const savedAt = await this.restoreLatest();
-      await mark("restored");
-      // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
-      await this.rewriteRunFiles();
-      // トークンは /tmp にだけ置くので、起こすたびに渡し直す
-      githubRev = await this.kv.get<string>("githubRev");
-      await this.applyGitHub();
-      mcpRev = await this.kv.get<string>("mcpRev");
-      await this.applyMcp();
-      // repo の環境変数も /tmp にだけ置く。書けなくても起動は止めない
-      envRev = await this.kv.get<number>("envRev");
-      await this.writeAllEnv();
-      // t3 の画面の新しい会話にも同じ既定のモデルを効かせる。失敗しても起動は止めない
-      await this.applyT3Defaults();
-      const key = await this.kv.get<StoredKey>("apiKey");
-      keySavedAt = key?.savedAt;
-      const kind = key?.kind ?? "api-key";
-      await container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
-      await container.waitForT3();
-      await mark("t3");
-      await this.ensureBearer();
-      await this.dropLostTargets(savedAt);
-      await mark("ready");
-    } catch (e) {
-      return this.failBoot(e);
-    }
-    const now = Date.now();
-    await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });
-    await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length) });
-    // 起動の途中で鍵を変えたときは、古い鍵のまま動かさない
-    if ((await this.kv.get<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");
-    if ((await this.kv.get<string>("githubRev")) !== githubRev) await this.githubChanged();
-    if ((await this.kv.get<string>("mcpRev")) !== mcpRev) await this.applyMcp();
-    if ((await this.kv.get<number>("envRev")) !== envRev) await this.writeAllEnv();
-    // 候補の道具のファイル。repo が多いと数秒かかるので、起動は待たせない
-    this.ctx.waitUntil(Promise.all([this.writeLinks(), this.writeClues()]));
-    // 起動を待っていた run があれば、1分待たずに始める（起動ごとに1回だけ）
-    this.startedRun = true;
-    await this.next();
-  }
-
-  /**
-   * 新しい退避から順に戻す。戻せなかったものには印を付け、次に古いものを試す。
-   * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため
-   */
-  private async restoreLatest(): Promise<number> {
-    const list = (await this.kv.get<Backup[]>("backups")) ?? [];
-    const usable = list.filter((b) => !b.broken);
-    if (!usable.length) {
-      if (list.length) throw new AppError(msg("backups_broken"));
-      return 0;
-    }
-    const errors: Text[] = [];
-    for (const b of usable) {
-      try {
-        const obj = await createStorage(this.env.STORAGE).get(b.object);
-        if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
-        await container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
-      } catch (e) {
-        errors.push(textOf(e));
-        await this.note("restore-failed", { object: b.object, error: message(e) });
-        const now = (await this.kv.get<Backup[]>("backups")) ?? [];
-        await this.kv.put("backups", now.map((x) => (x.object === b.object ? { ...x, broken: true } : x)));
-        continue;
-      }
-      if (errors.length) {
-        await this.kv.put("restoreFallback", { at: Date.now(), from: b.at, skipped: errors.length, error: errors[0] } satisfies RestoreFallback);
-        await this.note("restore-fallback", { from: b.object, skipped: errors.length });
-      }
-      return b.at;
-    }
-    throw new AppError(msg("backup_restore_failed", { count: errors.length, reason: errors[0] }));
-  }
-
-  /** threadId のある run の分だけ、新しい run を優先して書く */
-  private async rewriteRunFiles() {
-    const files: Record<string, string> = {};
-    const ids = (await this.kv.get<string[]>("runIds")) ?? [];
-    for (let i = 0; i < ids.length; i += 100) {
-      const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
-      for (const r of m.values()) if (r.threadId && !files[runFileName(r.threadId)]) files[runFileName(r.threadId)] = runFileBody(r);
-    }
-    if (Object.keys(files).length) await container.writeRunFiles(files);
-  }
-
-  /** 次の alarm。開く repo が待っているときだけすぐに、ほかは1分後。止める側が予約した後は触らない */
-  private async next() {
-    if ((await this.session())?.phase !== "running") return;
-    // run を始めた alarm の後だけ、すぐ次を予約する。始められなかったときに即時の予約を繰り返さないため
-    const started = this.startedRun;
-    this.startedRun = false;
-    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.canStartRun())) || (await this.activeLinks()).some(actionable);
-    await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
-  }
-
-  /** t3 の bearer は退避の中の DB に行があるので、戻した後も同じものが通る。通らないときだけ発行する */
-  private async ensureBearer() {
-    const b = await this.kv.get<Bearer>("bearer");
-    if (b && Date.now() - b.issuedAt < BEARER_REUSE_MS && (await container.bearerWorks(await open(b.box, this.env.AGENT_CLOUD_SECRET, "t3-bearer")))) return;
-    const token = await container.issueBearer();
-    if (!(await container.bearerWorks(token))) throw new AppError(msg("t3_token_rejected"));
-    await this.kv.put("bearer", { box: await seal(token, this.env.AGENT_CLOUD_SECRET, "t3-bearer"), issuedAt: Date.now() } satisfies Bearer);
-  }
-
-  private async failBoot(e: unknown) {
-    await this.kv.put("lastError", msg("boot_failed", { reason: textOf(e) }));
-    await this.note("boot-failed", { error: message(e) });
-    // まだ何も変わっていないので保存せずに消す
-    await this.patch({ phase: "stopping", reason: "boot-failed", tries: 0 });
-    await this.finish("boot-failed");
-  }
-
-  private async tick(s: Session) {
-    if (!(await container.running())) {
-      await this.note("lost", { ranMs: Date.now() - s.startedAt });
-      await this.kv.put("lastError", msg("container_lost"));
-      return this.close("lost");
-    }
-    // 開いた直後は、ターンが無くても止める時刻を延ばす
-    if (await this.runRepoJob()) s = { ...s, lastTurnAt: Date.now() };
-    // No project の会話から頼まれた repo で始める
-    if (await this.linkTick()) s = { ...s, lastTurnAt: Date.now() };
-    if (Date.now() - (s.cluesAt ?? 0) > CLUES_MS) this.ctx.waitUntil(Promise.all([this.writeLinks(), this.writeClues()]));
-    // run が動いている間は、ターンが動いているのと同じに扱う（質問の答えを待つ間や、やり直しの間隔の間も止めない）
-    if (await this.runTick()) s = { ...s, lastTurnAt: Date.now() };
-    // 履歴の控え。止まっても一覧が開くよう、動いている間に写す。失敗しても投げない
-    await this.syncSessions();
-    await this.pruneWorktrees();
-    let turnActive = false;
-    let codexAuthAt: number | null | undefined;
-    try {
-      const t = await container.turns(true);
-      turnActive = t.active > 0;
-      codexAuthAt = t.codexAuthAt;
-      await this.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
-      // 画面のスクリプトが動いていないときは、ここで拾って次の alarm で始める
-      await this.ingestStarts(t.projectStarts);
-    } catch (e) {
-      // 確かめられないときは延ばさない
-      console.error(`turns: ${message(e)}`);
-    }
-    const now = Date.now();
-    const lastTurnAt = turnActive ? now : s.lastTurnAt;
-    // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
-    let savedAt = s.savedAt;
-    const deferred = defersSave(await this.activeLinks());
-    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt })) {
-      try {
-        await this.saveTo(true);
-      } catch (e) {
-        console.error(`checkpoint: ${message(e)}`);
-        await this.note("checkpoint-failed", { error: message(e) });
-      }
-      savedAt = now;
-    }
-    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う。
-    // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
-    const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
-    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, codexAuthAt: seen, tries: 0 });
-    const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: usedMs(await this.kv.get<Usage>("usage"), now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
-    if (why) return this.beginStop(why);
-    await this.next();
-  }
-
-  private async beginStop(reason: StopReason) {
-    await this.patch({ phase: "stopping", reason, tries: 0 });
-    await this.kv.setAlarm(Date.now());
-  }
-
-  private async shutdown(s: Session) {
-    const reason = s.reason ?? "user";
-    if (reason !== "boot-failed" && (await container.running())) {
-      // 止めると決めてから送られたターンがあれば、止めるのをやめる
-      if (reason === "idle" && (await container.turns().catch(() => null))?.active) {
-        await this.patch({ phase: "running", reason: undefined, turnActive: true, lastTurnAt: Date.now() });
-        await this.kv.setAlarm(Date.now() + TICK_MS);
-        return;
-      }
-      if (s.tries < 3) {
-        try {
-          // 止める前に、最後の状態を一覧の控えに写す
-          if (s.tries === 0) await this.syncSessions();
-          await container.stopT3();
-          await this.saveTo(false);
-        } catch (e) {
-          await this.patch({ tries: s.tries + 1 });
-          await this.kv.put("lastError", msg("save_failed", { tries: s.tries + 1, reason: textOf(e) }));
-          await this.note("save-failed", { error: message(e), tries: s.tries + 1 });
-          await this.kv.setAlarm(Date.now() + 15_000 * (s.tries + 1));
-          return;
-        }
-      }
-    }
-    await this.finish(reason);
-  }
-
-  private async finish(reason: StopReason) {
-    const tries = (await this.kv.get<number>("destroyTries")) ?? 0;
-    try {
-      await container.destroy();
-    } catch (e) {
-      await this.note("destroy-failed", { error: message(e), tries: tries + 1 });
-      if (tries < 4) {
-        await this.kv.put("destroyTries", tries + 1);
-        // 次は保存を飛ばして消すだけにする
-        await this.patch({ tries: 3 });
-        await this.kv.setAlarm(Date.now() + 15_000 * (tries + 1));
-        return;
-      }
-      // 5回失敗したら触るのをやめる。触らなければ inactivityTimeoutMs で Cloudflare が止める
-      await this.kv.put("lastError", msg("destroy_failed", { reason: textOf(e) }));
-    }
-    await this.close(reason);
-  }
-
-  private async close(reason: StopReason) {
-    const s = await this.session();
-    if (!s) return;
-    const now = Date.now();
-    const ranMs = now - s.startedAt;
-    await this.kv.put("usage", { month: monthOf(now), ms: usedMs(await this.kv.get<Usage>("usage"), now) + ranMs } satisfies Usage);
-    await this.kv.delete("destroyTries");
-    await this.patch({ phase: "stopped", reason, turnActive: false, tries: 0 });
-    const job = await this.kv.get<RepoJob>("repoJob");
-    if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
-    await this.failActiveRuns(reason);
-    for (const l of await this.activeLinks()) await this.failLink(l.id, msg("link_stopped"));
-    await this.note("stopped", { reason, ranMs });
-    // 見回りを1回だけ予約する（alarm() の最後の枝。そこでは次を予約しない）
-    await this.kv.setAlarm(now + 2 * TICK_MS);
-  }
-
-  private async saveTo(live: boolean) {
-    const t0 = Date.now();
-    const key = toB64(crypto.getRandomValues(new Uint8Array(32)));
-    const saved = await container.save(live, key);
-    const object = `workspaces/main/${new Date(t0).toISOString()}.bin`;
-    const bucket = createStorage(this.env.STORAGE);
-    const { readable, writable } = new FixedLengthStream(saved.size);
-    const [put] = await Promise.all([bucket.put(object, readable), (await container.readSaved()).pipeTo(writable)]);
-    if (put?.size !== saved.size) throw new AppError(msg("backup_size_mismatch", { got: put?.size ?? 0, want: saved.size }));
-    const before = (await this.kv.get<Backup[]>("backups")) ?? [];
-    const all: Backup[] = [{ object, keyBox: await seal(key, this.env.AGENT_CLOUD_SECRET, "backup-key"), size: saved.size, at: t0, live }, ...before];
-    // 壊れた退避は数に入れずに消す。戻せる新しい3つを残す
-    const keep = all.filter((b) => !b.broken).slice(0, KEEP_BACKUPS);
-    await this.kv.put("backups", keep);
-    for (const old of all.filter((b) => !keep.includes(b))) await bucket.delete(old.object);
-    await this.note("saved", { live, size: saved.size, packMs: saved.ms, totalMs: Date.now() - t0 });
   }
 }
 
