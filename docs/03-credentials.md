@@ -211,12 +211,12 @@ Claudeの値を預けたとき、Workerは`startT3`のexecの環境変数で、�
 | `DISABLE_TELEMETRY=1` | `POST /api/event_logging/v2/batch`（利用統計）、`POST /api/eval/sdk-…`（feature flagの取得）、APIキーのときの`GET /api/claude_code/organizations/metrics_enabled` | Anthropicへの利用統計と、満足度の調査。feature flagで有効になる機能（advisorの道具、Remote Control、`/ship`、MCPのtasksなど。env-varsの「Features that need feature-flag fetching」の一覧） |
 | `CLAUDE_CODE_DISABLE_ARTIFACT=1` | `POST /api/artifacts/mcp` | Artifactの道具 |
 
-- 値を預けたときは、止まる機能はもともと使えない。上の道に目印を付けるとWorkerが403で断るので、feature flagは取れず、Artifactの道も通らない
-- 手元で、渡す前と後のclaudeの最初の知らせ（init）を比べた（setup-token、1回ずつ）。違いは、一覧から次のものが消えたことだけだった。ほかの道具111個、エージェント、モデル、権限のモードは同じだった。feature flagで出る機能は、前後とも一覧に無かった
-  - Artifactの道具
-  - 組み込みのスキルのartifact-capabilities、artifact-diagramming、design、slides、whiteboard
-  - 組み込みのplugin`cc-plugin-telemetry`
-- 5つのスキルが、渡す前に最後まで動いたかは流していない
+- 値を預けたときは、上の道に目印を付けるとWorkerが403で断っていた。feature flagは取れず、Artifactの道具は公開できなかった見込みである。どちらも、渡す前に流して確かめてはいない
+- 手元で、渡す前と後のclaudeの最初の知らせ（init）の一覧を比べた（setup-tokenとAPIキー、1回ずつ）。違いは、次のものが消えたことだけだった。ほかの道具、エージェント、モデル、権限のモードは同じだった
+  - Artifactの道具と、組み込みのplugin`cc-plugin-telemetry`（どちらの値でも）
+  - 組み込みのスキルのartifact-capabilities、artifact-diagramming、design、slides、whiteboard（setup-token）。APIキーではartifact-diagrammingだけで、ほかの4つは渡す前から無かった
+- advisor、ship、steward、claude-approvals、eval-builder、access、restartは、どちらの値でも前後とも一覧に無かった
+- Artifactの[文書](https://code.claude.com/docs/en/artifacts#start-an-artifact-from-a-template)では、Claude Design、Whiteboardsなどのテンプレートは、artifactsを使えるセッションが前提である。値を預けたときは、artifactsの道`POST /api/artifacts/mcp`をWorkerが断っていた。消えた5つのスキルを、渡す前に流して最後まで動かないことは確かめていない
 - managed settingsの`env`には入れない。managed settingsは、コンテナの中で`/login`した人のclaudeにも効き、その人が使えている機能まで止めるためである。値を預けていないときは、何も渡さない
 - `GET /api/claude_cli/bootstrap`と、APIキーのときの`GET /api/claude_code_penguin_mode`は止めない。手元でこの2つを止めたのは`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`だけだった。この変数は、上の2つに加えて、release notes、`/feedback`、PRのバッジ、fast modeの可否の確認も止めるので、使わない
 
