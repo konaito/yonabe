@@ -14,10 +14,14 @@ Yonabeは、使う人が自分のCloudflareに入れて1人で使う。ここで
 | GitHubのfine-grained token | `github_pat_…` | ファイル |
 | `gh auth token`の値 | `gho_…` | ファイル。classicと同じ扱い |
 | repoごとの環境変数 | 決まりなし | ファイル。値そのものを置く（「repoごとの環境変数」） |
+| 外部のMCPの固定のトークン | 決まりなし | 渡さない。Workerが中継するときに付ける |
+| 外部のMCPのOAuthのaccess token | 決まりなし | 渡さない。Workerが中継するときに付ける |
+| 外部のMCPのOAuthのrefresh token | 決まりなし | 渡さない。Workerがログインの更新と取り消しに使う |
+| 外部のMCPのOAuthのclient secret | 決まりなし | 渡さない。Workerがトークンの交換、更新、取り消しに使う |
 
-外部のMCPのサーバのトークンも、画面から預かる。扱いは[docs/07](07-mcp-gateway.md)にある。
+OAuthの3つは、人が入れるのではなく、画面の「つなぐ」でログインしたときにサービスから受け取る。client secretは、サービスが登録のときに出した場合だけある。画面で「削除」を押すと、3つともDurable Objectから消え、サービスにもログインの取り消しを送る。取り消せなかったときは画面に出るので、サービスの画面で外す。外部のMCPの扱いは[docs/07](07-mcp-gateway.md)にある。
 
-どれもAES-GCMで暗号化してDurable Objectに置く。鍵の元はVoidのsecret（`AGENT_CLOUD_SECRET`）で、用途ごとに別の鍵を導く。画面とAPIが返すのは、種類、保存した時刻、GitHubのownerと持ち主の名前だけである。
+どれもAES-GCMで暗号化してDurable Objectに置く。鍵の元はVoidのsecret（`AGENT_CLOUD_SECRET`）で、用途ごとに別の鍵を導く。画面とAPIが返すのは、種類、保存した時刻、GitHubのownerと持ち主の名前だけである。外部のMCPでは、登録の名前、URL、道具の一覧、ログインの状態なども返すが、トークンとclient secretは返さない。
 
 ## Claude
 
@@ -177,8 +181,8 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - 目印の無い要求は、どの道でもそのまま送る。Claude Codeは、WebFetchの前の`/api/web/domain_info`や`/api/hello`に認証を付けない。コンテナの中で自分でログインしたClaude.aiも、どの道でも使える
 - Messages APIには、外のMCPにつなぐ[MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)がある。使うには`anthropic-beta`に`mcp-client-`で始まる値が要る。Claude Codeの配布物には`mcp-servers-2025-12-04`という値もある。受け付けられる値は認証の種類で変わるので、`mcp-`で始まる値と目印が一緒に付いた要求は、すべて断る。記録した推論の要求には、`mcp-`で始まる値は1件も無かった。headerを付けずに本文へ`mcp_servers`を書くと、APIキーではAnthropicが400で断った。setup-tokenでは確かめていない
 - コンテナの中の自分のプログラムが目印で呼べるのも、この4つだけである。Batches、Files、Modelsなどを使うときは、自分のAPIキーをそのプログラムに渡す
-- 断った要求のmethodと道は、Workerのログに`egress refused: …`と出る。Claude Codeかt3の版を上げるときは、手元で上の場面を流し、この行に新しい道が増えていないかを見る
-- 本番で本物のsetup-tokenを使ったrunでは、`GET /api/claude_cli/bootstrap`のほかに、`POST /api/event_logging/v2/batch`、`POST /api/artifacts/mcp`、`POST /api/eval/sdk-…`も断られた。断られても、runは終わった（2026-12-16）
+- 断った要求のmethodと道は、Workerのログに`egress refused: …`と出る。設定で止まらない2つの道は出さない（「ログに出さない道」の節）。Claude Codeかt3の版を上げるときは、手元で上の場面と`scripts/egress-quiet-check.sh`を流し、この行に新しい道が増えていないかを見る
+- 本番で本物のsetup-tokenを使ったrunでは、`GET /api/claude_cli/bootstrap`のほかに、`POST /api/event_logging/v2/batch`、`POST /api/artifacts/mcp`、`POST /api/eval/sdk-…`も断られた。断られても、runは終わった（2026-12-16）。いまは「断られる要求を減らす」の節の設定を渡すので、手元ではbootstrapのほかは出なくなった
 
 許していない道を呼ぶ手口と、その回り道を、手元のコンテナの中から流した結果は次のとおりである。預けたのは偽のsetup-tokenである。
 
@@ -201,6 +205,65 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | 目印のAPIキーでの`claude -p`（stream-json） | 途中の出来事が順に届き、答えが返った（APIキーの経路のSSE） |
 | 画面のT3 Codeでのターン | 答えが返った |
 | `PATCH /repos/<owner>/<repo>`、`Host`を偽った要求 | Workerが403で断った |
+
+### 断られる要求を減らす
+
+Claudeの値を預けたとき、Workerは`startT3`のexecの環境変数で、目印と一緒に次の2つをClaude Codeに渡す（`lib/egress.ts`の`claudeLaunchEnv`）。t3が起こすclaudeは、この値を継ぐ。名前と止まる機能は、Claude Codeの[env-vars](https://code.claude.com/docs/en/env-vars)と[Artifacts](https://code.claude.com/docs/en/artifacts#disable-artifacts)の文書で確かめた。
+
+| 環境変数 | 送らなくなる要求 | 一緒に止まる機能 |
+| --- | --- | --- |
+| `DISABLE_TELEMETRY=1` | `POST /api/event_logging/v2/batch`（利用統計）、`POST /api/eval/sdk-…`（feature flagの取得）、APIキーのときの`GET /api/claude_code/organizations/metrics_enabled` | Anthropicへの利用統計と、満足度の調査。feature flagで有効になる機能（advisorの道具、Remote Control、`/ship`、MCPのtasksなど。env-varsの「Features that need feature-flag fetching」の一覧） |
+| `CLAUDE_CODE_DISABLE_ARTIFACT=1` | `POST /api/artifacts/mcp` | Artifactの道具 |
+
+- 値を預けたときは、上の道に目印を付けるとWorkerが403で断っていた。feature flagは取れず、Artifactの道具は公開できなかった見込みである。どちらも、渡す前に流して確かめてはいない
+- 手元で、渡す前と後のclaudeの最初の知らせ（init）の一覧を比べた（setup-tokenとAPIキー、1回ずつ）。違いは、次のものが消えたことだけだった。ほかの道具、エージェント、モデル、権限のモードは同じだった
+  - Artifactの道具と、組み込みのplugin`cc-plugin-telemetry`（どちらの値でも）
+  - 組み込みのスキルのartifact-capabilities、artifact-diagramming、design、slides、whiteboard（setup-token）。APIキーではartifact-diagrammingだけで、ほかの4つは渡す前から無かった
+- advisor、ship、steward、claude-approvals、eval-builder、access、restartは、どちらの値でも前後とも一覧に無かった
+- Artifactの道具とスキルを一覧から外すのは、公開まで届かないためである。Artifactの[文書](https://code.claude.com/docs/en/artifacts#start-an-artifact-from-a-template)では、Claude Design、Whiteboardsなどのテンプレートは、artifactsを使えるセッションが前提である。値を預けたときは、artifactsの道`POST /api/artifacts/mcp`をWorkerが断る。一覧に残っていると、Claudeが使い始めて途中で失敗する。一覧に無ければ、Claudeは初めから手元のファイルに書く
+- 消えた5つのスキルを、渡す前に流して最後まで動かないことは確かめていない
+- managed settingsの`env`には入れない。managed settingsは、コンテナの中で`/login`した人のclaudeにも効き、その人が使えている機能まで止めるためである。値を預けていないときは、何も渡さない
+- `GET /api/claude_cli/bootstrap`と、APIキーのときの`GET /api/claude_code_penguin_mode`は止めない。手元でこの2つを止めたのは`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`だけだった。この変数は、上の2つに加えて、release notes、`/feedback`、PRのバッジ、fast modeの可否の確認も止めるので、使わない
+
+### ログに出さない道
+
+Workerは、断った要求のうち、次の2つの道の`egress refused: …`の行を出さない（`lib/egress.ts`の`QUIET_REFUSALS`）。Claude Code 2.1.347が目印を付けて起動のたびに呼び、上の設定では止まらない道である。照合は、`api.anthropic.com`の443番で、methodと道が完全に一致したときだけ行う。
+
+| methodと道 | 呼ぶ場面 | 断ったときに起きること |
+| --- | --- | --- |
+| `GET /api/claude_cli/bootstrap` | claudeの起動のたび | 断っても動く（「Claudeの値を付ける道」の節） |
+| `GET /api/claude_code_penguin_mode` | APIキーのとき、claudeの起動のたび | fast modeを使えない |
+
+- 設定で止める道（`POST /api/event_logging/v2/batch`、`POST /api/eval/sdk-…`、`POST /api/artifacts/mcp`、APIキーのときの`GET /api/claude_code/organizations/metrics_enabled`）は、断ったら今までどおりログに出す。設定が届いていれば、この行は出ない。出たら、設定がclaudeに届いていない
+- ほかの道を断ったときも今までどおり出すので、Claude Codeの新しい版が呼び始めた道は、この行で分かる
+
+### 数え方
+
+`scripts/egress-quiet-check.sh`は、手元のDockerで、Workerが断る要求を数える。コンテナはネットワークを切って起こし、Anthropic、GitHub、Datadog、T3 Codeの利用統計の名前を、コンテナの中の偽の上流に向ける。偽の上流は、`lib/egress.ts`の`relay()`で断るかを決め、推論には毎回「ok」と答える。t3は、Workerのexecと同じく、イメージの`ENV`を継がせずに`PATH`と`claudeLaunchEnv`の値だけで起こす。1回は、t3を起こしてから`t3 thread start`で1ターンを流し、終わって60秒待つまでである。
+
+手元で数えた結果は次のとおりである（2026-12-17、Claude Code 2.1.347、t3 0.1.16）。直す前のログの行は、直す前の`relay()`が断りを全部出すので、断りと同じ数になる。setup-tokenでは、`DO_NOT_TRACK`だけを外して起こしたときに、直す前のコードの行を3回とも12行と記録した。
+
+| 預けた値 | | 直す前 | 直した後 |
+| --- | --- | --- | --- |
+| setup-token（3回ずつ） | Workerの断り | 3回とも12（artifacts/mcp 8、eval 2、bootstrap 2） | 3回とも2（bootstrap 2） |
+| | `egress refused`の行 | 12 | 0 |
+| | 目印の無いevent_logging | 3回とも9 | 0 |
+| | T3 Codeの利用統計 | 3、3、2 | 0 |
+| APIキー（2回ずつ） | Workerの断り | 18と19（event_logging 11、eval 2、bootstrap 2、penguin_mode 2、metrics_enabled 1か2） | 2回とも4（bootstrap 2、penguin_mode 2） |
+| | `egress refused`の行 | 18と19 | 0 |
+| | T3 Codeの利用統計 | 2回とも3 | 0 |
+
+- 直す前の手元の`docker exec`は、イメージの`ENV DO_NOT_TRACK=1`を継いだ。そのため、Claude Codeが利用統計とfeature flagの取得を送らず、断りは10だった。本番のClaude Codeには届いていなかった（下の節）
+- setup-tokenのevent_loggingは、手元では目印が付かず、Workerは断らずに送った。本番では目印が付いて断られた。何で変わるかは確かめていない
+
+### execに渡る環境変数
+
+Cloudflareの[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)の`exec()`で起こすプロセスは、イメージの`ENV`を継がない。継ぐのは`PATH`だけである。Workerがコンテナの中で動かすコマンドは、どれもこの`exec()`で起こす（`lib/container.ts`の`run`）。t3と、t3が起こすClaude Codeも同じである。
+
+- イメージの`ENV`は、`PATH`、`NODE_VERSION`、`YARN_VERSION`、`HOME`の4つである。`HOME`は`start-t3.sh`がexportする。`state.mjs`、`github.mjs`、`projects.mjs`は、値が無いとき`/home/node`を使う。`NODE_VERSION`と`YARN_VERSION`は、どの台本も読まない
+- 前は、T3 Codeの利用統計を止めるために`ENV DO_NOT_TRACK=1`を置いていた。本番では、コンテナの最初のプロセスにだけあり、t3には届いていなかった（2026-12-17、持ち主の環境）。いまは`container/entrypoint.sh`が`T3CODE_TELEMETRY_ENABLED=false`をexportしてから、t3 serveを起こす。T3 Codeだけが読む名前なので、子のClaude Codeのfeature flagの取得は変わらない。`DO_NOT_TRACK`はClaude Codeも読み、`/login`した人のfeature flagの取得まで止めるので、使わない
+- T3 Code 0.1.16は、この値が無いと、利用の記録を`https://ingest.t3.codes`に送る。サーバーの起動、スレッドとターンの始まり、プロバイダへの要求の結果などである。T3 Codeの[文書](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/telemetry.md)によると、プロバイダ、モデル名、推論の強さ、権限のモード、結果、時間、トークン数を含む。プロンプト、応答、ファイルの中身、認証の情報は含まない
+- `scripts/state-roundtrip.sh`（CIで流れる）は、t3を`env -i PATH="$PATH"`で起こし、t3 serveのプロセスに`T3CODE_TELEMETRY_ENABLED=false`があることを見る
 
 ### 本番で確かめたこと
 
@@ -323,6 +386,8 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - 中継を入れた後の、長いターンと、T3 CodeのPRボタン
 - 本番のコンテナをrootで探すこと。本番で探したのは、nodeの利用者が読める範囲だけである
 - 本番で、別のrepoのセッションのBashに、repoの環境変数が入らないこと
+- 本番で、預けた値のrunのclaudeに`DISABLE_TELEMETRY`と`CLAUDE_CODE_DISABLE_ARTIFACT`が届き、event_logging、eval、artifacts/mcpが送られなくなること。手元のDockerでだけ確かめた
+- 本番のt3 serveに`T3CODE_TELEMETRY_ENABLED=false`が届くこと。手元では、Workerのexecと同じく`env -i`で起こして確かめた
 - 本物のsetup-tokenで、許した2つの`GET`が何を返すか。手元では、偽のsetup-tokenを預け、`/v1/messages`だけを試験用のAPIキーに付け替えて動かした。2つの`GET`には401が返り、ターンは終わった
 - 本物のsetup-tokenで`/v1/mcp_servers`がコネクタの一覧を返すか。[Authentication](https://code.claude.com/docs/en/authentication)には、setup-tokenは"can't establish Remote Control sessions or fetch claude.ai connectors"とある。Anthropicの側で断られる見込みだが、呼んでいない
 - 対話のclaudeで`/usage`の画面を開いたときの要求。`/api/oauth/usage`への要求は出なかったが、画面が開いたことは確かめられなかった

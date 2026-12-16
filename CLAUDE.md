@@ -46,6 +46,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - APIのrun（`POST /api/runs`）の決まりは`lib/runs.ts`、流れと止める条件は`docs/04-runs-api.md`にある。t3のスレッドを起こすのと続きを送るのはCLI、読むのは読むだけのトークンのMCP、止めるのはclaudeのプロセスにTERM。t3のMCPのトークンはfull-accessのスレッドを操作できない
 - 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
 - コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
+- OAuthでログインする外部のMCPは`lib/mcp-sign-in.ts`と`lib/mcp-oauth.ts`が扱う。更新は呼び出しのときだけ、サーバごとに1つずつ行う。同じrefresh tokenを2回送ると、ログインごと取り消すサービスがある
 
 ## No projectの会話からrepoを選ぶ
 

@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, UnsecuredJWT, type JWTVerifyGetKey } from "jose";
 import { refuse, type AccessEnv } from "../lib/access";
+import { crossOrigin } from "../lib/proxy";
 import gate from "../middleware/01.access";
 
 const TEAM = "https://example.cloudflareaccess.com";
@@ -82,6 +83,28 @@ test("コンテナの設定（/yonabe/api/settings）は、画面に人がログ
   // API トークンだけでは届かない
   const bearer = new Request(`https://yonabe.example.com${path}`, { method: "PUT", headers: { authorization: "Bearer yon_abc" } });
   expect(await status(bearer, runsEnv)).toBe(401);
+});
+test("外部の MCP のログインを始める道と戻り先は、画面に人がログインしたときだけ届く", async () => {
+  const MCP_AUD = "3".repeat(64);
+  const mcpEnv: AccessEnv = { ...runsEnv, CF_ACCESS_MCP_AUD: MCP_AUD };
+  for (const path of ["/yonabe/api/mcp/connect", "/yonabe/oauth/callback?code=c&state=s"]) {
+    expect(await status(req(await sign(), path), mcpEnv)).toBe(200);
+    expect(await status(req(undefined, path), mcpEnv)).toBe(401);
+    for (const t of [
+      await sign({ common_name: "id.access" }),
+      await sign({ common_name: "runs.access" }, { aud: RUNS_AUD }),
+      await sign({ email: "me@example.com" }, { aud: RUNS_AUD }),
+      await sign({ email: "me@example.com" }, { aud: MCP_AUD }),
+    ])
+      expect(await status(req(t, path), mcpEnv)).toBe(403);
+  }
+});
+test("サービスの画面から戻る移動は受け、別のサイトからログインを始める要求は断る", () => {
+  const back = new Request("https://yonabe.example.com/yonabe/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
+  expect(crossOrigin(back)).toBe(false);
+  const start = (headers: Record<string, string>) => crossOrigin(new Request("https://yonabe.example.com/yonabe/api/mcp/connect", { method: "POST", headers }));
+  expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
+  for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });
 test("DEV_NO_AUTH は localhost だけで効く", async () => {
   expect(await status(req(undefined, "/", "localhost"), { DEV_NO_AUTH: "1" })).toBe(200);

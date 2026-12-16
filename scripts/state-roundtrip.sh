@@ -10,11 +10,14 @@ up() {
   docker run -d --platform linux/amd64 --name "$1" "$IMAGE" >/dev/null
   docker exec "$1" mkdir -p /tmp/agent-cloud
 }
+# Worker の exec と同じく、イメージの ENV を継がせず PATH だけを渡して起こす（Cloudflare の Durable Object Container の exec、docs/03）
 t3() {
-  docker exec "$1" /opt/agent-cloud/start-t3.sh
+  docker exec "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh'
   docker exec "$1" sh -c 'i=0; until curl -sf -o /dev/null http://localhost:3780/; do i=$((i+1)); [ $i -gt 300 ] && exit 1; sleep 0.5; done' || fail "t3 が起きない"
 }
 up "$A"; t3 "$A"
+[ "$(docker exec "$A" sh -c 'tr "\0" "\n" < /proc/$(cat /tmp/agent-cloud/t3.pid)/environ | grep -cx T3CODE_TELEMETRY_ENABLED=false')" = 1 ] ||
+  fail "ENV を継がない exec で起こした t3 に、T3CODE_TELEMETRY_ENABLED=false が届かない（T3 Code の利用統計が止まらない）"
 TOKEN=$(docker exec "$A" t3 auth session issue --token-only --ttl 1h --label roundtrip | tr -d '\r\n')
 docker exec "$A" sh -c 'echo kept > ~/work/demo/kept.txt; mkdir -p ~/.claude; echo secret > ~/.claude/.credentials.json'
 # Codex と agy のログインと会話は残す。入れたバイナリと取り直せるものは残さない（docs/09）。値は偽物で、トークンの形にしない

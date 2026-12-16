@@ -1,6 +1,7 @@
 // 画面で登録した外部の MCP のサーバ。登録の形、入力の検査、通すかの判断、画面に返す形、コンテナに置く設定をここにまとめる。
 // 上流のトークンは box（AES-GCM）でだけ持つ。publicServer と managedMcp に box を足さない（test/mcp-gateway.test.ts）
 import { msg, type Msg } from "./messages";
+import type { OAuthTarget } from "./mcp-oauth";
 
 /** コンテナの中だけで通じる架空のホスト。外の DNS には無い。lib/egress-intercept.ts が Worker に回す */
 export const MCP_GATEWAY_HOST = "mcp-gateway.internal";
@@ -11,19 +12,36 @@ export const KEEP_CALLS = 100;
 export const CALLS_PER_MINUTE = 120;
 
 export type McpTool = { name: string; readOnly: boolean; allowed: boolean };
-export type McpServer = {
+type Registered = {
   name: string;
   url: string;
-  auth: "token";
   box: string;
   savedAt: number;
   /** API の run が動いている間も通すか */
   runs: boolean;
   tools: McpTool[];
 };
+export type TokenServer = Registered & { auth: "token" };
+/** OAuth でログインしたサーバ。秘密でない値だけを signIn に置き、トークンと client secret は box に入れる（lib/mcp-sign-in.ts） */
+export type OAuthServer = Registered & { auth: "oauth"; signIn: SignIn };
+export type McpServer = TokenServer | OAuthServer;
+export type SignIn = {
+  /** トークンを受け取るたびに変わる。断られたトークンが、いまのトークンかを比べる */
+  rev: string;
+  state: "ok" | "reconnect";
+  /** つなぎ直しが要る理由。認可サーバのエラーの code だけで、説明の文は入れない */
+  reason: string | null;
+  renewAt: number | null;
+  expiresAt: number | null;
+  target: OAuthTarget;
+};
 /** runs は、その時に動いていた API の run。スレッドと run は見分けられないので、断定しない（docs/07） */
 export type McpCall = { id: string; at: number; server: string; tool: string; runs: string[]; outcome: "started" | "ok" | "error" | "refused"; bytes: number | null };
-export type McpGrant = { ok: true; url: string; token: string; allow: string[]; call: string | null } | { ok: false; reason: string };
+/** rev は OAuth のサーバだけが持つ。固定のトークンは更新できないので null */
+export type McpGrant = { ok: true; url: string; token: string; rev: string | null; allow: string[]; call: string | null } | { ok: false; reason: string };
+
+/** 画面のボタン1つでつなげるサービス */
+export const PRESETS = [{ name: "notion", label: "Notion", url: "https://mcp.notion.com/mcp" }] as const;
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** t3 が渡す MCP と、Claude Code が予約している名前（code.claude.com/docs/en/mcp） */
@@ -66,7 +84,15 @@ export function mergeTools(found: Pick<McpTool, "name" | "readOnly">[], prev: Mc
   return found.map((t) => ({ ...t, allowed: before ? (before.get(t.name) ?? false) : t.readOnly }));
 }
 
-export const publicServer = (s: McpServer) => ({ name: s.name, url: s.url, auth: s.auth, savedAt: s.savedAt, runs: s.runs, tools: s.tools.map(({ name, readOnly, allowed }) => ({ name, readOnly, allowed })) });
+export const publicServer = (s: McpServer) => ({
+  name: s.name,
+  url: s.url,
+  auth: s.auth,
+  savedAt: s.savedAt,
+  runs: s.runs,
+  tools: s.tools.map(({ name, readOnly, allowed }) => ({ name, readOnly, allowed })),
+  ...(s.auth === "oauth" ? { signIn: { state: s.signIn.state, reason: s.signIn.reason } } : {}),
+});
 export type PublicServer = ReturnType<typeof publicServer>;
 
 /** コンテナの managed settings に足す分。名前と架空のホストだけで、上流の URL とトークンは入れない */

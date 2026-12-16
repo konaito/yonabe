@@ -44,8 +44,6 @@ RUN mkdir -p /workspace && chown node:node /workspace
 # Claude Code が root で bypassPermissions を断るかは、この試作では試していない
 USER node
 ENV HOME=/home/node
-# 利用者のデータを t3 の利用統計に送らない（docs/user/telemetry.md の DO_NOT_TRACK）
-ENV DO_NOT_TRACK=1
 WORKDIR /home/node
 # npm の t3 は 24KB の起動役で、最初の起動で GitHub Release から約 530MB の実行環境を ~/.t3/runtime に落とす。
 # 起動のたびに落とさないよう、ビルドの時に1回走らせてイメージに焼く

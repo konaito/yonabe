@@ -59,6 +59,7 @@ bun run check       # 未ログインが全部断られる
 | `scripts/runs.sh post <owner/repo> <issue>` / `wait <id>` / `cancel <id>` / `raw` | `POST /api/runs` を外から叩く。トークンはファイルで渡す（`features/runs-api.md`） |
 | `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |
 | `scripts/mcp-gateway-check.sh` | 手元だけ。外部の MCP の中継を、登録から消すまで通しで見る（`features/mcp-gateway.md`） |
+| `scripts/mcp-oauth-check.sh [画像の置き場]` | 手元だけ。OAuth でログインする外部の MCP を、偽のサービスを相手に「つなぐ」から消すまで通しで見る。vite も自分で起こす（`features/mcp-oauth.md`） |
 | `scripts/project-link-check.sh` | 手元の Docker だけ。No project の会話の hook と道具、t3 の文書に無い `/ws` の口を見る。t3 の版を上げるときは必ず流す（`features/project-link.md`） |
 | `scripts/codex-hook-check.sh` | 手元の Docker だけ。本物の Codex と t3 を偽のモデルで動かし、`/etc/codex/requirements.toml` の hook が `pull_request_merge` を止めることを見る。t3 か Codex の版を上げるときは必ず流す（docs/09 の「歯止め」） |
 | `scripts/cloud.sh mcp` / `mcp-add <名前> <URL>` / `mcp-delete <名前>` | 外部の MCP のサーバと呼び出しの記録の JSON、登録（トークンは標準入力）、削除。本番でも使う |

@@ -365,17 +365,32 @@ class WorkspaceObject extends DurableObject<Env> {
 
   // ---- 外部の MCP。登録と記録は lib/mcp-registry.ts、中継は lib/mcp-gateway.ts
 
-  private readonly mcp = new McpRegistry(this.ctx.storage, this.env.AGENT_CLOUD_SECRET, async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => r.id));
+  private readonly mcp = new McpRegistry(
+    this.ctx.storage,
+    this.env.AGENT_CLOUD_SECRET,
+    async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => r.id),
+    (p) => this.ctx.waitUntil(p),
+  );
 
   listMcp() {
     return this.mcp.view();
   }
   async setMcp(s: Parameters<McpRegistry["set"]>[0]) {
-    const r = await this.mcp.set(s);
+    return this.mcpSaved(await this.mcp.set(s));
+  }
+  private async mcpSaved(r: Awaited<ReturnType<McpRegistry["set"]>>) {
     if (r.ok) {
-      await this.note("mcp-saved", { name: s.name });
+      await this.note("mcp-saved", { name: r.server.name, auth: r.server.auth });
       if (r.added) await this.mcpChanged();
     }
+    return r;
+  }
+  connectMcp(p: Parameters<McpRegistry["connect"]>[0]) {
+    return this.mcp.connect(p);
+  }
+  async finishMcp(c: Parameters<McpRegistry["finishConnect"]>[0]) {
+    const r = await this.mcpSaved(await this.mcp.finishConnect(c));
+    if (!r.ok) await this.note("mcp-connect-failed", { code: r.error.code });
     return r;
   }
   async updateMcp(name: string, p: Parameters<McpRegistry["update"]>[1]) {
@@ -383,15 +398,20 @@ class WorkspaceObject extends DurableObject<Env> {
     if (r.ok) await this.note("mcp-scoped", { name, runs: r.server.runs, tools: r.server.tools.filter((t) => t.allowed).length });
     return r;
   }
-  async deleteMcp(name: string): Promise<boolean> {
-    if (!(await this.mcp.remove(name))) return false;
-    await this.note("mcp-deleted", { name });
-    await this.mcpChanged();
-    return true;
+  async deleteMcp(name: string) {
+    const r = await this.mcp.disconnect(name);
+    if (r.removed) {
+      await this.note("mcp-deleted", { name, revoked: r.revoked });
+      await this.mcpChanged();
+    }
+    return r;
   }
   /** コンテナからの要求の中継（lib/mcp-gateway.ts）だけが呼ぶ */
   mcpOpen(name: string, tool: string | null) {
     return this.mcp.mcpOpen(name, tool);
+  }
+  mcpRenew(name: string, rev: string) {
+    return this.mcp.mcpRenew(name, rev);
   }
   mcpDone(call: string, outcome: McpCall["outcome"], bytes: number) {
     return this.mcp.mcpDone(call, outcome, bytes);
