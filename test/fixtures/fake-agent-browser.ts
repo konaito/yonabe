@@ -37,7 +37,8 @@ async function evaluate(code: string) {
     querySelectorAll: (q: string) => (q === "button" ? [{ ariaLabel: "Submit message", disabled: !composer.trim() }] : []),
   };
   const status = { phase: now.api, lastError: now.lastError ?? null, marks: { ready: 1 } };
-  const metrics = { turns: { active: 0, waiting: 0, completed: sent, failed: 0 } };
+  const failing = process.env.FAKE_TURN === "fails";
+  const metrics = { turns: { active: 0, waiting: 0, completed: failing ? 0 : sent, failed: failing ? sent : 0 } };
   const fetch = async (url: string) => ({ text: async () => JSON.stringify(url.includes("/metrics") ? metrics : status) });
   return new Function("document", "location", "fetch", `return (${code})`)(document, { pathname: path }, fetch);
 }

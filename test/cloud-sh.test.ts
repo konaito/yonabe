@@ -110,6 +110,13 @@ test("cloud.sh turn は、Stop generation を見逃しても、終わったタ�
   expect(r.sent).toBe(1);
 }, SLOW);
 
+test("cloud.sh turn は、Stop generation を見逃したターンが失敗で終わったら、失敗にする", () => {
+  const r = cloud(["turn", "hello", "5"], [], { ...draft, FAKE_TURN: "fails" });
+  expect(r.code).toBe(1);
+  expect(r.out).toBe("");
+  expect(r.err).toMatch(/^FAIL: ターンが失敗した/);
+}, SLOW);
+
 // macOS の /bin/bash 3.2 は UTF-8 のロケールで、$seen） の「）」の先頭のバイトまで変数の名前に読み、set -u で落ちる
 test("台本は、$ の変数のすぐ後に ASCII でない文字を続けず、${…} で区切る", () => {
   const shells = sourceFiles("scripts", "container", "deploy", ".claude").filter((f) => f.endsWith(".sh") || /^#!.*\b(ba)?sh\b/.test(readFileSync(join(root, f), "utf8").split("\n", 1)[0]));

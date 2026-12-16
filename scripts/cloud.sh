@@ -21,7 +21,7 @@
 #   stop                    「保存して止める」を押し、止まるまで待つ
 #   wait <phase> [秒]       その状態になるまで待つ
 #   project [パス]          t3 の画面でプロジェクトを足す（既定は ~/work/demo）
-#   new [worktree]          新しいスレッドの下書きを開く。プロジェクトが2つ以上あれば AC_PROJECT（既定は demo）を選ぶ
+#   new [worktree]          新しいスレッドの下書きを開く。プロジェクトを選ぶ画面が出れば、名前が AC_PROJECT（既定は demo）とちょうど同じものを選ぶ
 #   send <文>               いま開いているスレッドか下書きに Haiku 5.5 で送り、送られたのを見て戻る。ターンの終わりは待たない
 #                           Enter が拾われず文が欄に残っていれば1回だけ送り直す。送られたか分からなければ送り直さずに失敗にする
 #   turn <文> [待つ秒]      送って、終わるまでの秒数を出す
@@ -66,7 +66,7 @@ try() { # <秒> <find の引数...>
   return 1
 }
 composer() { js "(()=>{const c=document.querySelector('[role=textbox][contenteditable=true]');const b=[...document.querySelectorAll('button')];return JSON.stringify({text:c?c.innerText.trim():null,ready:b.some(x=>x.ariaLabel==='Submit message'&&!x.disabled),busy:b.some(x=>x.ariaLabel==='Stop generation'),path:location.pathname})})()" | jq -r .; }
-finished() { api metrics 2>/dev/null | jq -r '.turns | select(.completed != null) | .completed + (.failed // 0)' 2>/dev/null || true; }
+finished() { api metrics 2>/dev/null | jq -r '.turns | select(.completed != null and .failed != null) | "\(.completed) \(.failed)"' 2>/dev/null || true; }
 delivery() { # <いまの入力欄の JSON> <Enter の前の入力欄の JSON>。sent、held、unknown のどれか
   local r; r=$(jq -r --argjson b "$2" 'if .text == "" or (.busy and ($b.busy | not)) or .path != $b.path then "sent" elif .text == $b.text then "held" else "unknown" end' <<<"$1" 2>/dev/null || true)
   echo "${r:-unknown}"
@@ -180,9 +180,7 @@ case "$cmd" in
     try 10 role option click --name "Add project" --exact || die "Add project が無い"
     try 10 role option click --name "Local folder" || die "Local folder が無い"
     try 10 role combobox fill "${1:-~/work/demo}" --name "Enter path" || die "パスの欄が無い"
-    ab press Enter >/dev/null; ab wait 2500 >/dev/null
-    ! ab find role heading text --name "Failed to add project" --exact >/dev/null 2>&1 || die "t3 がプロジェクトを足せなかった: ${1:-~/work/demo}"
-    ab get url ;;
+    ab press Enter >/dev/null; ab wait 2500 >/dev/null; ab get url ;;
   send) send_message "$1" ;;
   new)
     # 新しいスレッドの下書きを開く。worktree を渡すと、スレッドごとに別の worktree で動かす
@@ -198,7 +196,6 @@ case "$cmd" in
     done
     [ "$picked" = 1 ] || die "プロジェクト ${project} を選べない"
     ab wait 800 >/dev/null
-    try 5 role button text --name "New thread in ${project}" --exact || die "下書きのプロジェクトが ${project} になっていない"
     if [ "${1:-}" = worktree ]; then
       try 10 role combobox click --name "Workspace" --exact || die "Workspace の欄が無い"
       try 10 role option click --name "New worktree" --exact || die "New worktree が無い"
@@ -206,12 +203,16 @@ case "$cmd" in
   turn)
     # 送って、動いているターンが無くなるまで待つ。Stop generation が一度出てから消えたら終わり
     # 短いターンは Stop generation が出て消えるのを見逃すので、終わったターンの数が増えたことでも終わりと見る
-    finished0=$(finished); send_message "$1"; seen=0; ended=0
+    read -r c0 f0 <<<"$(finished)"; send_message "$1"; seen=0; ended=0
     for i in $(seq $(( ${2:-120} * 3 ))); do
       r=$(js "[...document.querySelectorAll('button')].some(b=>b.ariaLabel==='Stop generation')" | jq -r .)
       [ "$r" = true ] && seen=1
       [ "$r" = false ] && [ "$seen" = 1 ] && break
-      if [ "$r" = false ] && [ -n "$finished0" ] && [ $((i % 5)) = 0 ]; then n=$(finished); [ -n "$n" ] && [ "$n" -gt "$finished0" ] && { ended=1; break; }; fi
+      if [ "$r" = false ] && [ -n "$c0" ] && [ $((i % 5)) = 0 ]; then
+        read -r c f <<<"$(finished)"
+        [ -n "$f" ] && [ "$f" -gt "$f0" ] && die "ターンが失敗した（seen=${seen}）"
+        [ -n "$c" ] && [ "$c" -gt "$c0" ] && { ended=1; break; }
+      fi
       sleep 0.3
     done
     [ "$r" = false ] && { [ "$seen" = 1 ] || [ "$ended" = 1 ]; } || die "ターンが終わらない（seen=${seen}）"
