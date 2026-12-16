@@ -271,7 +271,9 @@ hook "run の MCP の pull_request_create は通る" 0 "" mcp:run-1 mcp__t3-code
 echo "## Codex の PreToolUse の hook（requirements.toml の command に入力の JSON を流す）"
 codexhook() { # codexhook <名前> <期待する rc> <含む文字列> <tool_name> <input JSON>
   local out cmd
-  cmd=$(docker exec "$C" node -e 'process.stdout.write(require("fs").readFileSync("/etc/codex/requirements.toml","utf8").match(/^command = "(.*)"$/m)[1])')
+  if ! cmd=$(docker exec "$C" node -e 'process.stdout.write(require("fs").readFileSync("/etc/codex/requirements.toml","utf8").match(/^command = "(.*)"$/m)[1])' 2>&1); then
+    ng "$1"; echo "    requirements.toml の command を読めない: ${cmd:0:200}"; return
+  fi
   out=$(printf '{"session_id":"s","turn_id":"t","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s,"tool_use_id":"u"}' "$W" "$4" "$5" \
     | docker exec -i -w "$W" "$C" sh -c "$cmd" 2>&1; echo "rc=$?")
   if [[ "$out" == *"rc=$2" ]] && [[ "$out" == *"$3"* ]]; then ok "$1"; else ng "$1"; echo "$out" | sed 's/^/    /'; fi
