@@ -134,10 +134,35 @@ Cloudflareでイメージを引く時間そのものは測っていない。持�
 | `packages` | t3の「Update」と画面からの導入が入れるバイナリ。約430MB |
 | `.tmp`、`tmp` | Codexが起動のたびに取り直すpluginsの写し。約110MB |
 | `log`、`logs_*` | Codexのログ |
+| `plugins/cache`の下の、remoteの6つのmarketplace | ChatGPTのアカウントに入れたplugin。Codexが起動のたびに落とし直す（「plugins/cache」の節） |
 
-残るのは、`auth.json`、`config.toml`、会話（`sessions/`）、SQLite（`state_5.sqlite`など）と、`plugins/cache`である。
+残るのは、`auth.json`、`config.toml`、会話（`sessions/`）、SQLite（`state_5.sqlite`など）、`plugins/data`と、`plugins/cache`の残りである。
 
-手元のDockerで偽のログインで試したときは、`plugins/cache`ができなかったので気付かなかった。外している`.tmp`の下のpluginsの写しとは別のディレクトリである。持ち主の環境で本物のアカウントでログインし、1ターン動かした後には、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。増えた分の多くは`plugins/cache`だと考えられるが、外した形とは比べていない。中身と、外してよいかは、別のissueで決める（#13）。
+### plugins/cache
+
+`~/.codex/plugins/cache/<marketplace>/<plugin>/<版>`は、Codexがpluginを入れた先である。Codexは、ここに版のディレクトリがあるpluginを、入れたものとして扱う。読んだのは、イメージと同じ版（0.178.0）の公開のソースである。場所は`codex-rs/`からの相対で書く。版のディレクトリの扱いは`core-plugin-common/src/installed.rs`にある。
+
+書き手は3つあり、起動のときに作り直すかが違う。
+
+| marketplace | 中身 | 起動のとき | 退避 |
+| --- | --- | --- | --- |
+| `openai-curated-remote`、`created-by-me-remote`、`workspace-directory`、`workspace-shared-with-me`、`workspace-shared-with-me-private`、`workspace-shared-with-me-unlisted` | ChatGPTのアカウントに入れたplugin | アカウントの一覧を取り、無いものと版の違うものを落とし直す | 外す |
+| `openai-curated` | `.tmp/plugins`の写しから、`config.toml`に書いたpluginを写したもの | ChatGPTでログインしていると`.tmp/plugins`を取らず、作り直さない | 残す |
+| 人が足したmarketplace | `codex plugin marketplace add`で足したmarketplaceのplugin | marketplaceのclone（`.tmp/marketplaces`）は取り直す。pluginは写し直さない | 残す |
+
+- remoteの6つの名前は`plugin-materialization/src/remote.rs`にある。起動の仕事は`core-plugins/src/manager.rs`の`maybe_start_plugin_startup_tasks_for_config`で、アカウントの一覧から落とすのは`core-plugins/src/remote/remote_installed_plugin_sync.rs`である。一覧はChatGPTのログインが無いと取れない。手元のDockerで偽のログインで試したとき、`plugins/cache`ができなかったのはこのためである
+- `openai-curated`を写し直すのは`core-plugins/src/loader.rs`の`refresh_curated_plugin_cache`で、`.tmp/plugins`を取った後に動く。`manager.rs`の`maybe_start_curated_repo_sync_for_config`は、remoteのcatalogが使えるときは`.tmp/plugins`を取らない。remoteのcatalogは、`features/src/lib.rs`の`remote_plugin`で既定で有効である
+- 人が足したmarketplaceのcloneの置き場は、`core-plugins/src/installed_marketplaces.rs`の`.tmp/marketplaces`で、もとから退避の外にある。pluginを写し直すのは、app-serverがpluginの一覧を求められたときだけである（`app-server/src/request_processors/plugins.rs`）。写しが無いpluginは、`loader.rs`の`load_plugin`が`plugin is not installed`として読まない
+
+外したので、ChatGPTでログインした人は、起動のたびにアカウントのpluginを落とし直す。落とし直しは裏で進み、終わるまでは、そのpluginのskillとMCPは読み込まれない。落とせなかったものは、次の同期まで使えない。どちらもソースで読んだだけで、試していない。落とす先はAPIが返すURLで、ソースに決まったホストは無い。中継（`lib/egress.ts`の`EGRESS_HOSTS`）はGitHubとAnthropicのホストだけなので、GitHubのURLでなければ中継を通らない。返るホストは確かめていない。
+
+入れたままにすると、ターンの終わり、10分ごと、止める前の保存のたびに、この分を暗号化して運ぶ。`.tmp`の下のpluginsの写しも、起動のたびに取り直す形を採っている。同じ決め方で、アカウントから取り直せるものだけを外した。
+
+持ち主の環境では、本物のアカウントでログインして1ターン動かした後、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。持ち主の環境の、コンテナでない機械（Codex 0.175.0）では、`plugins/cache`の67MBのうち45MBが`openai-curated-remote`だった。コンテナの46MBも多くはこれだと考えられるが、本番のコンテナの中の内訳は見ていない。外した後の退避の大きさと復元の時間も、まだ測っていない。
+
+Codexの版を上げるときは、`plugin-materialization/src/remote.rs`のmarketplaceの名前を見直す。名前が増えても、増えた分は退避に残るだけで、pluginは消えない。
+
+手元のDockerでは、偽のpluginを置いて`scripts/state-roundtrip.sh`で確かめた。remoteの6つは戻らず、`openai-curated`、人が足したmarketplace、`plugins/data`は戻る。`plugins/cache`を丸ごと外す形では、この試験が落ちることも見た。
 
 動いたままの保存では、CodexのSQLiteを、t3のDBと同じく一貫した写しで取る（Codexが開いたまま書いていても、途中の状態にならない）。
 

@@ -26,8 +26,13 @@ const DB = `${HOME}/.t3/userdata/statev2.sqlite`;
 /** 保存する場所（作業場所、t3 と Claude Code と Codex のデータ、No project の会話の作業場所、git の名前の設定）。.claude.json はログインの欄を落とした写しを入れる */
 const PATHS = [".t3/userdata", ".t3/worktrees", ".t3/scratch", ".claude", ".codex", "work", ".gitconfig"];
 const CODEX = ".codex";
+/**
+ * plugins/cache の下で、Codex が起動のたびに ChatGPT のアカウントの一覧から落とし直す置き場（openai/codex の plugin-materialization/src/remote.rs）。
+ * 人が足した marketplace と openai-curated は、起動のときに作り直されないので残す（docs/09）
+ */
+const CODEX_REMOTE_PLUGINS = ["openai-curated-remote", "created-by-me-remote", "workspace-directory", "workspace-shared-with-me", "workspace-shared-with-me-private", "workspace-shared-with-me-unlisted"];
 /** ~/.codex のうち、t3 の画面から入れたバイナリと、Codex が取り直すもの（plugins の写し、ログ）。~/.codex を頭に固定して外す */
-const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*"];
+const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
 /** 動いたまま取った DB の写し。tar の除外の名前とぶつからないよう別の名前で入れ、戻すときに元の場所へ移す */
 const LIVE_DB = ".agent-cloud-live.sqlite";
