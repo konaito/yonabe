@@ -151,6 +151,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 | Claude Code の PreToolUse の hook（`/etc/claude-code/managed-settings.json`、`container/hooks/guard.mjs`） | Bash のコマンドの文字列と、t3 の MCP の道具の呼び出し |
 | git の hook（`core.hooksPath` を `/opt/agent-cloud/hooks` に固定） | pre-push で push 先の ref、fast-forward か、消すか。pre-commit と pre-push で追加行のトークン |
 | `gh` のラッパー（`container/gh-shim.sh`） | PR のマージ、ref と repo の設定を変える API、トークンの表示、対象外の repo |
+| `git` のラッパー（`container/git-shim.sh`） | pre-push を通らない push（`--no-verify`、`core.hooksPath`の上書き、`send-pack`、それらを包むalias） |
 
 止めるもの
 
@@ -160,6 +161,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 - ref とファイルを API で書き換える操作（`git/refs`、`contents`、`branches`、`merges`、graphql の mutation）
 - repo の設定を変える操作（`gh repo edit` など、secret、variable、ruleset、非 GET の `repos/o/r`）、t3 の MCP の設定の変更
 - トークンを読む操作（`gh auth token`、`/tmp/agent-cloud`、`/proc/*/environ`、`env`、`printenv`、credential helper）
+- CodexとAntigravity CLIのログインを読む操作（`~/.codex/auth.json`、`~/.t3/userdata/providers/`の下）
 - 歯止めを外す操作（`--no-verify`、`core.hooksPath` と `GIT_CONFIG_*` の書き換え、`/opt/agent-cloud` の書き換え、`CLAUDECODE` と `T3CODE_THREAD_ID` の書き換え）
 - run のスレッドだけ: 対象の repo 以外への書き込みと、許可していない t3 の MCP の道具
 - run のスレッドだけ: issue と PR にラベルを付ける操作。`gh issue` と `gh pr` の create、edit の `--label` と `--add-label`、`gh label edit --name`、`gh api` の labels、MCP の `pull_request_create` の labels と `pull_request_update` の addLabels。ラベルをきっかけに `POST /api/runs` を呼ぶサービスがあると、run が付けたラベルで次の run が始まるためである。呼ぶ側がどのラベルを使うかを Yonabe は知らないので、名前では見分けない。ラベルを外す操作と、ラベルなしの issue と PR の作成は通す。画面から始めたスレッドでは止めない

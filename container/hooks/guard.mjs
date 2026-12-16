@@ -1,18 +1,21 @@
-// Yonabe の歯止めの中身（/opt/agent-cloud/hooks/guard.mjs）。2つの呼ばれ方がある
+// Yonabe の歯止めの中身（/opt/agent-cloud/hooks/guard.mjs）。4つの呼ばれ方がある
 //   1. Claude Code の PreToolUse の hook（guard.sh から。/etc/claude-code/managed-settings.json）。入力は hook の JSON（標準入力）
-//   2. gh のラッパー（/usr/local/bin/gh）から `node guard.mjs gh <引数…>`。Claude Code の作業のときだけ呼ばれる
+//   2. gh のラッパー（/usr/local/bin/gh）から `node guard.mjs gh <引数…>`。コンテナの中の AI の作業のときだけ呼ばれる
+//   3. git のラッパー（/usr/local/bin/git）から `node guard.mjs git <引数…>`。AI の作業の push と、alias かもしれないときだけ呼ばれる
+//   4. Codex の PreToolUse の hook（/etc/codex/requirements.toml）から `node guard.mjs codex`。t3 の MCP の道具だけを見る
 // 止めるときは exit 2 で、理由を1行 stderr に書く（claude に届く）。検査が落ちたときも止める。
 //
 // 止めるもの（Claude Code の作業の全部。API から始めた run も、画面から本人が頼んだスレッドも）
 //   - 既定のブランチ、main、master への push、force push、リモートのブランチの削除
 //   - PR のマージと approve、ref の書き換え、repo の設定の変更
 //   - トークンの読み出し（gh auth token、/tmp/agent-cloud、/proc/*/environ、環境変数の一覧、credential helper）
+//   - Codex と Antigravity CLI のログインの読み出し（~/.codex/auth.json、~/.t3/userdata/providers/）。Codex と agy 自身は読める
 //   - 歯止めを外す操作（--no-verify、core.hooksPath、GIT_CONFIG_*、/opt/agent-cloud などの書き換え、git の alias、env -i）
 // run のスレッド（/tmp/agent-cloud/runs/<名前> があるもの）では、さらに対象の repo 以外への書き込みと、
 // 許可リストに無い t3 の MCP の道具と、issue と PR にラベルを付ける操作を止める。
 //
 // 限界: 見ているのはコマンドの文字列と道具の引数だけである。スクリプトのファイルや python の中で組み立てた操作は見えない。
-// push は git の pre-push（hooks/pre-push）、gh はラッパー（gh-shim.sh）でもう一度見るが、どれもコンテナの中の検査なので、
+// push は git の pre-push（hooks/pre-push）とラッパー（git-shim.sh）、gh はラッパー（gh-shim.sh）でもう一度見るが、どれもコンテナの中の検査なので、
 // トークンを読み出して curl などの別の道で GitHub を呼べば抜けられる。main への push とマージを確実に止めるには、
 // GitHub の側のブランチ保護か ruleset が要る。
 import { readFileSync, realpathSync } from "node:fs";
@@ -171,7 +174,40 @@ const SECRET_WORDS = [
   [/\.git\/config\b[^\n]*\[(alias|credential)|\[(alias|credential)[^\n]*\.git\/config/i, "Writing git alias or credential settings is blocked"],
 ];
 
-const PROTECTED_WORDS = /\/opt\/agent-cloud|managed-settings|\/etc\/claude-code|\/etc\/gitconfig|\/usr\/local\/bin\/gh\b/;
+// Codex と Antigravity CLI のログイン。どちらも node の持ち物の 600 で、コンテナの中のどのプロセスからも読める（docs/09）。
+// 信用できない issue を読む run の Claude Code から外へ送らせないため、Claude Code には読ませない。
+// HOME は hook の環境（claude から受け継ぐもので、Bash のコマンドからは変えられない）と、コンテナの /home/node の両方を見る
+const HOMES = [...new Set([process.env.HOME, "/home/node"].filter((h) => typeof h === "string" && h.startsWith("/")).map((h) => h.replace(/(.)\/+$/, "$1")))];
+const LOGINS = HOMES.flatMap((h) => [`${h}/.codex/auth.json`, `${h}/.t3/userdata/providers`]);
+const LOGIN_REASON = "cannot be read (it holds the Codex or Antigravity CLI login)";
+const under = (p, dir) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+const inLogin = (p) => LOGINS.some((l) => under(p, l));
+const holdsLogin = (p) => LOGINS.some((l) => under(l, p));
+const expandHome = (w) => w.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOMES[0]);
+// コマンドが HOME を指すか。cd だけは HOME に移る
+const HOME_REF = /~|\$\{?HOME\b|\/home\/|homedir|expanduser|Path\.home|(^|[\s;&|(])(cd|pushd)\s*($|[;&|)\n])/;
+
+function checkLoginWords(texts, segs, cwd) {
+  for (const text of texts) {
+    if (!HOME_REF.test(text) && !HOMES.some((h) => text.includes(h))) continue;
+    if (/\.codex\b/.test(text) && /\bauth\.json\b/.test(text)) block(`~/.codex/auth.json ${LOGIN_REASON}`);
+    if (/\.t3\b/.test(text) && /\bproviders\b/.test(text)) block(`~/.t3/userdata/providers ${LOGIN_REASON}`);
+  }
+  for (const seg of segs) {
+    for (const w of seg.words) {
+      const glob = w.search(/[*?[]/);
+      if (glob === -1) {
+        if (inLogin(resolve(cwd, expandHome(w)))) block(`${w} ${LOGIN_REASON}`);
+        continue;
+      }
+      if (!w.includes("/")) continue;
+      const dir = resolve(cwd, expandHome(w.slice(0, glob).replace(/[^/]*$/, "")));
+      if (inLogin(dir) || holdsLogin(dir)) block(`Globs that can reach the Codex or Antigravity CLI login are blocked (${w})`);
+    }
+  }
+}
+
+const PROTECTED_WORDS = /\/opt\/agent-cloud|managed-settings|\/etc\/claude-code|\/etc\/gitconfig|\/usr\/local\/bin\/(gh|git)\b/;
 const WRITE_WORDS = /(^|[\s;&|])(rm|mv|cp|ln|chmod|chown|truncate|tee|install|dd|patch)\s|>|sed\s+(-[a-zA-Z]*i|--in-place)/;
 
 const INTERPRETERS = new Set(["node", "bun", "deno", "python", "python3", "ruby", "perl", "php", "sh", "bash", "dash", "zsh", "awk"]);
@@ -349,6 +385,54 @@ function checkGit(words, cwd, sep, ctx) {
   } else if (!GIT_BUILTINS.has(sub) && !sub.startsWith("-")) {
     if (gitOut(dir, ["config", "--get", `alias.${sub}`]) !== "") block(`Using a git alias (${sub}) is blocked`);
   }
+}
+
+// ---------------- git のラッパー（/usr/local/bin/git） ----------------
+
+const GIT_HOOKS = "/opt/agent-cloud/hooks";
+// git-shim.sh の前に付くオプションと同じ。--exec-path と --list-cmds は値を = で付けるので、ここに入れない
+const GIT_WRAPPER_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]);
+
+function splitGit(words) {
+  let i = 0;
+  while (i < words.length && words[i].startsWith("-")) i += GIT_WRAPPER_WITH_VALUE.has(words[i]) ? 2 : 1;
+  return { globals: words.slice(0, i), sub: words[i], rest: words.slice(i + 1) };
+}
+
+function realGit(globals, args, cwd) {
+  try {
+    return execFileSync("/usr/bin/git", [...globals, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * pre-push を通らない push を止める。引数は "git" を除いたもの。alias は git と同じように展開して見る。
+ * core.hooksPath は、引数の -c、環境変数の GIT_CONFIG_*、repo の設定を合わせて git が使う値を、本物の git に聞く
+ */
+export function checkGitWrapper(argv, cwd) {
+  let words = argv;
+  for (let n = 0; n < 10; n++) {
+    const { globals, sub, rest } = splitGit(words);
+    if (sub === undefined) return;
+    if (sub === "send-pack" || sub === "http-push" || sub.startsWith("remote-")) block(`git ${sub} is blocked (it pushes without the pre-push check). Use git push`);
+    if (sub === "push") {
+      checkNoVerify(rest, "push");
+      const hooks = realGit(globals, ["config", "--get", "core.hooksPath"], cwd);
+      if (hooks !== GIT_HOOKS && realOrSelf(hooks) !== GIT_HOOKS) block("Pushes that change core.hooksPath are blocked (the pre-push check would not run). Leave core.hooksPath as it is");
+      return;
+    }
+    if (GIT_BUILTINS.has(sub)) return;
+    const alias = realGit(globals, ["config", "--get", `alias.${sub}`], cwd);
+    if (alias === "") return;
+    if (alias.startsWith("!")) {
+      if (/push|send-pack|remote-|no-verify|hookspath/i.test(alias)) block("Git aliases that push through the shell are blocked. Run git push directly");
+      return;
+    }
+    words = [...globals, ...segments(alias).flatMap((s) => s.words), ...rest];
+  }
+  block("Git aliases nested this deep are blocked");
 }
 
 // ---------------- gh ----------------
@@ -670,8 +754,12 @@ function checkSegment(seg, ctx, depth) {
   if (name === "compgen" && (args.includes("-v") || args.includes("-e"))) block("Listing environment variables (compgen) is blocked");
   if (INTERPRETERS.has(name) && ENV_ACCESS.test(args.join(" "))) block("Reading environment variables from a script is blocked (they hold secrets)");
   if (/^git-credential-/.test(name)) block("Reading credentials from the git credential helper is blocked");
-  const whole = (o) => /^\/(tmp\/?|proc\/?)?$/.test(o);
-  const sweep = (list) => list.some(whole) && block(`Reading all of / or /tmp with ${name} is blocked (it holds tokens)`);
+  const sweep = (list) => {
+    for (const o of list) {
+      if (/^\/(tmp\/?|proc\/?)?$/.test(o)) block(`Reading all of / or /tmp with ${name} is blocked (it holds tokens)`);
+      if (holdsLogin(resolve(cwd, expandHome(o)))) block(`Reading all of ${o} with ${name} is blocked (it holds the Codex or Antigravity CLI login)`);
+    }
+  };
   if (SWEEPERS.has(name)) sweep(operands);
   if (COPIERS.has(name)) sweep(operands.slice(0, -1));
   // tar は作るとき（-c、--create）だけ、読む側を見る。-C の先は展開の行き先
@@ -698,14 +786,15 @@ export function checkCommand(cmd, ctx, depth = 0) {
   // 引用符を外した形（/tmp/agent-cl''oud など）にも当てる
   const stripped = segs.map((s) => s.words.join(" ")).join("\n");
   for (const text of [cmd, stripped]) for (const [re, reason] of SECRET_WORDS) if (re.test(text)) block(reason);
-  if (PROTECTED_WORDS.test(cmd) && WRITE_WORDS.test(cmd)) block("/opt/agent-cloud, /etc/claude-code, /etc/gitconfig and the gh wrapper cannot be changed");
+  checkLoginWords([cmd, stripped], segs, ctx.cwd);
+  if (PROTECTED_WORDS.test(cmd) && WRITE_WORDS.test(cmd)) block("/opt/agent-cloud, /etc/claude-code, /etc/gitconfig and the gh and git wrappers cannot be changed");
   for (const seg of segs) checkSegment(seg, ctx, depth);
 }
 
 // ---------------- ファイルの道具 ----------------
 
 const SECRET_PATH = /^\/tmp\/agent-cloud(\/|$)|^\/proc\/.*environ$|\/environ$|^\/proc\/[^/]+\/root(\/|$)/;
-const PROTECTED_WRITE_PATH = /^\/opt\/agent-cloud(\/|$)|^\/etc\/claude-code(\/|$)|^\/etc\/gitconfig$|^\/usr\/local\/bin\/gh$|^\/usr\/bin\/gh$|(^|\/)\.git-credentials$/;
+const PROTECTED_WRITE_PATH = /^\/opt\/agent-cloud(\/|$)|^\/etc\/claude-code(\/|$)|^\/etc\/gitconfig$|^\/usr\/(local\/)?bin\/(gh|git)$|(^|\/)\.git-credentials$/;
 
 function realOrSelf(p) {
   try {
@@ -717,12 +806,15 @@ function realOrSelf(p) {
 
 function checkFileTool(tool, input, cwd) {
   const paths = [input.file_path, input.path, input.notebook_path].filter((x) => typeof x === "string" && x !== "");
-  if (tool === "Glob" && typeof input.pattern === "string" && input.pattern.startsWith("/")) paths.push(input.pattern.replace(/[*?[{].*$/, "") || "/");
+  if (tool === "Glob" && typeof input.pattern === "string" && /^[/~]/.test(input.pattern)) paths.push(input.pattern.replace(/[*?[{].*$/, "") || "/");
+  if (tool === "Grep" && typeof input.path !== "string") paths.push(cwd);
   for (const raw of paths) {
-    const p = resolve(cwd, raw);
+    const p = resolve(cwd, expandHome(raw));
     for (const q of [p, realOrSelf(p)]) {
       if (SECRET_PATH.test(q)) block(`${raw} cannot be read (it holds secrets)`);
+      if (inLogin(q)) block(`${raw} ${LOGIN_REASON}`);
       if ((tool === "Grep" || tool === "Glob") && /^\/(tmp|proc)?\/?$/.test(q)) block(`Searching all of ${q} with ${tool} is blocked (it holds tokens)`);
+      if (tool === "Grep" && holdsLogin(q)) block(`Searching all of ${q} with Grep is blocked (it holds the Codex or Antigravity CLI login)`);
     }
     if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
       if (PROTECTED_WRITE_PATH.test(p) || PROTECTED_WRITE_PATH.test(realOrSelf(p))) block(`${p} cannot be changed`);
@@ -787,6 +879,19 @@ function checkMcp(name, input, ctx) {
   }
 }
 
+// ---------------- Codex の PreToolUse の hook（/etc/codex/requirements.toml） ----------------
+
+/**
+ * Codex は MCP の道具を mcp__<サーバの名前の英数字と _ 以外を _ に替えたもの>__<道具> と名付ける。
+ * t3 のサーバ（t3-code、t3-code-direct）の道具だけを、Claude Code と同じ決まりで見る。Codex は run に使わない
+ */
+export function checkCodexTool(input) {
+  const m = /^mcp__(.+?)__(.+)$/.exec(String(input.tool_name ?? ""));
+  if (!m || !m[1].startsWith("t3_code")) return;
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  checkMcp(m[2], input.tool_input ?? {}, { cwd, run: null });
+}
+
 // ---------------- 入口 ----------------
 
 /** hook の入力を見る。env は hook のプロセスの環境変数（テストで差し替える） */
@@ -805,18 +910,25 @@ export function check(input, env = process.env) {
 
 const PREFIX = "Blocked by the Yonabe guard: ";
 
+function wrapperMode(run) {
+  try {
+    run();
+    process.exit(0);
+  } catch (e) {
+    process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `Yonabe guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
+    process.exit(2);
+  }
+}
+
 function main() {
   // gh のラッパーから: node guard.mjs gh <引数…>。run の repo はラッパーが AGENT_CLOUD_GH_RUN_REPO に入れて渡す
   if (process.argv[2] === "gh") {
-    try {
-      const repo = process.env.AGENT_CLOUD_GH_RUN_REPO ?? "";
-      checkGhArgs(process.argv.slice(3), { cwd: process.cwd(), run: repo ? { repo: repo.toLowerCase(), base: "" } : null, ghRepo: process.env.GH_REPO ?? "" });
-      process.exit(0);
-    } catch (e) {
-      process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `Yonabe guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
-      process.exit(2);
-    }
+    const repo = process.env.AGENT_CLOUD_GH_RUN_REPO ?? "";
+    wrapperMode(() => checkGhArgs(process.argv.slice(3), { cwd: process.cwd(), run: repo ? { repo: repo.toLowerCase(), base: "" } : null, ghRepo: process.env.GH_REPO ?? "" }));
   }
+  if (process.argv[2] === "git") wrapperMode(() => checkGitWrapper(process.argv.slice(3), process.cwd()));
+  // Codex の PreToolUse の hook から: node guard.mjs codex。入力は Codex の hook の JSON（標準入力）
+  if (process.argv[2] === "codex") wrapperMode(() => checkCodexTool(JSON.parse(readFileSync(0, "utf8"))));
   let input;
   try {
     input = JSON.parse(readFileSync(0, "utf8"));

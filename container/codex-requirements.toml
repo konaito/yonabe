@@ -1,0 +1,15 @@
+# Codex の管理者の設定（/etc/codex/requirements.toml、root の持ち物）。t3 の会話の Codex が、t3 の MCP の道具で
+# PR をマージするのを止める（docs/09 の「歯止め」）。t3 はスレッドごとに t3-code の disabled_tools を渡し、~/.codex/config.toml と
+# /etc/codex/config.toml の値を置き換えるので、道具の一覧からは外せない。管理者の hook は信頼の確認なしで動き、
+# 下の [features] の固定は ~/.codex/config.toml の hooks = false より強い（Codex 0.178.0 のソース。docs/09）
+[features]
+hooks = true
+
+[[hooks.PreToolUse]]
+matcher = "^mcp__"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "node /opt/agent-cloud/hooks/guard.mjs codex"
+timeout = 10
+onFailure = "block"
