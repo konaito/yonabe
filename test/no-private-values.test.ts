@@ -3,16 +3,14 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KEPT, ownValues, scan } from "../scripts/private-values";
+import { holdsOwnerValues } from "../scripts/public-files";
 import { gitFiles, root } from "./files";
-
-/** この repo にだけ置き、公開版には書き出さないもの。lock は導入ごとの記録、docs/01 と 02 は開発の記録 */
-const NOT_PUBLISHED = /^(void\.lock\.json|docs\/0[12]-.*)$/;
 
 test("コード、台本、テスト、スキルに、特定の人の値と秘密が無い", () => {
   // git の無い版では、gitignore した yonabe.config.json などとコードの区別がつかない。書き出した版は scripts/private-values.ts で調べる
   const all = gitFiles();
   if (!all) return;
-  const files = all.filter((f) => !NOT_PUBLISHED.test(f));
+  const files = all.filter((f) => !holdsOwnerValues(f));
   expect(files.length).toBeGreaterThan(20);
   expect(scan(root, files.filter((f) => Bun.file(join(root, f)).size > 0), ownValues(root))).toEqual([]);
 });

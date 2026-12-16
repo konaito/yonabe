@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# No project の会話から repo を選んで続ける仕組み（docs/08-project-link.md）のうち、コンテナの中の部品と、t3 の文書に無い口を確かめる。
+# t3 の版（container/Dockerfile の T3_VERSION）を上げるときは、必ず流す。Claude も GitHub も呼ばないので、鍵は要らず、課金もされない。
+#   scripts/project-link-check.sh             イメージ yonabe:project-link をビルドしてから確かめる
+#   scripts/project-link-check.sh --no-build  ビルドを飛ばす
+# 起こしたコンテナは、終わったときに名前で消す。1つでも外れたら終了コード 1
+set -euo pipefail
+cd "$(dirname "$0")/.."
+IMAGE=yonabe:project-link
+C="yonabe-project-link-$$"
+[ "${1:-}" = --no-build ] || docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
+trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
+
+bad=0
+ok() { echo "ok: $1"; }
+ng() { echo "FAIL: $1"; echo "${2:-}" | head -c 800 | sed 's/^/    /'; bad=1; }
+ex() { docker exec -u node "$C" sh -c "$1" 2>&1; }
+has() { # <名前> <含む文字列> <出力>
+  if [[ "$3" == *"$2"* ]]; then ok "$1"; else ng "$1" "$3"; fi
+}
+is() { if [ "$2" = "$3" ]; then ok "$1"; else ng "$1" "実際: $2 / 期待: $3"; fi; }
+
+echo "## hook と道具（祖先の claude は、名前だけ同じ偽物）"
+S=/home/node/.t3/scratch/2026-12-16-check-0839fdd9
+ex "mkdir -p $S /home/node/work/octo/app /home/node/bin /tmp/agent-cloud/runs; cp /bin/dash /home/node/bin/claude
+printf 'repo=octo/app\nissue=3\nbranch=b\nbase=main\n' > /tmp/agent-cloud/runs/mcp_run-1
+echo '{\"at\":1,\"incomplete\":false,\"repos\":[{\"name\":\"octo/app\",\"description\":\"demo\",\"pushedAt\":1,\"archived\":false}]}' > /tmp/agent-cloud/projects.json" >/dev/null
+# as <cwd> <スレッドの id> <命令>: そのスレッドの claude の子として動かす
+as() { docker exec -u node -w "$1" -e T3CODE_THREAD_ID="$2" "$C" /home/node/bin/claude -c "$3; true" 2>&1; }
+HOOK='echo "{}" | /opt/agent-cloud/project-hook.sh'
+has "No project の会話では、選び方と最近の repo を伝える" "octo/app | pushed" "$(as "$S" t-1 "$HOOK")"
+is "repo の会話では何も出さない" "$(as /home/node/work/octo/app t-1 "$HOOK")" ""
+is "scratch の親では何も出さない" "$(as /home/node/.t3/scratch t-1 "$HOOK")" ""
+is "API の run では何も出さない" "$(as "$S" mcp:run-1 "$HOOK")" ""
+is "managed settings が、会話の始めと発言のたびに hook を呼ぶ" "$(ex "node -e 'const h=JSON.parse(require(\"fs\").readFileSync(\"/etc/claude-code/managed-settings.json\",\"utf8\")).hooks;console.log([\"SessionStart\",\"UserPromptSubmit\"].map((k)=>JSON.stringify(h[k]).includes(\"project-hook.sh\")).join())'")" true,true
+PROMPT='echo "{}" | /opt/agent-cloud/project-hook.sh prompt'
+is "戻していなければ、発言のときに何も出さない" "$(as "$S" t-1 "$PROMPT")" ""
+ex "echo '{\"sessions\":[],\"back\":{\"t-2\":[\"octo/app\"]}}' > /tmp/agent-cloud/project-links.json" >/dev/null
+has "戻した会話では、発言のときに戻した repo を伝える" "the user undid your choice of octo/app" "$(as "$S" t-2 "$PROMPT")"
+is "戻した repo があっても、ほかの会話では何も出さない" "$(as "$S" t-1 "$PROMPT")" ""
+START='yonabe-project start octo/app --reason why'
+has "No project の会話から頼める" "Done: octo/app is chosen" "$(as "$S" t-1 "$START")"
+has "repo の会話からは頼めない" "start works only in" "$(as /home/node/work/octo/app t-1 "$START")"
+has "API の run からは頼めない" "start works only in" "$(as "$S" mcp:run-1 "$START")"
+has "claude の外からは頼めない" "start works only in" "$(docker exec -u node -w "$S" "$C" sh -c "$START; true" 2>&1)"
+is "頼みは1件で、スレッドの id が入る" "$(ex "node /opt/agent-cloud/projects.mjs take | node -e 'const v=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\"));console.log(v.length,v[0].repo,v[0].thread)'")" "1 octo/app t-1"
+is "道具と hook は node から書き換えられない" "$(ex 'for f in /opt/agent-cloud/projects.mjs /opt/agent-cloud/project-hook.sh /usr/local/bin/yonabe-project; do [ -w $f ] && echo $f; done; true')" ""
+
+echo "## t3（$(ex 't3 --version' | tail -1)）の文書に無い口。/ws の thread.archive と、No project の会話の形"
+docker exec -u root "$C" sh -c 'mkdir -p /etc/cloudflare/certs; touch /etc/cloudflare/certs/cloudflare-containers-ca.crt'
+docker exec -i -u node "$C" sh -c 'cat > /tmp/ws.mjs' <<'JS'
+// node ws.mjs <threadId> <commandId>: lib/container.ts の archiveThread と同じ1件を送り、返事を出す
+import { readFileSync } from "node:fs";
+const [threadId, commandId] = process.argv.slice(2);
+const ws = new WebSocket("ws://localhost:3780/ws?orchestrationProtocol=2", { headers: { authorization: `Bearer ${readFileSync("/tmp/owner", "utf8").trim()}` } });
+setTimeout(() => (console.log("timeout"), process.exit(1)), 15_000);
+ws.onopen = () => ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: { type: "thread.archive", commandId, threadId }, headers: [] }));
+ws.onmessage = (m) => /"_tag":"(Exit|Defect)"/.test(String(m.data)) && (console.log(String(m.data)), process.exit(0));
+ws.onclose = (e) => (console.log("closed", e.code, e.reason), process.exit(1));
+JS
+docker exec -i -u node "$C" sh -c 'cat > /tmp/mcp.mjs' <<'JS'
+// node mcp.mjs <道具> <JSON>: lib/container.ts の mcpTool と同じく、読むだけのトークンで t3 の MCP を呼ぶ
+import { readFileSync } from "node:fs";
+let session;
+const post = async (body) => {
+  const headers = { authorization: `Bearer ${readFileSync("/tmp/reader", "utf8").trim()}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(session ? { "mcp-session-id": session } : {}) };
+  const r = await fetch("http://localhost:3780/mcp", { method: "POST", headers, body: JSON.stringify(body) });
+  session = r.headers.get("mcp-session-id") ?? session;
+  const t = await r.text();
+  return JSON.parse(r.headers.get("content-type")?.includes("event-stream") ? t.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).pop() : t);
+};
+await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "check", version: "1" } } });
+const r = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: process.argv[2], arguments: JSON.parse(process.argv[3]) } });
+console.log(JSON.stringify(r.result?.structuredContent ?? r));
+JS
+ex 'cd /home/node/work/octo/app && git init -q -b main && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+/opt/agent-cloud/start-t3.sh >/dev/null; i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 300 ] && break; sleep 0.5; done
+t3 auth session issue --token-only --ttl 1h --label check > /tmp/owner
+t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 1h --label check --token-only > /tmp/reader
+t3 project add /home/node/work/octo/app >/dev/null' >/dev/null
+T="$(ex 'echo hi | t3 thread start /home/node/work/octo/app - --title check --provider claudeAgent --model claude-haiku-5-5 --json | tail -1 | node -pe "JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).threadId"')"
+has "t3 thread start がスレッドの id を返す" "mcp:" "$T"
+head_of() { ex "node /tmp/mcp.mjs t3_thread_read '{\"threadId\":\"$T\",\"limit\":1,\"runLimit\":1}' | node -e 'const t=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).thread;console.log(String(t[process.argv[1]]))' $1"; }
+for _ in $(seq 60); do case "$(head_of status)" in running|queued|starting|preparing|waiting) sleep 1 ;; *) break ;; esac; done
+is "アーカイブの前は archived が false" "$(head_of archived)" false
+has "/ws に thread.archive を送ると Success が返る" '"_tag":"Success"' "$(ex "node /tmp/ws.mjs '$T' yonabe:check:1")"
+is "アーカイブの後は archived が true" "$(head_of archived)" true
+has "もう一度送ると「is already archived」で断る（lib/links.ts の archiveFailure が読む文）" "is already archived" "$(ex "node /tmp/ws.mjs '$T' yonabe:check:2")"
+is "アーカイブしたスレッドは一覧に出ない" "$(ex "node /tmp/mcp.mjs t3_thread_list '{\"allProjects\":true,\"limit\":100}' | grep -cF '$T' || true")" 0
+has "スレッドの link の道は /threads/<環境>/<スレッド>" "/threads/" "$(head_of link)"
+
+[ "$bad" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

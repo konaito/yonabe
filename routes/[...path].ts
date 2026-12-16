@@ -2,6 +2,7 @@
 import { defineHandler } from "void";
 import { workspace } from "../durable-objects/workspace";
 import { openSandbox } from "../lib/container";
+import { isAppPage, withChatScript } from "../lib/chat-script";
 import { downstreamResponse, isWebSocket, relayable, upstreamRequest } from "../lib/proxy";
 import { errorBody, msg, pickLang, render } from "../lib/messages";
 
@@ -24,7 +25,9 @@ const relay = defineHandler(async (c) => {
   }
   try {
     const res = await sandbox.fetch(3780, upstreamRequest(req, access.bearer));
-    return res.status === 101 ? res : downstreamResponse(res);
+    if (res.status === 101) return res;
+    const out = downstreamResponse(res);
+    return isAppPage(req, res) ? withChatScript(out, lang) : out;
   } catch (e) {
     console.error(`relay: ${e instanceof Error ? e.message : e}`);
     await ws.suspect();

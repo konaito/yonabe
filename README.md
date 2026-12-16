@@ -12,6 +12,7 @@ Yonabe is an unofficial tool. It is not affiliated with, endorsed by, or support
 ## What it does
 
 - Opens T3 Code in a browser, with Claude Code running next to it in one container. Work continues after you close the browser
+- [Finds the repository from your message](#starting-from-one-chat) and continues the same chat there
 - [Fixes an issue and opens a pull request](#fixing-an-issue-through-the-api) when you send the issue number to its API. A GitHub Actions example [starts it from a label](#starting-a-run-from-a-label)
 - [Continues on a pull request](#following-up-on-a-pull-request) in the session that opened it, from your text, review comments or failed checks
 - Lists [past sessions](#past-sessions), even while the container is stopped, and reopens them
@@ -52,7 +53,7 @@ flowchart LR
 
 It is a [Void](https://void.cloud) app. `lib/settings.ts` turns your settings into the Worker configuration, and `durable-objects/workspace.ts` decides when the container starts and stops.
 
-This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container.
+This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container. The Worker adds one script of its own to the T3 Code page it passes on. The script shows a chat that moved to a repository as one conversation.
 
 ## Install
 
@@ -104,12 +105,20 @@ You can do this at install time or later. Setup refuses a hostname that already 
 
 1. Open `https://<your address>/yonabe` and sign in with the code sent to your email
 2. Add your credentials (next section)
-3. Press **Start and open**. T3 Code opens when it is ready
+3. Press **Start and open**. T3 Code opens in a new chat without a project when it is ready
 4. Press **Save and stop** when you are done, or leave it. It stops by itself
 
 In our measurements a start took 5 to 7 seconds. The first start after an install or update took from 9 to 111 seconds.
 
 The page at `/yonabe` and its messages are in English, or in Japanese when that is the first language in your browser. Messages inside the container and comments on issues are always in English.
+
+### Starting from one chat
+
+In a chat without a project, write what you want to work on, for example "continue the price fix in my shop app". Claude Code looks through the repositories your GitHub token can read. When one fits, Yonabe opens it and starts a session there, and the page moves to that session by itself. Your earlier messages stay above a thin line that says **Project changed to owner/repo**. When several fit, Claude Code asks which one.
+
+If the repository is wrong, press **Go back** on that line. The session in that repository stops and leaves the list, and you are back in the first chat, which you can continue. Branches and pull requests that are already on GitHub stay.
+
+The line and **Go back** come from the script described in [How it fits together](#how-it-fits-together). If an update of T3 Code keeps the script from working, the first message of the session shows a link instead. Open that message, press the link, and go back from the page it opens.
 
 ### Claude and GitHub credentials
 
@@ -354,6 +363,8 @@ The limits apply to this app only. Cloudflare has no hard spending cap, so also 
 
 You are responsible for following the terms of Cloudflare, Anthropic and T3 Code.
 
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
 ## Update
 
 Press **Save and stop** first, then:
@@ -405,6 +416,8 @@ bun run dev    # needs Docker. Does not touch Cloudflare
 ```
 
 `DEV_NO_AUTH` works only on localhost, and `.env` is never deployed. Some internal names still say `agent-cloud`, the project's first name. Saved data depends on them.
+
+Before you open a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

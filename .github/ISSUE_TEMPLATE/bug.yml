@@ -1,0 +1,40 @@
+name: Bug / 不具合
+description: Something does not work as documented / 書いてあるとおりに動かない
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If someone outside can exploit it now, do not write it here. Report it as described in SECURITY.md.
+        外の人が今すぐ悪用できるものは、ここに書かず、SECURITY.ja.mdのとおりに報告してください。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected / 起きたことと、期待したこと
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / 手順
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit, and where it runs / コミットと、動かしている場所
+      description: The output of git rev-parse --short HEAD, and Cloudflare or your computer / git rev-parse --short HEAD の出力と、Cloudflareか手元か
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Errors or logs / エラーやログ
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Personal information / 個人の情報
+      options:
+        - label: I removed email addresses, account IDs, domains, paths, private repository names, keys and tokens / メールアドレス、アカウントのID、ドメイン、パス、非公開のrepoの名前、鍵、トークンを消した
+          required: true

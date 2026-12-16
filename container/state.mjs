@@ -1,5 +1,6 @@
 // コンテナの中の状態を扱う台本。Worker の Durable Object が exec で呼び、結果を標準出力の JSON 1行で読む。
-//   node state.mjs turns [--env]      動いているターンの数。--env なら足りない変数の名前（envNeed、repo-env.mjs の take）も読んで消す
+//   node state.mjs turns [--env]      動いているターンの数。--env なら、足りない変数の名前（envNeed、repo-env.mjs の take）と、
+//                                     repo で始める頼み（projectStarts、projects.mjs の takeStarts）も読んで消す
 //   node state.mjs save [--live]      保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）
 //   node state.mjs restore            /tmp/agent-cloud/restore.bin を復号して元の場所へ戻す
 //   node state.mjs metrics            メモリ、CPU、プロセス
@@ -15,13 +16,14 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, r
 import { pipeline } from "node:stream/promises";
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { createZstdCompress, createZstdDecompress, constants } from "node:zlib";
+import { takeStarts } from "./projects.mjs";
 import { take } from "./repo-env.mjs";
 
 const HOME = process.env.AGENT_CLOUD_HOME ?? "/home/node";
 const RUN = process.env.AGENT_CLOUD_RUN ?? "/tmp/agent-cloud";
 const DB = `${HOME}/.t3/userdata/statev2.sqlite`;
-/** 保存する場所（作業場所、t3 と Claude Code のデータ、git の名前の設定）。.claude.json はログインの欄を落とした写しを入れる */
-const PATHS = [".t3/userdata", ".t3/worktrees", ".claude", "work", ".gitconfig"];
+/** 保存する場所（作業場所、t3 と Claude Code のデータ、No project の会話の作業場所、git の名前の設定）。.claude.json はログインの欄を落とした写しを入れる */
+const PATHS = [".t3/userdata", ".t3/worktrees", ".t3/scratch", ".claude", "work", ".gitconfig"];
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
 /** 動いたまま取った DB の写し。tar の除外の名前とぶつからないよう別の名前で入れ、戻すときに元の場所へ移す */
 const LIVE_DB = ".agent-cloud-live.sqlite";
@@ -52,6 +54,15 @@ function turns() {
 function envNeed() {
   try {
     return take();
+  } catch {
+    return [];
+  }
+}
+
+/** yonabe-project start が置いた頼み（projects.mjs）。読めなくてもターンの数は返す */
+function projectStarts() {
+  try {
+    return takeStarts();
   } catch {
     return [];
   }
@@ -212,7 +223,7 @@ if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
   mkdirSync(RUN, { recursive: true });
   try {
-    if (cmd === "turns") out(rest.includes("--env") ? { ...turns(), envNeed: envNeed() } : turns());
+    if (cmd === "turns") out(rest.includes("--env") ? { ...turns(), envNeed: envNeed(), projectStarts: projectStarts() } : turns());
     else if (cmd === "save") out(await save(rest.includes("--live")));
     else if (cmd === "restore") out(await restore());
     else if (cmd === "metrics") out(metrics());

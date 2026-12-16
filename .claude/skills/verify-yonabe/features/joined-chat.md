@@ -1,0 +1,43 @@
+# 1本の会話に見せる画面
+
+No project の会話から対象の repo の会話が始まったときに、t3 の画面で1本につなげて見せる。画面は `client/chat.js`、差し込みは `lib/chat-script.ts`。会話を始める側と戻す側は [project-link.md](project-link.md)、仕組みは docs/08-project-link.md にある。
+
+`client/chat.js` を変えたときと、t3 の版を上げたときに流す。t3 の DOM の形に頼っているので、版を上げると見え方が変わりうる。
+
+## 前に要るもの
+
+- 手元で立てて、t3 の画面が開くこと（SKILL.md の Launch）。`AC_URL`、`AC_SESSION`、`AC_PROFILE` を渡す
+- 本物のターンで通すときは、Claude の鍵と GitHub のトークン（`github.md`）
+
+## 差し替えた口で通す
+
+口の応答をブラウザの中で差し替えるので、GitHub も本物のつながりも要らない。会話は本物を2つ使う。
+
+```sh
+C=$(docker ps --format '{{.Names}}' | grep "$(jq -r .name yonabe.config.json)" | grep -v proxy)
+scripts/cloud.sh project && scripts/cloud.sh new && scripts/cloud.sh turn 'Say hi.'      # demo を用意する
+printf '[Project changed to octo/app](/yonabe/links/l_check)\n\nWrite 20 short numbered paragraphs about unit tests. Do not use tools.' |
+  docker exec -i -u node "$C" sh -c 'cd ~/work/demo && t3 thread start ~/work/demo - --title check --provider claudeAgent --model claude-haiku-5-5 --json' | tail -1 | jq -r .threadId
+# 元の会話は、/yonabe の「開く」で着く No project の下書きで1往復したもの。道は開いたときの /<環境>/<会話>
+scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画像の置き場>
+```
+
+終わったと言える状態は、終了コード0と「全部通った」。画像は1280と390、明るい配色と暗い配色で出るので、つなぎ目の上と下で文字と余白が変わらないことを目で見る。
+
+## 本物のターンで通す
+
+1. `/yonabe` の「開く」を押す。`nav ol .lucide-message-square-dashed` があり、入力欄にフォーカスがある
+2. `scripts/cloud.sh send '<試験用の repo の名前> の README に何が書いてあるか教えて'`
+3. `[data-yonabe=starting]` が出て、その後 `[data-yonabe=changed]` に替わる。URL は対象の会話になり、ページは読み込み直されない
+4. `[data-yonabe=back]` を押すと `.yonabe-dialog` が開く。`[data-yonabe=cancel]` で閉じて、何も変わらない
+5. 入力欄に文を書いてから、もう一度 `[data-yonabe=back]`、`[data-yonabe=confirm]`。元の会話が開き、書いた文とフォーカスが入力欄にある。`GET /yonabe/api/links` の `hidden` からその会話が消える
+6. 同じ会話で別の repo を頼む。そちらの地の文が出る
+7. スクリプトが無いときの戻り方。対象の会話の HTML を `fetch` で取り（差し込まれない）、`document.write` で書き込む。最初の発言の `button[aria-expanded=false]` を押して開き、`a[href*="/yonabe/links/"]` を押す。新しいタブの確認画面で `form button[type=submit]` を押すと、元の会話が出る
+8. `scripts/cloud.sh repo <既にある repo>`。No project を使った後でも、その repo の下書きに着く
+
+## Gotchas
+
+- 手元の vite では、画面を続けて開き直すと中継が「コンテナに届きませんでした」を返すことがある。差し込みを外しても出る。開き直せば出る
+- `agent-browser` の `fill` の直後の Enter が効かず、文が入力欄に残ることがある。送れたかを見てから待つ
+- `client/chat.js` は長くキャッシュされる。通信を塞いでも「スクリプトが無い状態」にはならない
+- 対象の会話を開いたまま元の会話の道を開くと、つながりが ready の間は対象へ移る。正しい動き

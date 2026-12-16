@@ -1,0 +1,54 @@
+# 開発に加わる
+
+English: [CONTRIBUTING.md](CONTRIBUTING.md)
+
+このrepoのissueとPRは、持ち主が日本語で書いています。あなたが出すissueとPRは、英語でも日本語でもかまいません。安全の問題は[SECURITY.ja.md](SECURITY.ja.md)のとおりに報告してください。コードの細かい決まりは[CLAUDE.md](CLAUDE.md)にあります。このrepoをClaude Codeで開くと、Claude Codeが読み込みます。
+
+## 個人の情報を書かない
+
+issue、PR、コミット、CIのログは公開されます。出す前に、メールアドレス、アカウントのID、自分の導入のドメイン、Cloudflare Accessの値、手元のパス、非公開のrepoの名前、鍵とトークンを消してください。画面の写真も確かめてください。例には`example.com`を使ってください。
+
+## PRを出す前に
+
+```sh
+bun install --frozen-lockfile
+bunx void prepare
+bun run typecheck
+bun test
+bun run build
+```
+
+`container/`を変えたときは、次も流してください。Dockerが要ります。Cloudflareには触りません。
+
+```sh
+docker build --platform linux/amd64 -t yonabe:ci container
+./scripts/state-roundtrip.sh yonabe:ci
+./scripts/github-routing.sh yonabe:ci
+```
+
+CIは、PRのたびと`main`へのpushのたびに、この全部を流します。手元で動かす方法は、READMEの[開発](README.ja.md#開発)にあります。
+
+T3 Codeの版（`container/Dockerfile`の`T3_VERSION`）を上げるときは、`scripts/project-link-check.sh`と`scripts/chat-check.sh`も流してください。`client/chat.js`を変えたときは、`scripts/chat-check.sh`を流してください。この2つはCIでは流れません。`scripts/project-link-check.sh`はDockerだけで動きます。`scripts/chat-check.sh`は、動いているYonabe、`agent-browser`、T3 Codeの2つの会話が要ります。使い方は、それぞれのファイルの先頭にあります。
+
+PRには、何を変えたかと一緒に、なぜ変えたかを書いてください。
+
+### 個人の値の検査
+
+`bun test`は、Gitが追跡するファイルに個人の値が無いかを調べます。見つけるのは、トークン、ID、メールアドレスのように形で分かる値です。自分のドメインや名前も調べるには、`.private-values`に1行に1つ書いてください。このファイルはGitに入りません。
+
+CIは、持ち主の一覧をsecretから読みます。GitHubはforkからのPRにsecretを渡さないので、そのPRのCIは形で分かる値だけを調べ、警告を出します。この警告でCIは失敗しません。
+
+### 課金が止まらなくなる書き方
+
+Durable Objectsには支出の上限がありません。alarm、タイマー、再試行、ループ、SQLを足すか変えたら、次のコマンドで出た行のうち、自分が触ったものを全部見てください。
+
+```sh
+rg -n -g '*.ts' -e 'setAlarm\(' -e 'async alarm\(' -e 'set(Interval|Timeout)\(' -e '\.accept\(\)' -e 'while \(' -e 'for \(;;\)' -e 'sql\.exec|\.prepare\('
+```
+
+- alarmが次のalarmを予約するのは、コンテナが動いているときか、待っている仕事があるときだけにしてください。すぐに動くよう予約するのは、待っている仕事があるときだけにしてください
+- 再試行には回数の上限を付け、待つ時間を延ばしていってください
+- constructorでalarmを予約するのは、予約が無いときだけにしてください
+- ループの中で、上限なしに保存先を1行ずつ読み書きしないでください
+
+確かめたことは、PRの「Runaway cost」の欄に書いてください。

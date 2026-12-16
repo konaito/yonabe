@@ -1,0 +1,25 @@
+name: Proposal, weakness or limit / 提案、弱点、限界
+description: A change you want, or a weakness or design limit that cannot be attacked from outside now / 変えたいこと、外から今すぐは攻撃できない弱点や設計の限界
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If someone outside can exploit it now, do not write it here. Report it as described in SECURITY.md.
+        外の人が今すぐ悪用できるものは、ここに書かず、SECURITY.ja.mdのとおりに報告してください。
+  - type: textarea
+    id: what
+    attributes:
+      label: What, and why / 何を、なぜ
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How, and other ways you considered / やり方と、ほかに考えたやり方
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Personal information / 個人の情報
+      options:
+        - label: I removed email addresses, account IDs, domains, paths, private repository names, keys and tokens / メールアドレス、アカウントのID、ドメイン、パス、非公開のrepoの名前、鍵、トークンを消した
+          required: true

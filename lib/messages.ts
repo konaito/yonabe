@@ -176,6 +176,13 @@ const ERRORS = {
 
   // 履歴から開くとき
   session_not_found: ["That session does not exist", "そのセッションはありません"],
+  link_not_found: ["There is no such change of project", "そのプロジェクトの変更の記録がありません"],
+  link_source_stopped: ["Not started, because you stopped the conversation", "会話を止めたので、始めませんでした"],
+  link_source_running: ["Not started, because the first conversation did not finish its turn", "元の会話のターンが終わらなかったので、始めませんでした"],
+  link_start_interrupted: ["Starting in the repository was interrupted twice, so it was stopped", "repo で始める途中で2回切れたので、止めました"],
+  link_stopped: ["The container stopped before the session in the repository started", "repo のセッションが始まる前にコンテナが止まりました"],
+  link_target_running: ["The session in the repository did not stop in time", "repo のセッションが時間内に止まりませんでした"],
+  t3_archive_failed: ["T3 Code did not archive the session: {reason}", "t3 がセッションをアーカイブしませんでした: {reason}"],
   session_gone: [
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
     "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
@@ -356,6 +363,23 @@ const HTML = {
   ],
 } as const satisfies Record<string, Pair>;
 
+/** /yonabe/links/<id> の画面の文。値を差し込んでから HTML の印を落とす（lib/link-page.ts） */
+const LINK = {
+  title: ["Project changed to {repo}", "プロジェクトを {repo} に変えました"],
+  starting: ["Starting in {repo}", "{repo} で始めています"],
+  failed: ["Could not start in {repo}", "{repo} で始められませんでした"],
+  reverted: ["You went back from {repo}", "{repo} から元の会話に戻しました"],
+  note: [
+    "Going back stops the session in {repo} and removes it from the list. The first conversation is unchanged, and you can continue it.",
+    "戻すと、{repo} のセッションを止めて一覧から外します。元の会話は変わっておらず、続けられます。",
+  ],
+  kept: ["Branches and pull requests on GitHub stay as they are.", "GitHub のブランチと PR はそのまま残ります。"],
+  back: ["Go back to the first conversation", "元の会話に戻す"],
+  button: ["Go back", "戻る"],
+  stay: ["Stay in {repo}", "{repo} で続ける"],
+  source: ["Open the first conversation", "元の会話を開く"],
+} as const satisfies Record<string, Pair>;
+
 /** /yonabe の script が使う文。textContent に入れるので、HTML の印を書かない */
 const SCRIPT = {
   phase_stopped: ["Stopped", "止まっています"],
@@ -490,7 +514,33 @@ const SCRIPT = {
   env_dismiss_label: ["Dismiss the missing {name} of {repo}", "{repo} の足りない {name} を一覧から外す"],
 } as const satisfies Record<string, Pair>;
 
-export const TABLES = { ERRORS, HTML, SCRIPT };
+/** t3 の画面に足すスクリプト（client/chat.js）の文 */
+const CHAT = {
+  changed: ["Project changed to {repo}", "プロジェクトを {repo} に変更しました"],
+  /** 幅が狭いとき。{repo} は owner を省いた名前 */
+  changed_short: ["Changed to {repo}", "{repo} に変更しました"],
+  back: ["Go back", "戻る"],
+  opening: ["Opening {repo}", "{repo} を開いています"],
+  open_failed: ["Could not open {repo}: {reason}", "{repo} を開けませんでした: {reason}"],
+  you: ["You", "あなた"],
+  claude: ["Claude", "Claude"],
+  revert_title: ["Go back to No project?", "No projectに戻しますか？"],
+  revert_turn: ["1 exchange after this point disappears.", "ここから後のやり取り（1往復）が消えます。"],
+  revert_turns: ["{turns} exchanges after this point disappear.", "ここから後のやり取り（{turns}往復）が消えます。"],
+  revert_all: ["Everything after this point disappears.", "ここから後のやり取りが消えます。"],
+  kept: ["Kept: ", "残るもの: "],
+  kept_and: [", ", "、"],
+  kept_branch: ["branch {branch}", "ブランチ {branch}"],
+  kept_changes: ["uncommitted changes", "コミットしていない変更"],
+  cancel: ["Cancel", "やめる"],
+  revert: ["Go back", "戻す"],
+  reverting: ["Going back…", "戻しています…"],
+  revert_failed: ["Could not go back: {reason}", "戻せませんでした: {reason}"],
+  failed: ["Yonabe returned {status}", "Yonabe の応答 {status}"],
+  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
+} as const satisfies Record<string, Pair>;
+
+export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT };
 
 export type Code = keyof typeof ERRORS;
 type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
@@ -553,4 +603,6 @@ export class AppError extends Error {
 export const textOf = (e: unknown): Text => (e instanceof AppError ? e.msg : redact(e instanceof Error ? e.message : String(e)).slice(0, 500));
 
 export const html = (key: keyof typeof HTML, lang: Lang): string => HTML[key][at(lang)];
+export const linkText = (key: keyof typeof LINK, lang: Lang, repo: string): string => LINK[key][at(lang)].replaceAll("{repo}", () => repo);
+export const chatText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(CHAT).map(([k, v]) => [k, v[at(lang)]]));
 export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));

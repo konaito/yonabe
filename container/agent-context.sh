@@ -2,6 +2,7 @@
 # agent_context を呼ぶと、次の変数が決まる。
 #   AGENT         1 なら Claude Code の作業。0 なら本人が t3 の画面のボタンで動かしたもの（t3 のサーバーが git と gh を呼ぶ）
 #   AGENT_THREAD  t3 のスレッドの id（T3CODE_THREAD_ID）。分からなければ空
+#   AGENT_PID     祖先の claude の pid。祖先に無ければ空
 #   RUN_FILE      API から始めた run のスレッドなら /tmp/agent-cloud/runs/<名前>。画面のスレッドなら空
 #   RUN_REPO、RUN_BASE、RUN_BRANCH、RUN_ISSUE   run のファイルの値。RUN_REPO は小文字
 #
@@ -36,11 +37,12 @@ _ac_ppid() {
 }
 
 agent_context() {
-  AGENT=0 AGENT_THREAD="" RUN_FILE="" RUN_REPO="" RUN_BASE="" RUN_BRANCH="" RUN_ISSUE=""
+  AGENT=0 AGENT_PID="" AGENT_THREAD="" RUN_FILE="" RUN_REPO="" RUN_BASE="" RUN_BRANCH="" RUN_ISSUE=""
   _ac_p=$$ _ac_n=0
   while [ -n "$_ac_p" ] && [ "$_ac_p" -gt 1 ] 2>/dev/null && [ "$_ac_n" -lt 64 ]; do
     if _ac_is_claude "$_ac_p"; then
       AGENT=1
+      AGENT_PID=$_ac_p
       AGENT_THREAD=$(tr '\0' '\n' < "/proc/$_ac_p/environ" 2>/dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
       break
     fi

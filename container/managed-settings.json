@@ -10,7 +10,15 @@
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [{ "type": "command", "command": "/opt/agent-cloud/repo-env-hook.sh", "timeout": 10 }]
+        "hooks": [
+          { "type": "command", "command": "/opt/agent-cloud/repo-env-hook.sh", "timeout": 10 },
+          { "type": "command", "command": "/opt/agent-cloud/project-hook.sh", "timeout": 10 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "/opt/agent-cloud/project-hook.sh prompt", "timeout": 10 }]
       }
     ],
     "PreToolUse": [

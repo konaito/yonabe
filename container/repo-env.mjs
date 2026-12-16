@@ -88,36 +88,39 @@ function needOf(body) {
   return { repo: repo.toLowerCase(), names: [...new Set(names)], thread, at };
 }
 
-/** env-need/*.json を最大50件読んで消す。別名に移してから読むので、同時に呼ばれても同じものを2回返さない */
-export function take() {
+/** dir の *.json を最大 max 件読んで消す。別名に移してから読むので、同時に呼ばれても同じものを2回返さない。projects.mjs も使う */
+export function takeFiles(dir, parse, max = MAX_NEEDS, bytes = MAX_NEED_BYTES) {
   let files;
   try {
-    files = readdirSync(NEED);
+    files = readdirSync(dir);
   } catch (e) {
     if (e?.code === "ENOENT") return [];
     throw e;
   }
   const out = [];
   for (const f of files.filter((x) => x.endsWith(".json")).sort()) {
-    if (out.length >= MAX_NEEDS) break;
-    const taken = `${NEED}/${f}.${process.pid}.taking`;
+    if (out.length >= max) break;
+    const taken = `${dir}/${f}.${process.pid}.taking`;
     try {
-      renameSync(`${NEED}/${f}`, taken);
+      renameSync(`${dir}/${f}`, taken);
     } catch {
       continue;
     }
     let body = null;
     try {
-      if (statSync(taken).size <= MAX_NEED_BYTES) body = JSON.parse(readFileSync(taken, "utf8"));
+      if (statSync(taken).size <= bytes) body = JSON.parse(readFileSync(taken, "utf8"));
     } catch {
     } finally {
       rmSync(taken, { force: true });
     }
-    const need = needOf(body);
-    if (need) out.push(need);
+    const item = parse(body);
+    if (item) out.push(item);
   }
   return out;
 }
+
+/** env-need/*.json を読んで消す */
+export const take = () => takeFiles(NEED, needOf);
 
 if (import.meta.main) {
   const [cmd, arg] = process.argv.slice(2);

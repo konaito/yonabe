@@ -1,5 +1,5 @@
 // 起動、停止、Claude と GitHub の認証、repo を開く画面。t3 の画面とは別に、コンテナが止まっていても開ける。
-// 値は ui-consistency の references/tokens.md に合わせる。文は lib/messages.ts に2言語で置く。HTML の中は h()、script の中は t() で引く
+// 文は lib/messages.ts に2言語で置く。HTML の中は h()、script の中は t() で引く
 import { LIMIT_KEYS } from "./limits";
 import { html, scriptText, type Lang } from "./messages";
 
@@ -75,7 +75,7 @@ details[open] summary { margin: 0 0 16px; }
   <p class="error" id="error" role="alert" hidden></p>
   <div class="row">
     <button class="primary" id="start" hidden>${h("start")}</button>
-    <a class="button primary" id="open" href="/" hidden>${h("open")}</a>
+    <a class="button primary" id="open" href="/#no-project" hidden>${h("open")}</a>
     <button id="stop" hidden>${h("stop")}</button>
   </div>
 </section>
@@ -261,7 +261,7 @@ async function refresh() {
   }
   document.querySelector("main").dataset.phase = s.phase;
   if (s.phase === "running" && goPath) { location.href = goPath; return; }
-  if (s.phase === "running" && goWhenReady) { location.href = "/"; return; }
+  if (s.phase === "running" && goWhenReady) { location.href = "/#no-project"; return; }
   $("state").textContent = t("phase_" + s.phase);
   const sec = s.startedAt ? Math.round((s.now - s.startedAt) / 1000) : 0;
   $("detail").textContent =
@@ -282,7 +282,7 @@ async function refresh() {
   $("repo-section").dataset.repo = job ? job.state : "none";
   $("repo-state").textContent = busy ? t(s.phase === "starting" ? "repo_starting" : "repo_opening", { repo: job.name }) : job && job.state === "ready" ? t("repo_ready", { repo: job.name }) : t("repo_note");
   fail("repo-error", job && job.state === "failed" ? t("repo_failed", { repo: job.name, reason: job.error }) : repoError);
-  if (opening && !busy) { opening = false; if (job && job.state === "ready") { location.href = "/"; return; } }
+  if (opening && !busy) { opening = false; if (job && job.state === "ready") { location.href = "/#repo=" + job.name; return; } }
   $("usage").textContent = t("usage", { used: (s.usage.usedMs / 3600000).toFixed(1), limit: s.usage.limitMs / 3600000 });
   $("backup").textContent = s.backup ? t("backup_last", { time: time(s.backup.at), size: (s.backup.size / 1048576).toFixed(1) }) : t("backup_none");
   if (s.restoreFallback) $("backup").textContent += t("join") + t("backup_fallback", { time: time(s.restoreFallback.at), skipped: s.restoreFallback.skipped, from: time(s.restoreFallback.from) });

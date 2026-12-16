@@ -14,6 +14,7 @@ RUN curl -fsSL -o /tmp/gh.deb "https://github.com/cli/cli/releases/download/v${G
   && echo "${GH_SHA256}  /tmp/gh.deb" | sha256sum -c - \
   && dpkg -i /tmp/gh.deb && rm /tmp/gh.deb
 
+# 版を上げるときは scripts/project-link-check.sh を流す。戻す処理が、t3 の文書に無い口を使う（docs/08）
 ARG T3_VERSION=0.1.16
 ARG CLAUDE_CODE_VERSION=2.1.347
 RUN npm install -g "t3@${T3_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -39,10 +40,12 @@ RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | se
 # /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh は root の持ち物にし、node（Claude Code）からは書き換えられない
 USER root
 COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
-# 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数
-COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-env.mjs repo-env-hook.sh /opt/agent-cloud/
+# 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本
+COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh /opt/agent-cloud/
 # repo ごとの環境変数の名前を見る、足りない名前を知らせる道具。Claude Code が Bash で呼ぶ
 COPY yonabe-env.sh /usr/local/bin/yonabe-env
+# No project の会話で、対象の repo を探して始めるよう頼む道具
+COPY yonabe-project.sh /usr/local/bin/yonabe-project
 # GitHub: git と gh は、Worker が /tmp/agent-cloud/github に置くトークンを、repo の owner ごとに選んで毎回読む（docs/03）。
 # 設定は /etc/gitconfig に置き、退避に入る ~/.gitconfig にも、clone のリモート URL にもトークンを入れない。
 # gh は /usr/local/bin のラッパーが /usr/bin/gh より先に見つかる
@@ -52,11 +55,11 @@ COPY gh-shim.sh /usr/local/bin/gh
 COPY hooks/ /opt/agent-cloud/hooks/
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code \
-  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/yonabe-env /opt/agent-cloud/*.sh \
+  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
     /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
   && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \
        ln -s _chain "/opt/agent-cloud/hooks/$h"; done \
-  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/yonabe-env \
+  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project \
   && git config --system credential.https://github.com.helper /opt/agent-cloud/git-credential-agent-cloud.sh \
   && git config --system credential.https://github.com.useHttpPath true \
   && git config --system include.path /tmp/agent-cloud/github/gitconfig \

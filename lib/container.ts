@@ -6,6 +6,7 @@ import { getSandbox } from "void/sandbox";
 import type { ClaudeAuth } from "./claude-auth";
 import { claudePlaceholderEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
+import { archiveFailure, type Head } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg } from "./messages";
 import { holdingTasks } from "./runs";
@@ -23,8 +24,11 @@ const DIR = "/tmp/agent-cloud";
 export const SAVE_FILE = `${DIR}/save.bin`;
 const RESTORE_FILE = `${DIR}/restore.bin`;
 
-/** envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。古いイメージには無い */
-export type Turns = { active: number; waiting: number; completed: number; failed: number; envNeed?: unknown };
+/**
+ * envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。
+ * projectStarts は、yonabe-project start の頼み（container/projects.mjs takeStarts の出力）。どちらも古いイメージには無い
+ */
+export type Turns = { active: number; waiting: number; completed: number; failed: number; envNeed?: unknown; projectStarts?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
 
 export const openSandbox = () => getSandbox(SANDBOX_ID, { ...OPTIONS });
@@ -60,7 +64,7 @@ export const stopT3 = () => run(["/opt/agent-cloud/stop-t3.sh"], { timeoutMs: 60
 export const waitForT3 = () =>
   run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });
 export const issueBearer = async () => (await run(["t3", "auth", "session", "issue", "--token-only", "--ttl", "30d", "--label", "agent-cloud-worker"], { timeoutMs: 120_000 })).trim();
-/** withEnv なら、足りない変数の知らせを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
+/** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
 export const turns = (withEnv = false) => state<Turns>(withEnv ? ["turns", "--env"] : ["turns"], 30_000);
 export const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
 export const save = (live: boolean, key: string) => state<Saved>(live ? ["save", "--live"] : ["save"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
@@ -93,6 +97,17 @@ export const putRepoEnv = (repo: string, vars: Record<string, string>): Promise<
 export const clearRepoEnv = (): Promise<{ cleared: boolean }> => repoEnv(["clear"]);
 /** 足りない変数の知らせを読み、コンテナから消す */
 export const takeEnvReports = (): Promise<unknown> => repoEnv(["take"]);
+
+// ---- No project の会話から対象の repo を選ぶ道具（container/projects.mjs）
+
+/** 候補の道具が読むファイルを置く。書き終えてから名前を替え、途中のものを読ませない */
+export async function putProjectFile(name: "projects.json" | "project-links.json", body: unknown) {
+  await (await openSandbox()).files.writeFile(`${DIR}/${name}.tmp`, JSON.stringify(body));
+  await run(["mv", "-f", `${DIR}/${name}.tmp`, `${DIR}/${name}`], { timeoutMs: 30_000 });
+}
+/** repo で始める頼みを読み、コンテナから消す。画面が数秒ごとに呼ぶので、頼みが無いときは node を起こさない */
+export const takeProjectStarts = async (): Promise<unknown> =>
+  JSON.parse(await run(["sh", "-c", 'ls /tmp/agent-cloud/project-start/*.json >/dev/null 2>&1 || { echo "[]"; exit 0; }; exec node /opt/agent-cloud/projects.mjs take'], { timeoutMs: 30_000 }));
 
 // ---- t3 の既定のモデル
 //
@@ -200,6 +215,24 @@ export async function writeRunFiles(files: Record<string, string>) {
 /** PR が終わった worktree を片付ける。変更があるもの、push していないものは消さない（state.mjs の prune） */
 export const pruneWorktree = (path: string) => state<{ removed: boolean; reason?: string }>(["prune", path], 120_000);
 
+/** worktree に残るもの。kept は、origin の base より進んだコミットがあるか、同じ名前のブランチを push したとき。読むだけ */
+export async function worktreeLeft(path: string, branch: string, base: string): Promise<{ kept: boolean; changes: boolean }> {
+  const out = await run(
+    [
+      "sh",
+      "-c",
+      'cd "$1" || exit 1; s=$(git status --porcelain | head -c 1) || exit 1; n=$(git rev-list --count "origin/$3..HEAD") || exit 1; p=0; git rev-parse -q --verify "refs/remotes/origin/$2" >/dev/null && p=1; echo "$n $p ${s:+changed}"',
+      "sh",
+      path,
+      branch,
+      base,
+    ],
+    { timeoutMs: 30_000 },
+  );
+  const [ahead, pushed, changed] = out.trim().split(" ");
+  return { kept: Number(ahead) > 0 || pushed === "1", changes: changed === "changed" };
+}
+
 /** t3 の MCP を読むだけのトークン。subject が mcp-client でないと /mcp は受けない */
 export const issueMcpToken = async () =>
   (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "yonabe-runs", "--token-only"], { timeoutMs: 120_000 })).trim();
@@ -213,8 +246,15 @@ async function mcpPost(token: string, body: unknown, session?: string) {
     "mcp-protocol-version": "2025-06-18",
   };
   if (session) headers["mcp-session-id"] = session;
-  const r = await sb.fetch(3780, new Request("http://localhost:3780/mcp", { method: "POST", headers, body: JSON.stringify(body) }));
-  const text = await r.text();
+  const post = async () => {
+    const r = await sb.fetch(3780, new Request("http://localhost:3780/mcp", { method: "POST", headers, body: JSON.stringify(body) }));
+    return { r, text: await r.text() };
+  };
+  // Void の sandbox の中継が、前の接続を使い回したときに時々この文で落ちる（手元で7回に1回）。読むだけのトークンなので、もう一度送ってよい
+  const { r, text } = await post().catch((e) => {
+    if (!/connection closed unexpectedly/i.test(e instanceof Error ? e.message : "")) throw e;
+    return post();
+  });
   if (r.status === 401) throw new McpAuthError();
   if (!r.ok) throw new AppError(msg("t3_mcp_status", { status: r.status }));
   // 応答は JSON か、SSE の data: 行
@@ -284,4 +324,60 @@ export async function readThread(token: string, threadId: string): Promise<Threa
     failureText,
     lastReply,
   };
+}
+
+/** スレッドの状態だけ */
+export const readHead = async (token: string, threadId: string): Promise<Head> =>
+  ((await mcpTool(token, "t3_thread_read", { threadId, limit: 1, runLimit: 1 })) as { thread: Head }).thread;
+
+type Message = { type: string; text?: string | null; position: number };
+/** 会話の発言を頭から読む。1000件まで */
+export async function readMessages(token: string, threadId: string): Promise<{ thread: Head; items: Message[] }> {
+  const items: Message[] = [];
+  let after = -1;
+  for (let page = 0; ; page++) {
+    const r = (await mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: after, limit: 100, runLimit: 1, maxCharsPerItem: 20_000 })) as {
+      thread: Head;
+      items: Message[];
+      nextPosition?: number | null;
+      hasMore?: boolean;
+    };
+    items.push(...r.items);
+    if (!r.hasMore || typeof r.nextPosition !== "number" || r.nextPosition <= after || page >= 9) return { thread: r.thread, items };
+    after = r.nextPosition;
+  }
+}
+
+// ---- 戻した会話のアーカイブ
+//
+// t3 の MCP の t3_thread_organize は、外から発行できるトークンでは full-access のスレッドを断る（runtime_mode_escalation_denied）。
+// 本人が「戻す」を押したときだけ、画面の中継に使う bearer で、t3 の画面と同じ /ws の口に thread.archive を1回送る。
+// 文書に無い口で、t3 v0.1.16 で確かめた（docs/08）。送れる command をここで固定し、ほかのものは送れない形にする
+const ARCHIVE_MS = 10_000;
+export async function archiveThread(bearer: string, threadId: string, commandId: string): Promise<void> {
+  const sb = await openSandbox();
+  const res = await sb.fetch(3780, new Request("http://localhost:3780/ws?orchestrationProtocol=2", { headers: { upgrade: "websocket", authorization: `Bearer ${bearer}` } }));
+  const ws = res.webSocket;
+  if (!ws) throw new AppError(msg("t3_archive_failed", { reason: `HTTP ${res.status}` }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    ws.accept();
+    const reply = await new Promise<string>((ok, ng) => {
+      timer = setTimeout(() => ng(new AppError(msg("t3_archive_failed", { reason: "timeout" }))), ARCHIVE_MS);
+      ws.addEventListener("close", () => ng(new AppError(msg("t3_archive_failed", { reason: "closed" }))));
+      ws.addEventListener("error", () => ng(new AppError(msg("t3_archive_failed", { reason: "socket" }))));
+      ws.addEventListener("message", (e) => {
+        const text = typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer);
+        if (/"_tag":"(Exit|Defect)"/.test(text)) ok(text);
+      });
+      ws.send(JSON.stringify({ _tag: "Request", id: "1", tag: "orchestration.dispatchCommand", payload: { type: "thread.archive", commandId, threadId }, headers: [] }));
+    });
+    const failed = archiveFailure(reply);
+    if (failed !== null) throw new AppError(msg("t3_archive_failed", { reason: failed }));
+  } finally {
+    clearTimeout(timer);
+    try {
+      ws.close(1000);
+    } catch {}
+  }
 }

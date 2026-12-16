@@ -81,32 +81,56 @@ export async function fetchOwner(token: string, owner: string, fetchFn: typeof f
   return login;
 }
 
-async function pages(path: string, token: string, fetchFn: typeof fetch): Promise<Repo[]> {
-  const out: Repo[] = [];
-  for (let page = 1; page <= 3; page++) {
-    const rows = (await get(`${path}${path.includes("?") ? "&" : "?"}sort=pushed&per_page=100&page=${page}`, token, fetchFn)) as { full_name?: unknown; private?: unknown }[];
-    for (const r of rows) if (typeof r.full_name === "string") out.push({ name: r.full_name, private: r.private === true });
+type Row = { full_name?: unknown; private?: unknown; description?: unknown; pushed_at?: unknown; archived?: unknown };
+/** 新しく push された順。max は読むページの数（1ページ100件） */
+async function pages<T>(path: string, token: string, fetchFn: typeof fetch, max: number, read: (r: Row) => T | null): Promise<T[]> {
+  const out: T[] = [];
+  for (let page = 1; page <= max; page++) {
+    const rows = (await get(`${path}${path.includes("?") ? "&" : "?"}sort=pushed&per_page=100&page=${page}`, token, fetchFn)) as Row[];
+    for (const r of rows) {
+      const x = read(r);
+      if (x) out.push(x);
+    }
     if (rows.length < 100) break;
   }
   return out;
+}
+
+async function reposOf<T extends { name: string }>(token: string, owner: string | null, login: string, fetchFn: typeof fetch, max: number, read: (r: Row) => T | null): Promise<T[]> {
+  if (owner === null) return pages("/user/repos", token, fetchFn, max, read);
+  const mine = (rs: T[]) => rs.filter((r) => r.name.toLowerCase().startsWith(`${owner.toLowerCase()}/`));
+  if (owner.toLowerCase() === login.toLowerCase()) return mine(await pages("/user/repos?affiliation=owner", token, fetchFn, max, read));
+  try {
+    return await pages(`/orgs/${owner}/repos`, token, fetchFn, max, read);
+  } catch (e) {
+    // organization でなく、ほかの人の repo に招かれているとき
+    if (e instanceof GitHubError && e.status === 404) return mine(await pages("/user/repos", token, fetchFn, max, read));
+    throw e;
+  }
 }
 
 /**
  * そのトークンを使う repo の一覧。新しく push された順に300件まで。
  * fine-grained のトークンで /user/repos が何を返すかは文書に無いので、画面では名前の手入力でも開けるようにする
  */
-export async function listRepos(token: string, owner: string | null, login: string, fetchFn: typeof fetch = fetch): Promise<Repo[]> {
-  if (owner === null) return pages("/user/repos", token, fetchFn);
-  const mine = (rs: Repo[]) => rs.filter((r) => r.name.toLowerCase().startsWith(`${owner.toLowerCase()}/`));
-  if (owner.toLowerCase() === login.toLowerCase()) return mine(await pages("/user/repos?affiliation=owner", token, fetchFn));
-  try {
-    return await pages(`/orgs/${owner}/repos`, token, fetchFn);
-  } catch (e) {
-    // organization でなく、ほかの人の repo に招かれているとき
-    if (e instanceof GitHubError && e.status === 404) return mine(await pages("/user/repos", token, fetchFn));
-    throw e;
-  }
-}
+export const listRepos = (token: string, owner: string | null, login: string, fetchFn: typeof fetch = fetch): Promise<Repo[]> =>
+  reposOf(token, owner, login, fetchFn, 3, (r) => (typeof r.full_name === "string" ? { name: r.full_name, private: r.private === true } : null));
+
+export type RepoClue = { name: string; private: boolean; description: string | null; pushedAt: number | null; archived: boolean };
+/** 候補の道具が使う一覧は2000件まで。1000件で10回の呼び出しになる。呼ぶ側は、起動のたびと30分おきにだけ読む */
+export const CLUE_PAGES = 20;
+export const listRepoClues = (token: string, owner: string | null, login: string, fetchFn: typeof fetch = fetch): Promise<RepoClue[]> =>
+  reposOf(token, owner, login, fetchFn, CLUE_PAGES, (r) => {
+    if (typeof r.full_name !== "string") return null;
+    const pushed = typeof r.pushed_at === "string" ? Date.parse(r.pushed_at) : NaN;
+    return {
+      name: r.full_name,
+      private: r.private === true,
+      description: typeof r.description === "string" && r.description.trim() ? r.description.trim().slice(0, 300) : null,
+      pushedAt: Number.isFinite(pushed) ? pushed : null,
+      archived: r.archived === true,
+    };
+  });
 
 /** clone の前に、このトークンで読めるかを見る。大文字と小文字は GitHub の正しい名前に直して返す */
 export async function fetchRepo(token: string, name: string, fetchFn: typeof fetch = fetch): Promise<Repo> {

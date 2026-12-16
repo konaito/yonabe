@@ -1,0 +1,54 @@
+# Contributing
+
+日本語: [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md)
+
+The maintainer writes the issues and pull requests here in Japanese. Yours are welcome in English or Japanese. Report security problems as described in [SECURITY.md](SECURITY.md). [CLAUDE.md](CLAUDE.md) (in Japanese) has the detailed rules for the code, and Claude Code reads it when you open this repository.
+
+## Keep personal information out
+
+Issues, pull requests, commits and their logs are public. Before you post, remove email addresses, account IDs, the domain of your installation, Cloudflare Access values, paths on your computer, names of private repositories, keys and tokens. Check screenshots too. Use `example.com` in examples.
+
+## Before you open a pull request
+
+```sh
+bun install --frozen-lockfile
+bunx void prepare
+bun run typecheck
+bun test
+bun run build
+```
+
+If you changed `container/`, run these too. They need Docker and do not touch Cloudflare:
+
+```sh
+docker build --platform linux/amd64 -t yonabe:ci container
+./scripts/state-roundtrip.sh yonabe:ci
+./scripts/github-routing.sh yonabe:ci
+```
+
+CI runs all of them on every pull request and on every push to `main`. To run the app on your computer, see [Development](README.md#development) in the README.
+
+When you update T3 Code (`T3_VERSION` in `container/Dockerfile`), also run `scripts/project-link-check.sh` and `scripts/chat-check.sh`. When you change `client/chat.js`, run `scripts/chat-check.sh`. CI does not run these two. `scripts/project-link-check.sh` needs only Docker. `scripts/chat-check.sh` needs a running Yonabe, `agent-browser` and two T3 Code chats. The top of each file says how to use it.
+
+In the pull request, write why you made the change as well as what changed.
+
+### The private value check
+
+`bun test` looks for personal values in the files Git tracks. It finds the ones with a known shape, such as tokens, IDs and email addresses. To make it find your own domain or name too, list them in `.private-values`, one per line. Git ignores that file.
+
+CI reads the maintainer's list from a secret. GitHub does not give secrets to pull requests from forks, so there CI checks only the known shapes and shows a warning. The warning does not fail the run.
+
+### Code that keeps costing money
+
+Durable Objects have no spending limit. If you add or change an alarm, a timer, a retry, a loop or an SQL query, look at every match of this command that you touched:
+
+```sh
+rg -n -g '*.ts' -e 'setAlarm\(' -e 'async alarm\(' -e 'set(Interval|Timeout)\(' -e '\.accept\(\)' -e 'while \(' -e 'for \(;;\)' -e 'sql\.exec|\.prepare\('
+```
+
+- An alarm sets the next alarm only while the container is running or work is waiting. It sets one for right now only when work is waiting
+- Retries have a maximum count and a growing delay
+- A constructor sets an alarm only when none is set
+- A loop does not read or write storage row by row without a limit
+
+Write what you checked in the pull request, under "Runaway cost".

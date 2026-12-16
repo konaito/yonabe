@@ -1,0 +1,63 @@
+# Yonabe
+
+T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloudflareで動かす。使う人が自分のCloudflareに入れて1人で使う、セルフホストのOSS。
+
+構成は`README.ja.md`の「構成」、設計と計測値は`docs/`、手元で動かす方法とPRを出す前の確認は`CONTRIBUTING.ja.md`にある。
+
+## 個人の情報を書かない
+
+- 特定の人の値を、コード、台本、試験、スキル、文書、コミットの文、issue、PRのどこにも書かない。メールアドレス、アカウントのID、ドメイン、Accessの値、手元のパス、非公開のrepoの名前、トークンが当たる。例には`example.com`や`me@example.com`を使う。ログと画面の写真も、貼る前に同じものを見る
+- 導入ごとの値は`yonabe.config.json`（gitignore済み）に置き、`lib/settings.ts`が`void.config.ts`に渡す
+- `test/no-private-values.test.ts`が、gitの追跡するファイルを調べる。自分のドメインのように形で分からない値は、`.private-values`（gitignore済み）に1行に1つ書くと一緒に調べる。書かなければ、形で分かる値しか見つからない。issueとPRの本文は、どの試験も見ない。持ち主の名前を残すのは、`scripts/private-values.ts`の`KEPT`に書いた行だけである
+- CIでは、同じ一覧をsecretの`PRIVATE_VALUES`から読む。variableには置かない。variableの値は、Actionsのログにそのまま出る。forkからのPRではsecretが空になり、CIは警告を出して、形で分かる値だけを調べる
+
+## 弱点の書き方
+
+弱点、設計の限界、外から攻撃できないものは、普通のissueに書く。外の人が今すぐ悪用でき、まだ直っていないものだけ、`SECURITY.ja.md`の非公開の報告で扱う。直した後に、経緯と手口を公開する。
+
+## 変えない名前
+
+- `AGENT_CLOUD_SECRET`、鍵を作る文字列、退避の中のファイル名は変えない。変えると、保存した鍵と退避を戻せない（`test/config.test.ts`）。`agent-cloud`は、このプロジェクトの最初の名前である
+- `void.lock.json`は導入ごとの記録である。PRに入れない
+
+## 導入の台本
+
+導入は`bun run setup`、消し方は`bun run teardown`、外からの確認は`bun run check`で行う。setupとteardownは、実際のCloudflareのアカウントを書き換える。試すときは、使っている導入と別の名前を`--name`で付ける。
+
+## 認証の情報
+
+- 決まりは`docs/03-credentials.md`にある。預かるのは、ClaudeのAPIキーかsetup-tokenを1つと、GitHubのトークンをownerごとに1つ。使う人が自分の環境に自分のものを置く前提で、他人のものは預からない
+- 値を画面、API、ログ、退避、gitの設定、リモートURLに出さない。コンテナの中で本人がログインしたClaude.aiの情報（`.credentials.json`）は退避しない。Claude Codeに元からあるログインの方法は塞がない
+- GitHubのトークンとClaudeの鍵の値はコンテナに入れない。コンテナには目印だけを置き、GitHubとAnthropicへのHTTPSはWorkerが受けて値を付ける（`lib/egress.ts`、`lib/egress-intercept.ts`、docs/03の「コンテナの外に置く」）。値が入っていないことは`scripts/secret-reach-check.sh`で見る
+- Claudeの値を付ける道は`lib/egress.ts`の`CLAUDE_ROUTES`の完全一致だけで、足すときは理由をdocs/03の「Claudeの値を付ける道」に書く
+- 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`と`startT3`だけにする
+
+## コンテナと上限
+
+- `getSandbox`を呼ぶのは`lib/container.ts`だけにする。省いた設定が既定値で上書きされるため
+- repoを開くのはDurable Objectだけで、画面からは`openRepo`（repoJob）、APIのrunからはalarmの中の`deliver`、No projectの会話からはalarmの中の`advanceLink`が開く。どれもalarmの中で順に動き、同時にcloneしない
+- 止める条件（15分、6時間、月40時間、1台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す
+- alarm、タイマー、再試行、ループ、SQLを足すか変えたら、`CONTRIBUTING.ja.md`の「課金が止まらなくなる書き方」を確かめる
+- コンテナの歯止め（既定のブランチへのpush、force push、マージ、トークンの表示などを止める）はコマンドを見るだけで、回り道がある。値は読めなくても、中継を通してトークンの権限で操作できる。文書とREADMEでそう書き、GitHubのブランチの保護と、repoを絞ったfine-grainedのトークンを勧める
+
+## APIのrunとMCP
+
+- APIのrun（`POST /api/runs`）の決まりは`lib/runs.ts`、流れと止める条件は`docs/04-runs-api.md`にある。t3のスレッドを起こすのと続きを送るのはCLI、読むのは読むだけのトークンのMCP、止めるのはclaudeのプロセスにTERM。t3のMCPのトークンはfull-accessのスレッドを操作できない
+- 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
+- コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
+
+## No projectの会話からrepoを選ぶ
+
+- 流れ、つなぎの控え、t3の画面に足すスクリプト（`client/chat.js`）は`docs/08-project-link.md`にある。つなぎは`lib/links.ts`、コンテナの道具は`container/projects.mjs`にある
+- t3の版を上げるときは`scripts/project-link-check.sh`と`scripts/chat-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
+
+## 文と文書
+
+- 画面とエラーの文は`lib/messages.ts`に英語と日本語の組で足す。Durable Objectとlibは文でなく`msg(code)`を返し、文にするのはroutesと画面だけ。`code`はAPIの一部なので変えない。Yonabeがコンテナの中に出す文、Yonabeがissueに書くコメント、Claudeへの依頼の文は英語だけにする（`test/messages.test.ts`）
+- README、SECURITY、CONTRIBUTINGは英語と日本語の組で置く。片方を直したら、もう片方も同じ中身に直す
+- このrepoのissueとPRは、持ち主の側では日本語で書く。外の人のissueとPRは、英語でも日本語でもよい
+
+## 確かめ方
+
+- PRを出す前に`CONTRIBUTING.ja.md`のコマンドを流す
+- 画面の確認は`.claude/skills/verify-yonabe`を使う。終わったら必ずコンテナを止め、`scripts/cf-instance.sh`で、同じ`started_at`の行が`failed`か`stopped`に変わったことを見る

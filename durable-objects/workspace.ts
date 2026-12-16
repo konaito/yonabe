@@ -27,12 +27,14 @@ import {
   fetchRepoInfo,
   findPull,
   GitHubError,
+  listRepoClues,
   listRepos,
   updatePullBody,
   type GitHubKind,
   type GitHubUser,
   type PullInfo,
   type Repo,
+  type RepoClue,
 } from "../lib/github";
 import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
 import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
@@ -53,6 +55,37 @@ import {
   type StopReason,
   type Usage,
 } from "../lib/limits";
+import {
+  actionable,
+  CLUES_MS,
+  defersSave,
+  handover,
+  hiddenThreads,
+  isScratchThread,
+  joinSessions,
+  KEEP_LINKS,
+  lastPosition,
+  MAX_TRIES,
+  modelOf,
+  needsStop,
+  newLink,
+  parseStarts,
+  pastSessions,
+  POLL_MS,
+  projectLinks,
+  scratchProjects,
+  overdue,
+  SOURCE_WAIT_MS,
+  sourceVerdict,
+  TARGET_STOP_MS,
+  threadPathOf,
+  utterances,
+  type ArchiveResult,
+  type LinkState,
+  type LinkView,
+  type Start,
+  type StoredLink,
+} from "../lib/links";
 import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
@@ -114,6 +147,8 @@ type Session = {
   tries: number;
   /** API の run が起こし、人が起動も repo を開く操作もしていない */
   apiOnly?: boolean;
+  /** 候補の道具が使う repo の一覧を、最後に GitHub から読み始めた時刻 */
+  cluesAt?: number;
 };
 /** kind が無いのは、setup-token を受ける前に保存した API キー */
 type StoredKey = { box: string; savedAt: number; kind?: ClaudeKind };
@@ -137,6 +172,7 @@ const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
 /** ログに出す英語の文 */
 const message = (e: unknown) => redact(e instanceof Error ? e.message : String(e)).slice(0, 500);
 const CLAUDE_PURPOSE = { "api-key": "anthropic-api-key", "setup-token": "claude-setup-token" } as const;
+const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
@@ -304,6 +340,7 @@ class WorkspaceObject extends DurableObject<Env> {
   private async githubChanged() {
     await this.kv.put("githubRev", crypto.randomUUID());
     if ((await this.session())?.phase !== "running") return;
+    this.ctx.waitUntil(this.writeClues());
     try {
       await this.applyGitHub();
     } catch (e) {
@@ -440,6 +477,343 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.note("repo-failed", { repo: job.name, error: message(e) });
     }
     return true;
+  }
+
+  // ---- No project の会話から始めた repo の会話（lib/links.ts、docs/08）
+  //
+  // 1件は link:<id>。スレッドごとの id の並び（linkBy:<threadId>、新しい順）、全部の id の並び（linkIds、新しい順）、
+  // 始めている途中の id（linkActive）を別に持つ。頼みを拾うのは画面の問い合わせと1分ごとの見回り、
+  // clone とスレッドを起こすのは alarm だけ。新しい alarm の周期は足さない
+
+  private getLink(id: string) {
+    return this.kv.get<StoredLink>(`link:${id}`);
+  }
+  private async allLinks(): Promise<StoredLink[]> {
+    return [...(await this.kv.list<StoredLink>({ prefix: "link:" })).values()];
+  }
+  private async activeLinks(): Promise<StoredLink[]> {
+    const ids = (await this.kv.get<string[]>("linkActive")) ?? [];
+    const m = ids.length ? await this.kv.get<StoredLink>(ids.map((id) => `link:${id}`)) : new Map<string, StoredLink>();
+    return [...m.values()].filter((l) => l.state === "starting");
+  }
+  /** only を渡すと、その状態のときだけ書く。始めている間に本人が戻したものを、後から上書きしないため。書けなければ null */
+  private async patchLink(id: string, p: Partial<StoredLink>, only?: LinkState): Promise<StoredLink | null> {
+    const l = await this.getLink(id);
+    if (!l || (only && l.state !== only)) return null;
+    const next = { ...l, ...p };
+    await this.kv.put(`link:${id}`, next);
+    if (next.state !== "starting") await this.kv.put("linkActive", ((await this.kv.get<string[]>("linkActive")) ?? []).filter((x) => x !== id));
+    return next;
+  }
+  private async failLink(id: string, error: Text) {
+    if (await this.patchLink(id, { state: "failed", step: "done", error }, "starting")) await this.note("link-failed", { link: id, error: typeof error === "string" ? error : error.code });
+  }
+
+  /** t3 の MCP を読む。トークンが断られたら、作り直して1回だけやり直す */
+  private async withMcp<T>(read: (token: string) => Promise<T>): Promise<T> {
+    try {
+      return await read(await this.mcpToken());
+    } catch (e) {
+      if (!(e instanceof container.McpAuthError)) throw e;
+      await this.kv.delete("mcpToken");
+      return read(await this.mcpToken());
+    }
+  }
+
+  private async ingestStarts(raw: unknown) {
+    for (const s of parseStarts(raw)) {
+      try {
+        await this.createLink(s);
+      } catch (e) {
+        await this.note("link-refused", { repo: s.repo, thread: s.thread, error: message(e) });
+      }
+    }
+  }
+
+  /** 頼みを控えにする。No project の会話からのものだけを受け、同じ会話で始めている途中のものがあれば捨てる */
+  private async createLink(s: Start) {
+    const [head, projects] = await Promise.all([
+      this.withMcp((t) => container.readHead(t, s.thread)),
+      this.withMcp((t) => container.mcpTool(t, "t3_project_list", { limit: 500 })) as Promise<{ projects?: { id: string; workspaceRoot?: string }[] }>,
+    ]);
+    const path = threadPathOf(head);
+    if (!path || !isScratchThread(head, scratchProjects(projects.projects ?? []))) return void (await this.note("link-refused", { repo: s.repo, thread: s.thread, error: "not a conversation without a project" }));
+    if ((await this.activeLinks()).some((l) => l.source.threadId === s.thread)) return;
+    const l = newLink(s, { threadId: s.thread, path }, Date.now());
+    const ids = [l.id, ...((await this.kv.get<string[]>("linkIds")) ?? [])];
+    const by = (await this.kv.get<string[]>(`linkBy:${s.thread}`)) ?? [];
+    await this.kv.put({
+      [`link:${l.id}`]: l,
+      [`linkBy:${s.thread}`]: [l.id, ...by].slice(0, 50),
+      linkIds: ids.slice(0, KEEP_LINKS),
+      linkActive: [...((await this.kv.get<string[]>("linkActive")) ?? []), l.id],
+    });
+    for (const id of ids.slice(KEEP_LINKS)) await this.forgetLink(id);
+    await this.note("link-starting", { link: l.id, repo: l.repo });
+    await this.patch({ apiOnly: false });
+    await this.kv.setAlarm(Date.now());
+  }
+  private async forgetLink(id: string) {
+    const l = await this.getLink(id);
+    await this.kv.delete(`link:${id}`);
+    for (const t of [l?.source.threadId, l?.target?.threadId]) {
+      if (!t) continue;
+      const left = ((await this.kv.get<string[]>(`linkBy:${t}`)) ?? []).filter((x) => x !== id);
+      if (left.length) await this.kv.put(`linkBy:${t}`, left);
+      else await this.kv.delete(`linkBy:${t}`);
+    }
+  }
+
+  /** 画面の問い合わせのたびに呼ぶ。頼みを拾い、元の会話のターンが終わっていれば alarm を早める。止まったコンテナは起こさない */
+  private polledAt = 0;
+  private async pollStarts() {
+    if (Date.now() - this.polledAt < POLL_MS || (await this.session())?.phase !== "running") return;
+    this.polledAt = Date.now();
+    try {
+      if (!(await container.running())) return;
+      await this.ingestStarts(await container.takeProjectStarts());
+      const waiting = (await this.activeLinks()).filter((l) => l.step === "wait");
+      for (const l of waiting) {
+        if (sourceVerdict(await this.withMcp((t) => container.readHead(t, l.source.threadId))) === "running") continue;
+        await this.kv.setAlarm(Date.now());
+        break;
+      }
+    } catch (e) {
+      console.error(`links: ${message(e)}`);
+    }
+  }
+
+  /** alarm ごとに1回。始めている途中のものがあれば true */
+  private async linkTick(): Promise<boolean> {
+    const active = await this.activeLinks();
+    for (const l of active) {
+      try {
+        await this.advanceLink(l.id);
+      } catch (e) {
+        await this.note("link-step-failed", { link: l.id, error: message(e) });
+        const cur = await this.getLink(l.id);
+        if (cur?.step === "open" || (cur?.step === "wait" && overdue(cur, Date.now()))) await this.failLink(l.id, textOf(e));
+        else if (cur?.step === "launch") {
+          // t3 がはっきり断ったものは、やり直しても同じなので止める（startRun と同じ）
+          const f = startFailure(message(e), Date.now());
+          if (!f.retry || cur.launches >= MAX_TRIES) await this.failLink(l.id, f.error.message);
+        }
+      }
+    }
+    return active.length > 0;
+  }
+
+  private async advanceLink(id: string) {
+    let l = (await this.getLink(id)) ?? null;
+    if (l?.state !== "starting") return;
+    if (l.step === "open") {
+      if (l.opens >= MAX_TRIES) return this.failLink(id, msg("repo_open_interrupted"));
+      l = await this.patchLink(id, { opens: l.opens + 1 }, "starting");
+      if (!l) return;
+      const t = tokenFor(await this.tokens(), l.repo);
+      if (!t) return this.failLink(id, msg("github_token_missing", { owner: l.repo.split("/")[0] }));
+      const took = { infoMs: Date.now(), openMs: 0, waitMs: 0 };
+      const info = await fetchRepoInfo(await this.unseal(t), l.repo);
+      took.openMs = Date.now();
+      took.infoMs = took.openMs - took.infoMs;
+      const opened = await container.openRepo(info.name);
+      took.openMs = Date.now() - took.openMs;
+      this.took.set(id, took);
+      l = await this.patchLink(id, { repo: info.name, base: info.defaultBranch, repoPath: opened.path, step: "wait" }, "starting");
+    }
+    if (l?.step === "wait") {
+      const t0 = Date.now();
+      if (!(await this.sourceEnded(l))) return;
+      const took = this.took.get(id);
+      if (took) took.waitMs = Date.now() - t0;
+      l = await this.patchLink(id, { step: "launch" }, "starting");
+    }
+    if (l?.step !== "launch") return;
+    if (l.launches >= MAX_TRIES) return this.failLink(id, msg("link_start_interrupted"));
+    const launch = this.launchLink(l);
+    this.launching.set(id, launch);
+    try {
+      await launch;
+    } finally {
+      this.launching.delete(id);
+    }
+  }
+
+  private async sourceEnded(l: StoredLink): Promise<boolean> {
+    for (const until = Date.now() + SOURCE_WAIT_MS; ; await sleep(400)) {
+      const v = sourceVerdict(await this.withMcp((t) => container.readHead(t, l.source.threadId)));
+      if (v === "ended") return true;
+      if (v === "stopped") await this.failLink(l.id, msg("link_source_stopped"));
+      else if (overdue(l, Date.now())) await this.failLink(l.id, msg("link_source_running"));
+      if ((await this.getLink(l.id))?.state !== "starting" || Date.now() > until) return false;
+    }
+  }
+
+  /** スレッドを起こしている途中のもの。「戻す」は、終わるのを待ってから止める */
+  private launching = new Map<string, Promise<void>>();
+  /** link-ready の記録に添える内訳 */
+  private took = new Map<string, { infoMs: number; openMs: number; waitMs: number }>();
+  private async launchLink(before: StoredLink) {
+    const t0 = Date.now();
+    const l = await this.patchLink(before.id, { launches: before.launches + 1 }, "starting");
+    if (!l?.repoPath) return;
+    const { thread: head, items } = await this.withMcp((t) => container.readMessages(t, l.source.threadId));
+    const upTo = lastPosition(items);
+    const title = head.title?.trim() || l.repo;
+    let startedAt = Date.now();
+    let threadId = l.launches > 1 ? await this.findLaunched(l, title) : null;
+    if (!threadId) {
+      const past = pastSessions(await this.sessionList(), l.repo, [l.source.threadId]);
+      if (!(await this.patchLink(l.id, { upTo }, "starting"))) return;
+      startedAt = Date.now();
+      const started = await container.startThread({
+        path: l.repoPath,
+        base: `origin/${l.base}`,
+        branch: l.branch,
+        title,
+        model: modelFor(modelOf(head), await this.kv.get<string>("defaultModel")),
+        message: handover(l, utterances(items, upTo), past, head.worktreePath ?? null),
+        key: l.id,
+      });
+      threadId = started.threadId;
+    }
+    const at = threadId;
+    const startMs = Date.now() - startedAt;
+    // 先に保存する。この後で切れても、同じ控えのスレッドをもう1つ作らない
+    const fallback = l.source.path.replace(/[^/]+$/, encodeURIComponent(at));
+    await this.patchLink(l.id, { target: { threadId: at, path: fallback } });
+    await this.kv.put(`linkBy:${at}`, [l.id]);
+    const path = await this.withMcp((t) => container.readHead(t, at)).then(threadPathOf, () => null);
+    const ready = await this.patchLink(l.id, { target: { threadId: at, path: path ?? fallback }, state: "ready", step: "done", readyAt: Date.now() }, "starting");
+    if (!ready) return void (await container.stopThread(at));
+    await this.note("link-ready", { link: l.id, repo: l.repo, ...this.took.get(l.id), startMs, ms: Date.now() - t0 });
+    this.took.delete(l.id);
+    this.ctx.waitUntil(this.writeLinks());
+  }
+
+  /** 前の試みが途中で切れていたら、そのスレッドを使う。題は元の会話と同じなので、控えが決めたブランチの名前で見分ける */
+  private async findLaunched(l: StoredLink, title: string): Promise<string | null> {
+    const found = (await this.withMcp((t) => container.mcpTool(t, "t3_thread_list", { allProjects: true, titleContains: title, limit: 30 }))) as { threads?: { threadId: string }[] };
+    for (const x of found.threads ?? []) if (x.threadId !== l.source.threadId && (await this.withMcp((t) => container.readHead(t, x.threadId))).branch === l.branch) return x.threadId;
+    return null;
+  }
+
+  /** GET /yonabe/api/links?thread= の中身 */
+  async linkOf(thread: string): Promise<LinkView<StoredLink>> {
+    await this.pollStarts();
+    const id = ((await this.kv.get<string[]>(`linkBy:${thread}`)) ?? [])[0];
+    const link = id ? await this.getLink(id) : undefined;
+    if (!link) return { link: null, role: null };
+    if (link.source.threadId === thread) return { link, role: "source" };
+    if ((await this.session())?.phase !== "running" || !(await container.running())) return { link, role: "target", after: null };
+    try {
+      const [from, head, sess] = await Promise.all([
+        this.withMcp((t) => container.readMessages(t, link.source.threadId)),
+        this.withMcp((t) => container.readHead(t, thread)),
+        this.kv.get<HistoryEntry>(`sess:${thread}`),
+      ]);
+      const branch = head.branch ?? link.branch;
+      // worktree がまだ無ければ何も残らない。git で確かめられないときは、残るものを隠さないよう、ブランチの名前を出す
+      const unknown = { kept: true, changes: false };
+      const left = !head.worktreePath ? { kept: false, changes: false } : link.base ? await container.worktreeLeft(head.worktreePath, branch, link.base).catch(() => unknown) : unknown;
+      const pr = sess?.pr ? { number: sess.pr.number, url: sess.pr.url } : null;
+      return { link, role: "target", previous: utterances(from.items, link.upTo), after: { turns: head.runCount ?? 0, branch: left.kept || pr ? branch : null, pr, changes: left.changes } };
+    } catch (e) {
+      console.error(`links: ${message(e)}`);
+      return { link, role: "target", after: null };
+    }
+  }
+  async link(id: string) {
+    return (await this.getLink(id)) ?? null;
+  }
+  async hiddenThreads() {
+    return hiddenThreads(await this.sessionList(), await this.allLinks());
+  }
+
+  /**
+   * 元の会話に戻す。本人の「戻す」（POST /yonabe/api/links/revert と /yonabe/links/<id>）だけが呼ぶ。
+   * 先に控えを戻した形にしてから、対象の会話を止めてアーカイブする。止められない、アーカイブできないときも戻した形は変えず、
+   * 結果を控えに残す。もう一度呼ぶと、できていないところだけをやり直す
+   */
+  async revertLink(id: string): Promise<{ ok: true; path: string } | { ok: false; error: Text }> {
+    const l = await this.getLink(id);
+    if (!l) return { ok: false, error: msg("link_not_found") };
+    if (l.state !== "reverted") {
+      await this.patchLink(id, { state: "reverted", step: "done" });
+      await this.note("link-reverted", { link: id, repo: l.repo });
+    }
+    const running = this.retiring.get(id) ?? this.retireTarget(id).finally(() => this.retiring.delete(id));
+    this.retiring.set(id, running);
+    await running;
+    return { ok: true, path: l.source.path };
+  }
+  private retiring = new Map<string, Promise<void>>();
+  private async retireTarget(id: string) {
+    await Promise.race([this.launching.get(id)?.catch(() => {}), sleep(this.launching.has(id) ? 60_000 : 0)]);
+    const l = await this.getLink(id);
+    if (!l?.target || l.archive?.ok) return void (await this.writeLinks());
+    const threadId = l.target.threadId;
+    let archive: ArchiveResult;
+    try {
+      await this.stopTarget(threadId);
+      const access = await this.access();
+      if (!access) throw new AppError(msg("not_running"));
+      await container.archiveThread(access.bearer, threadId, `yonabe:revert:${id}`);
+      archive = { ok: true, at: Date.now() };
+    } catch (e) {
+      archive = { ok: false, at: Date.now(), reason: textOf(e) };
+      await this.note("link-archive-failed", { link: id, error: message(e) });
+    }
+    await this.patchLink(id, { archive });
+    if (archive.ok) await this.pruneReverted(threadId).catch((e) => this.note("worktree-prune-failed", { error: message(e) }));
+    await this.writeLinks();
+  }
+  /** 止まったのを見てから戻る。続けて並んでいたターンが始まったときも、時間の上限まで止める */
+  private async stopTarget(threadId: string) {
+    if ((await this.session())?.phase !== "running" || !(await container.running())) throw new AppError(msg("not_running"));
+    for (const until = Date.now() + TARGET_STOP_MS; needsStop(await this.withMcp((t) => container.readHead(t, threadId))); ) {
+      if (Date.now() > until) throw new AppError(msg("link_target_running"));
+      await container.stopThread(threadId);
+    }
+  }
+  /** 変更があるもの、push していないもの、PR が開いているものは残す（pruneWorktrees と同じ） */
+  private async pruneReverted(threadId: string) {
+    const sess = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
+    const path = sess?.worktreePath ?? (await this.withMcp((t) => container.readHead(t, threadId))).worktreePath;
+    if (!path || sess?.pr?.state === "open") return;
+    const r = await container.pruneWorktree(path);
+    if (!r.removed) return;
+    if (sess) await this.putSession({ ...sess, worktreeRemoved: true });
+    await this.note("worktree-pruned", { thread: threadId });
+  }
+
+  /** 候補の道具が読むファイル。書けなくても、ほかの動きは止めない */
+  private async writeLinks() {
+    if ((await this.session())?.phase !== "running") return;
+    try {
+      await container.putProjectFile("project-links.json", projectLinks(await this.sessionList(), await this.allLinks()));
+    } catch (e) {
+      await this.note("project-file-failed", { error: message(e) });
+    }
+  }
+  private async writeClues() {
+    await this.patch({ cluesAt: Date.now() });
+    const repos = new Map<string, RepoClue>();
+    let incomplete = false;
+    for (const t of await this.tokens()) {
+      try {
+        for (const r of await listRepoClues(await this.unseal(t), t.owner, t.user.login)) repos.set(r.name.toLowerCase(), r);
+      } catch (e) {
+        incomplete = true;
+        await this.note("project-clues-failed", { owner: t.owner, error: message(e) });
+      }
+    }
+    if ((await this.session())?.phase !== "running") return;
+    try {
+      await container.putProjectFile("projects.json", { at: Date.now(), incomplete, repos: [...repos.values()] });
+    } catch (e) {
+      await this.note("project-file-failed", { error: message(e) });
+    }
   }
 
   // ---- repo ごとの環境変数
@@ -1401,11 +1775,12 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /** 画面の一覧。コンテナが止まっていても開く */
   async history(q: HistoryQuery) {
-    return this.viewSessions(q, PERSON_SCOPE);
+    const links = await this.allLinks();
+    return this.viewSessions(q, PERSON_SCOPE, (list) => joinSessions(list, links));
   }
-  private async viewSessions(q: HistoryQuery, scope: TokenScope) {
+  private async viewSessions(q: HistoryQuery, scope: TokenScope, view = (list: HistoryEntry[]) => list) {
     await this.refreshPrs().catch((e) => console.error(`pr refresh: ${message(e)}`));
-    return sessionsView(await this.sessionList(), q, scope);
+    return sessionsView(view(await this.sessionList()), q, scope);
   }
 
   /** MCP の list_sessions。その API トークンの範囲の中だけを返す。コンテナを起こさない */
@@ -1558,6 +1933,8 @@ class WorkspaceObject extends DurableObject<Env> {
     if ((await this.kv.get<string>("githubRev")) !== githubRev) await this.githubChanged();
     if ((await this.kv.get<string>("mcpRev")) !== mcpRev) await this.applyMcp();
     if ((await this.kv.get<number>("envRev")) !== envRev) await this.writeAllEnv();
+    // 候補の道具のファイル。repo が多いと数秒かかるので、起動は待たせない
+    this.ctx.waitUntil(Promise.all([this.writeLinks(), this.writeClues()]));
     // 起動を待っていた run があれば、1分待たずに始める（起動ごとに1回だけ）
     this.startedRun = true;
     await this.next();
@@ -1613,7 +1990,7 @@ class WorkspaceObject extends DurableObject<Env> {
     // run を始めた alarm の後だけ、すぐ次を予約する。始められなかったときに即時の予約を繰り返さないため
     const started = this.startedRun;
     this.startedRun = false;
-    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.canStartRun()));
+    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.canStartRun())) || (await this.activeLinks()).some(actionable);
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
@@ -1642,6 +2019,9 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     // 開いた直後は、ターンが無くても止める時刻を延ばす
     if (await this.runRepoJob()) s = { ...s, lastTurnAt: Date.now() };
+    // No project の会話から頼まれた repo で始める
+    if (await this.linkTick()) s = { ...s, lastTurnAt: Date.now() };
+    if (Date.now() - (s.cluesAt ?? 0) > CLUES_MS) this.ctx.waitUntil(Promise.all([this.writeLinks(), this.writeClues()]));
     // run が動いている間は、ターンが動いているのと同じに扱う（質問の答えを待つ間や、やり直しの間隔の間も止めない）
     if (await this.runTick()) s = { ...s, lastTurnAt: Date.now() };
     // 履歴の控え。止まっても一覧が開くよう、動いている間に写す。失敗しても投げない
@@ -1652,6 +2032,8 @@ class WorkspaceObject extends DurableObject<Env> {
       const t = await container.turns(true);
       turnActive = t.active > 0;
       await this.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
+      // 画面のスクリプトが動いていないときは、ここで拾って次の alarm で始める
+      await this.ingestStarts(t.projectStarts);
     } catch (e) {
       // 確かめられないときは延ばさない
       console.error(`turns: ${message(e)}`);
@@ -1660,7 +2042,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const lastTurnAt = turnActive ? now : s.lastTurnAt;
     // ターンが終わった直後と、長いターンの途中に、動かしたまま保存する
     let savedAt = s.savedAt;
-    if ((s.turnActive && !turnActive) || (turnActive && now - s.savedAt >= CHECKPOINT_MS)) {
+    const deferred = defersSave(await this.activeLinks());
+    if (!deferred && ((s.turnActive && !turnActive) || (turnActive && now - s.savedAt >= CHECKPOINT_MS))) {
       try {
         await this.saveTo(true);
       } catch (e) {
@@ -1669,7 +2052,8 @@ class WorkspaceObject extends DurableObject<Env> {
       }
       savedAt = now;
     }
-    await this.patch({ turnActive, lastTurnAt, savedAt, tries: 0 });
+    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う
+    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, tries: 0 });
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: usedMs(await this.kv.get<Usage>("usage"), now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();
@@ -1737,6 +2121,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const job = await this.kv.get<RepoJob>("repoJob");
     if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
     await this.failActiveRuns(reason);
+    for (const l of await this.activeLinks()) await this.failLink(l.id, msg("link_stopped"));
     await this.note("stopped", { reason, ranMs });
     // 見回りを1回だけ予約する（alarm() の最後の枝。そこでは次を予約しない）
     await this.kv.setAlarm(now + 2 * TICK_MS);

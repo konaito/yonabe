@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "setup": "bun scripts/setup.ts",
     "check": "bun scripts/check-access.ts",
     "teardown": "bun scripts/teardown.ts",
