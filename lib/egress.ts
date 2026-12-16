@@ -28,6 +28,13 @@ const GITHUB_PLACEHOLDER = /^yonabe-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0
 export const claudePlaceholderEnv = (a: ClaudeAuth | null): Record<string, string> =>
   !a ? {} : a.kind === "setup-token" ? { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] } : { ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] };
 
+/**
+ * 値を預けたときに t3 を起こす exec に渡す環境変数。目印と、目印で呼ぶと Worker が断る要求を Claude Code に送らせない設定。
+ * 断る道の機能はもともと動かないので、止めても使える機能は変わらない。/login した人には渡さない（docs/03）
+ */
+export const claudeLaunchEnv = (a: ClaudeAuth | null): Record<string, string> =>
+  !a ? {} : { ...claudePlaceholderEnv(a), DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
+
 // 預かった Claude の値を付ける method と道。ここに無い道で目印を使う要求は断り、コンテナのコマンドが預かった値で
 // 推論のほかの API（claude.ai のコネクタの一覧、ファイル、組織の管理など）に届かないようにする。
 // 下の2つの GET は、組織の管理者が Claude Code にかける制限を配る
@@ -38,6 +45,16 @@ const CLAUDE_ROUTES = new Set([
   "GET /api/claude_code/settings",
   "GET /api/claude_code/policy_limits",
 ]);
+/**
+ * Claude Code 2.1.347 が目印を付けて起動のたびに呼び、claudeLaunchEnv の設定では止まらない道。断った記録をログに出さない。
+ * 設定で止める道（claudeLaunchEnv）とここに無い道は今までどおり出し、設定が届かなくなったときと、新しい版が呼び始めた道に気づけるようにする（docs/03）
+ */
+const QUIET_REFUSALS = new Set(["GET /api/claude_cli/bootstrap", "GET /api/claude_code_penguin_mode"]);
+const quietRefusal = (req: Request) => {
+  const url = new URL(req.url);
+  if (url.protocol !== "https:" || url.hostname !== "api.anthropic.com" || url.port) return false;
+  return QUIET_REFUSALS.has(`${req.method} ${url.pathname}`);
+};
 /**
  * Messages API から MCP につなぐ機能は、mcp-client- の beta の header が無いと使えない。受け付ける beta は認証の種類で変わり、
  * setup-token では確かめられないので、mcp- で始まるものは全部断る。Claude Code 2.1.347 は推論の要求にどれも付けない（docs/03）
@@ -179,7 +196,7 @@ export async function relay(req: Request, secrets: () => Promise<EgressSecrets>)
   const next = authorize(read, await secrets());
   if (next instanceof Response) {
     const url = new URL(req.url);
-    console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
+    if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
     return next;
   }
   return fetch(next, { redirect: "manual" });
