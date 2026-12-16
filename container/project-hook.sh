@@ -12,6 +12,7 @@ case "$(pwd -P)" in /home/node/.t3/scratch/?*) ;; *) exit 0 ;; esac
 . /opt/agent-cloud/agent-context.sh
 agent_context
 [ -z "$RUN_FILE" ] || exit 0
+case "$AGENT_KIND" in codex|agy) exit 0 ;; esac
 if [ "${1:-}" = prompt ]; then
   YONABE_THREAD="$AGENT_THREAD" timeout 5 node /opt/agent-cloud/projects.mjs back 2>/dev/null
   exit 0

@@ -68,8 +68,9 @@ git clone -q https://github.com/test-owner/test-repo /home/node/work/test-owner/
 cd /home/node/work/test-owner/test-repo && git checkout -q -b yonabe/issue-12-abcd && echo a > a.txt && git add a.txt && git commit -qm a
 git remote add other https://github.com/someone/else
 git clone -q https://github.com/someone/else /home/node/work/someone/else
-# 偽の claude。名前が claude の実行ファイルの下で動かす（agent-context.sh は祖先の comm を見る）
-cp /bin/dash /home/node/bin/claude" >/dev/null
+# 偽の claude、codex、agy。その名前の実行ファイルの下で動かす（agent-context.sh は祖先の comm を見る）。
+# codex-linux-sandbox は comm が15文字で切れる（codex-linux-san）
+for n in claude codex codex-linux-sandbox agy antigravity; do cp /bin/dash /home/node/bin/\$n; done" >/dev/null
 W=/home/node/work/test-owner/test-repo
 want "origin/HEAD は develop（既定のブランチ）" 0 "origin/develop" "git -C $W symbolic-ref --short refs/remotes/origin/HEAD"
 
@@ -89,6 +90,25 @@ echo "## pre-push: 祖先の claude で見分ける（環境変数を消して�
 as_human
 want "env -u CLAUDECODE -u T3CODE_THREAD_ID でも、祖先の claude で main への push は止まる" 1 "Pushes to main are blocked" \
   "cd $W && /home/node/bin/claude -c 'env -u CLAUDECODE -u T3CODE_THREAD_ID git push origin HEAD:main; r=\$?; exit \$r'"
+
+echo "## pre-push: 祖先の Codex と Antigravity CLI で見分ける（t3 は CLAUDECODE も T3CODE_THREAD_ID も渡さない）"
+as_human
+for n in codex codex-linux-sandbox agy antigravity; do
+  want "$n の下の main への push は止まる" 1 "Pushes to main are blocked" \
+    "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/$n -c 'git push origin HEAD:main; r=\$?; exit \$r'"
+done
+want "codex の下の既定のブランチ（develop）への push は止まる" 1 "Pushes to develop are blocked" \
+  "cd $W && /home/node/bin/codex -c 'git push origin HEAD:develop; r=\$?; exit \$r'"
+want "agy の下のブランチの削除は止まる" 1 "Pushes that delete a remote ref are blocked" \
+  "cd $W && /home/node/bin/agy -c 'git push origin --delete old; r=\$?; exit \$r'"
+want "codex の下の force push は止まる" 1 "Pushes that are not a fast-forward" \
+  "cd $W && git commit -q --amend -m a2c && /home/node/bin/codex -c 'git push -f origin yonabe/issue-12-abcd; r=\$?; exit \$r'"
+want "agy の下の force push は止まる" 1 "Pushes that are not a fast-forward" \
+  "cd $W && /home/node/bin/agy -c 'git push origin +yonabe/issue-12-abcd; r=\$?; exit \$r'"
+want "引数の中の codex と agy には当てない（本人の push は通る）" 0 "" \
+  "cd $W && printf 'require(\"child_process\").execSync(\"git push -q origin HEAD:develop\",{stdio:\"inherit\"})' > /tmp/run.js && node /tmp/run.js /usr/local/bin/codex agy && sh -c 'git push -q origin HEAD:develop' codex"
+# 上の force push の試験で書き換えた作業ブランチを、本人の force push で元に戻す
+ex "cd $W && git push -q -f origin yonabe/issue-12-abcd" >/dev/null
 
 echo "## pre-push: 本人のボタン（CLAUDECODE も祖先の claude も無い）"
 as_human
@@ -147,6 +167,14 @@ want "gh pr create は通る" 0 "FAKE-GH pr create" "cd $W && gh pr create --tit
 want "gh pr view は通る" 0 "FAKE-GH pr view 3" "cd $W && gh pr view 3"
 want "祖先の claude だけでも見分ける（gh pr merge は止まる）" 2 "Merging pull requests is blocked" \
   "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/claude -c 'env -u CLAUDECODE -u T3CODE_THREAD_ID gh pr merge 3; r=\$?; exit \$r'"
+want "codex の下の gh pr merge は止まる" 2 "Merging pull requests is blocked" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/codex -c 'gh pr merge 3; r=\$?; exit \$r'"
+want "agy の下の gh pr merge は止まる" 2 "Merging pull requests is blocked" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/agy -c 'gh pr merge 3; r=\$?; exit \$r'"
+want "codex の下の gh auth token は止まる" 2 "gh auth token is blocked" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/codex -c 'gh auth token; r=\$?; exit \$r'"
+want "agy の下の gh auth token は止まる" 2 "gh auth token is blocked" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/antigravity -c 'gh auth token; r=\$?; exit \$r'"
 as_human
 want "run: 別の repo の clone の中の gh pr create は止まる" 2 "This run may write only to test-owner/test-repo" \
   "cd /home/node/work/someone/else && T3CODE_THREAD_ID=mcp:run-1 /home/node/bin/claude -c 'gh pr create --title x --body y; r=\$?; exit \$r'"
@@ -161,6 +189,19 @@ want "run: ラベルなしの gh issue create は通る" 0 "FAKE-GH issue create
 want "画面のスレッドの gh issue create --label は通る" 0 "FAKE-GH issue create" \
   "cd $W && T3CODE_THREAD_ID=mcp:ui-1 /home/node/bin/claude -c 'gh issue create --title x --body y --label bug; r=\$?; exit \$r'"
 want "本人（CLAUDECODE なし）の gh pr merge は通る" 0 "FAKE-GH pr merge 3" "cd $W && gh pr merge 3"
+
+echo "## Claude Code 専用の道具は、Codex と Antigravity CLI からは使わせない（スレッドの id が分からず、別の会話に当たるため）"
+as_human
+want "codex の下の yonabe-project は断る" 2 "only for Claude Code" \
+  "cd /home/node && /home/node/bin/codex -c 'yonabe-project start octo/app --reason x; r=\$?; exit \$r'"
+want "agy の下の yonabe-env need は断り、知らせを書かない" 2 "only for Claude Code" \
+  "cd $W && /home/node/bin/agy -c 'yonabe-env need FOO; r=\$?; ls /tmp/agent-cloud/env-need 2>/dev/null | grep -q json && exit 9; exit \$r'"
+want "codex の下の yonabe-env list も断る" 2 "only for Claude Code" \
+  "cd $W && /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
+want "codex の下の project-hook.sh は何も出さない" 0 "" \
+  "mkdir -p /home/node/.t3/scratch/s1 && cd /home/node/.t3/scratch/s1 && out=\$(/home/node/bin/codex -c 'echo {} | /opt/agent-cloud/project-hook.sh') && [ -z \"\$out\" ]"
+want "codex の下の repo-env-hook.sh は CLAUDE_ENV_FILE に書かない" 0 "" \
+  "cd $W && : > /tmp/envfile && /home/node/bin/codex -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && [ ! -s /tmp/envfile ]"
 
 echo "## PreToolUse の hook（/opt/agent-cloud/hooks/guard.sh に入力の JSON を流す）"
 hookjson() { printf '{"session_id":"s","cwd":"%s","transcript_path":"/x","tool_name":"%s","tool_input":%s}' "$W" "$1" "$2"; }

@@ -5,6 +5,7 @@
 export LC_ALL=C
 . /opt/agent-cloud/agent-context.sh
 agent_context
+claude_only yonabe-project
 YONABE_SCRATCH=0
 if [ "$AGENT" = 1 ] && [ -z "$RUN_FILE" ] && [ -n "$AGENT_PID" ]; then
   case "$(readlink "/proc/$AGENT_PID/cwd" 2>/dev/null)" in /home/node/.t3/scratch/?*) YONABE_SCRATCH=1 ;; esac
