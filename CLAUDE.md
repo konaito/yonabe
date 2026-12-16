@@ -28,6 +28,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 
 - 決まりは`docs/03-credentials.md`にある。預かるのは、ClaudeのAPIキーかsetup-tokenを1つと、GitHubのトークンをownerごとに1つ。使う人が自分の環境に自分のものを置く前提で、他人のものは預からない
 - 値を画面、API、ログ、退避、gitの設定、リモートURLに出さない。コンテナの中で本人がログインしたClaude.aiの情報（`.credentials.json`）は退避しない。Claude Codeに元からあるログインの方法は塞がない
+- t3の画面の会話で選べるCodexとAntigravity CLI（agy）は、扱いが別である（`docs/09-codex-agy.md`）。ログインは本人がコンテナの中で行い、止めて起こした後も使えるよう退避に入れる。Workerは値を読まず、要求に付けない。agyのトークンを公式の実行環境の外で使う形（Workerが値を付ける形を含む）にしない。APIのrun、ラベル、MCPのrunはClaude Codeのままにする。Codexとagyの会話に付く歯止めは、gitのhookと`gh`のラッパーだけで、見分けは`container/agent-context.sh`が祖先のcodexとagyで行う。Claude Code専用の道具（`yonabe-env`、`yonabe-project`）はCodexとagyからは断る（`scripts/guard-check.sh`）
 - GitHubのトークンとClaudeの鍵の値はコンテナに入れない。コンテナには目印だけを置き、GitHubとAnthropicへのHTTPSはWorkerが受けて値を付ける（`lib/egress.ts`、`lib/egress-intercept.ts`、docs/03の「コンテナの外に置く」）。値が入っていないことは`scripts/secret-reach-check.sh`で見る
 - Claudeの値を付ける道は`lib/egress.ts`の`CLAUDE_ROUTES`の完全一致だけで、足すときは理由をdocs/03の「Claudeの値を付ける道」に書く
 - 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`と`startT3`だけにする

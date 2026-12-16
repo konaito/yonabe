@@ -1,0 +1,261 @@
+# CodexとAntigravity CLIを、t3の画面の会話で使う
+
+Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity CLI（agy）を選べるようにした。ログインは、使う人が自分のコンテナの中で自分のアカウントで行い、止めて起こした後も残す。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
+
+本物のアカウントでログインし、ターンを動かし、止めて起こした後も続けて使えることは、まだ確かめていない。それが済むまで、使えるとは書かない。
+
+## 決めたこと
+
+- 対象は、t3の画面で人が進める会話だけである。`POST /api/runs`、ラベルから頼むrun、MCPから頼むrunは、Claude Codeのままにする。歯止めの多くがClaude Code専用だからである（「歯止め」の節）
+- 既定のモデルと、新しい会話の既定は、今までどおりClaude Codeにする
+- Codexとagyはイメージに焼く。版を固め、`$HOME`の外に置く（「イメージに焼く理由」の節）
+- t3の設定のProvidersで、CodexとAntigravityを既定で止めておく。使う人が自分で有効にする。使わない人の起動の時間、メモリ、退避は、焼く前と比べて計測のばらつきより大きな差が出なかった
+- Codexのログインと会話は退避に入れる。agyのログインと会話は、もともと退避に入る場所にある
+- Claude.aiのログイン（`.credentials.json`）を退避しない決まりは変えない
+
+## 入れたもの
+
+| | 版 | 置き場 | 確かめ方 |
+| --- | --- | --- | --- |
+| Codex | 0.178.0 | npmの`@openai/codex`。`/usr/local/bin/codex` | npmの版。ビルドの時に`codex --version`を照らす |
+| agy | 1.5.32 | `/opt/antigravity-cli/antigravity`。`/usr/local/bin/agy`から指す | Googleの配布のmanifest（`antigravity-cli-auto-updater`の`manifests/linux_amd64.json`）が示すURLとsha512。ビルドの時に`agy --version`を照らす |
+
+どちらもrootの持ち物である。t3の設定の「Update」で新しい版を入れると、`$HOME`の下に入る。その版は止めると消え、次の起動では焼いた版に戻る。版を上げるときは`container/Dockerfile`を直す。
+
+## t3の画面から入れたときの置き場（実際に試した）
+
+手元のDocker（linux/amd64）で、イメージのt3 0.1.16の画面から入れて見た。
+
+| | 画面の操作 | 入った場所 | 大きさ |
+| --- | --- | --- | --- |
+| Codex | 最初の画面の「Set up Codex」 | 公式の`install.sh`が`~/.codex/packages/standalone/`に0.178.0を入れ、`~/.local/bin/codex`から指す | `~/.codex`全体で595MB。うちバイナリ430MB、`~/.codex/.tmp/plugins`が110MB |
+| agy | 「Set up Antigravity」 | `~/.local/bin/agy`（1.5.32）。会話とログインの置き場は`~/.t3/userdata/providers/antigravity/<id>/` | バイナリ355MB |
+
+`~/.codex`と`~/.local`は、もとの退避の外である。画面から入れるだけでは、止めるたびにバイナリもログインも消える。`~/.t3/userdata`は退避に入るので、agyの会話とログインの置き場は、もとから退避に入る。
+
+## ログインの手順
+
+### Codex（実際に試した。ログインの手前まで）
+
+1. ChatGPTのセキュリティの設定で、device codeでのログインを有効にする。workspaceのアカウントは、管理者がworkspaceの権限で有効にする（[Codexの認証の文書](https://developers.openai.com/codex/auth/)。手元で読んだときは、learn.chatgpt.comに転送された）
+2. t3の設定のProvidersで、Codexを有効にする
+3. 会話の画面の右上の「Toggle terminal drawer」で端末を開き、`codex login --device-auth`を入れてEnterを押す
+4. 端末に出たURL（`https://auth.openai.com/codex/device`）を自分のブラウザで開き、端末に出た一時コードを入れる。コードは15分で切れる
+5. t3の設定のProvidersで「Refresh provider status」を押し、Codexがログインした状態になったかを見る
+
+t3の設定のCodexの「Sign in」は使えない。出るのは「Open browser」と「Copy sign-in link」で、ブラウザでログインして戻ってくる形である。段1で試した同じ形のボタンは、戻り先が`http://127.0.0.1:1455/auth/callback`で、コンテナの中にしかないので戻れなかった。t3の最初の画面（Welcome）のサインインには「Other ways to sign in」の「Use a terminal」があり、同じ端末の形で進められた。Yonabeはt3を新しい会話の画面で開くので、手順には端末を書いた。
+
+ログインの情報は`~/.codex/auth.json`に置かれる。Codexの文書によると、`cli_auth_credentials_store`が`file`なら`auth.json`に、`keyring`ならOSの置き場に置き、`auto`は置き場が無ければ`auth.json`に置く。コンテナにはキーリングが無い。本物のログインで、`auth.json`ができることは確かめていない。
+
+### agy（実際に試した。ログインの手前まで）
+
+1. t3の設定のProvidersで、Antigravityを有効にし、一覧のAntigravityを選ぶ
+2. Accountの「Sign in」を押す
+3. 「Open browser」を押す。開かないときは「Copy sign-in link」で写して、自分のブラウザで開く
+4. Googleのアカウントでログインすると、`antigravity.google`の画面にコードが出る
+5. t3の画面の「Code from the Antigravity page」の欄に貼り、「Connect」を押す
+
+t3の設定の「Sign-in method」には、Googleのアカウントのほかに、Gemini APIのキーとAgent Platformがある。この変更では、Googleのアカウントの形だけを見た。
+
+t3は`agy acp --gemini-dir ~/.t3/userdata/providers/antigravity/<id> --app-data-dir antigravity-acp --login`を動かす。戻り先は`https://antigravity.google/oauth-callback`で、コードを貼る形なので、コンテナが遠くにあっても使える。
+
+端末の`agy login --no-browser`は使わない。t3が使う置き場の外にログインを書く見込みのためである。agyの中の文字列`invalid token store config (product=%q, appDataDir=%q)`から、トークンの置き場は`--app-data-dir`で決まると読んだ。
+
+### agyのトークンの置き場（ソースで読んだ。未確認）
+
+agyの公式の文書には、OSのキーリングに置くとだけ書いてある。ファイルに置く形は書いていない。t3 0.1.16は、agyに次の環境変数を渡す。
+
+- `AGY_ACP_FORCE_FILE_STORAGE=1`
+- `SSH_CONNECTION`（SSHの上で動いていると思わせ、キーリングを使わせない）
+- `GEMINI_HOME`（`~/.t3/userdata/providers/antigravity/<id>`）
+
+agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（画面の無い機械とコンテナ）ではキーリングを使わない、と書いてある。このため、ログインは`GEMINI_HOME`の下のファイルに置かれる見込みである。ファイルの名前は、本物のログインをしていないので分からない。straceで確かめようとしたが、この試験の機械はamd64をエミュレートしていて、システムコールを読めなかった。
+
+## イメージに焼く理由
+
+使わない人の起動に測れる差は無く、増えるのはイメージの大きさだけだった。使う人は、焼かないと起動のたびに入れ直すことになる。このため焼く形を採った。
+
+### 使わない人の起動（実際に試した）
+
+`scripts/measure-image.sh`で、焼く前、焼いた後（Yonabeの既定で止める）、焼いた後で有効のまま（既定を書かない）の3つを、この順に交互に5巡起こした。1試行ごとに新しいコンテナを起こす。手元のMac（Docker Desktop、linux/amd64のエミュレート）で、load averageは6から14だった。ほかのセッションのコンテナも動いていた。
+
+| 中央値（最小から最大、各5回） | 焼く前 | 焼いた後 | 焼いた後で有効のまま |
+| --- | --- | --- | --- |
+| `start-t3.sh`からt3が200を返すまで | 10.0秒（8.0〜16.8） | 10.4秒（9.2〜18.0） | 10.5秒（8.7〜11.4） |
+| 開いて30秒後のプロセスのRSSの合計 | 671MiB（647〜674） | 659MiB（634〜674） | 683MiB（659〜867） |
+| 開いて30秒後の`~/.codex` | 無し | 12KB（5回とも） | 111MB（5回のうち1回は取得の途中の14MB） |
+| 動いたままの保存の大きさ | 110,824バイト | 110,057バイト | 229,976バイト |
+
+開くまでの時間とRSSの差は、どちらもばらつきの中にある。この機械の混み具合では、差があるとは言えない。有効のままだとCodexがpluginsの写しを取り、`~/.codex`が111MBになる。写しは退避から外すので、保存は約12万バイト増えるだけである。
+
+### イメージの大きさ（実際に試した。各1回）
+
+| | 焼く前 | 焼いた後 | 差 |
+| --- | --- | --- | --- |
+| 展開した大きさ（`docker image inspect`） | 1,253,474,217バイト | 2,036,153,798バイト | +782,679,581バイト |
+| `docker save`を`gzip -6`で縮めた大きさ | 495,629,769バイト | 788,152,744バイト | +292,522,975バイト |
+
+Cloudflareでイメージを引く時間は測っていない。standard-1のディスクは8GBである。イメージがこのディスクに数えられるかは確かめていない。数えられるとすると、8GBのうち約2.0GBを使う。
+
+### 画面から入れ、退避に入れない形との比べ
+
+| | 焼く（採った） | 画面から入れ、退避に入れない |
+| --- | --- | --- |
+| 使わない人の起動 | 上の計測で差は見えなかった | 変わらない |
+| 使わない人のイメージ | 縮めて+293MB | 変わらない |
+| 使う人の、起動ごとの操作 | 無し | 起動のたびに「Set up Codex」と「Set up Antigravity」を押し、取得を待つ。待つ時間は測っていない |
+| 使う人のコンテナのディスク | イメージの中 | `$HOME`の下に約950MB（Codex 595MB、agy 355MB） |
+| 版 | 固定し、npmの版とsha512で確かめる | 押した時の最新 |
+| ログイン | 退避で残る | Codexの`auth.json`を残すには、どちらの形でも`~/.codex`の退避が要る |
+
+## 退避
+
+### 入れるもの、外すもの
+
+`container/state.mjs`の`PATHS`に`~/.codex`を足した。次のものは、`~/.codex`を頭に固定して外す。
+
+| 外すもの | 理由 |
+| --- | --- |
+| `packages` | t3の「Update」と画面からの導入が入れるバイナリ。約430MB |
+| `.tmp`、`tmp` | Codexが起動のたびに取り直すpluginsの写し。約110MB |
+| `log`、`logs_*` | Codexのログ |
+
+残るのは、`auth.json`、`config.toml`、会話（`sessions/`）、SQLite（`state_5.sqlite`など）である。動いたままの保存では、CodexのSQLiteを、t3のDBと同じく一貫した写しで取る（Codexが開いたまま書いていても、途中の状態にならない）。
+
+agyのログインと会話は、`~/.t3/userdata/providers/antigravity/`の下にあるので、前から退避に入る。
+
+退避は今までどおり、退避ごとに使い捨ての鍵でAES-256-GCMの暗号化をしてR2に置く。鍵は`AGENT_CLOUD_SECRET`から導いた鍵で包み、Durable Objectに置く。コンテナの中の`auth.json`は、Codexが書いたとおりの平文のファイル（600）である。戻した後も600のままであることを、`scripts/state-roundtrip.sh`で見る。
+
+### Codexのrefresh token
+
+Codexは、ログインを更新するたびに新しいトークンを`auth.json`に書く。文書には、別の機械や並んで動く仕事が先にトークンを替えると、更新に失敗するとある（[CI/CDの文書](https://developers.openai.com/codex/auth/ci-cd-auth)）。古い`auth.json`に戻ると、その中のrefresh tokenはもう使えない見込みである。
+
+2つの形を比べた。
+
+| | 退避に入れ、書き換わったら保存する（採った） | `auth.json`だけを最新の1つとして別に暗号化して持つ |
+| --- | --- | --- |
+| 異常に止まる直前の更新 | 1分ごとの見回りがファイルの時刻を見て保存する。残るのは、更新から次の見回りまでの約1分と、保存の時間 | 同じ。別に持つにも、見回りで読む必要がある |
+| 一番新しい退避が壊れ、古い世代から戻したとき | 古い`auth.json`に戻る。入り直す | 最新の`auth.json`を上に書くので、切れない |
+| ログインの情報の置き場 | 退避の中だけ | 退避の中と、Durable Objectの2か所 |
+| 作るもの | 見回りの比較1つ（`lib/checkpoint.ts`） | 読み出し、暗号化、書き戻し、ログアウトの扱い、消し方 |
+
+古い世代から戻すのは、一番新しい退避が壊れたときだけである。置き場を増やさず、作るものが小さい方を採った。
+
+ログインが切れるのは、次のときである。
+
+- Codexがログインを更新してから約1分のうちに、コンテナが異常に止まった（保存して止める操作なら、止める前に保存する）
+- No projectの会話からrepoを選んだ直後で、保存を後に回している間に、異常に止まった
+- 一番新しい退避が壊れ、古い世代から戻した。戻した世代が、最後の更新より前のもの
+- OpenAIの側でログインが切れた（長く使わなかった、パスワードを変えたなど）。同じ`auth.json`を別の機械で使った
+
+切れたら、「ログインの手順」のCodexの3から5をもう一度行う。手元の機械の`~/.codex/auth.json`をコンテナに写す形は勧めない。写しを2台で使うと、どちらかのログインが切れるおそれがある。
+
+agyのトークンが更新でrefresh tokenを替えるかは、確かめていない。替える場合は、古い世代から戻したときにCodexと同じく切れる。agyのファイルは時刻を見ていないので、ターンの外の更新は、次のターンの終わりか、止める前の保存まで退避に入らない。
+
+## 外への通信
+
+OpenAIとGoogleへの通信は中継を通らず、コンテナからそのまま出る。中継を通るのは、Codexがpluginsを取るときの`github.com`だけで、断られずに取れた。
+
+最終のイメージを手元のvite（Workersの手元の実行環境）で起こし、コンテナの中から確かめた（実際に試した）。手元の実行環境は、本番と同じく`interceptOutboundHttps`で中継のCAを作る。本番では試していない。
+
+| ホスト | 証明書の発行者 | `curl`の応答 |
+| --- | --- | --- |
+| `api.github.com`、`github.com` | Cloudflareの中継のCA（`Cloudflare TLS proxy-everything Intercept CA`） | 200 |
+| `auth.openai.com` | 公開のCA（Let's Encrypt） | 200 |
+| `chatgpt.com`、`api.openai.com` | 公開のCA（Google Trust Services） | 200、421 |
+| `accounts.google.com`、`oauth2.googleapis.com`、`cloudcode-pa.googleapis.com`、`antigravity.google`、`storage.googleapis.com` | 公開のCA（Google Trust Services） | 302、404、404、200、400 |
+
+- `codex login --device-auth`は、URLと一時コードを出した
+- Codexを有効にすると、Codexは`github.com`の`openai/plugins`をgitで取り、`~/.codex/.tmp/plugins`が111MBになった。Workerのログに`egress refused:`は0行だった
+- pluginsの写しは退避から外すので、Codexを有効にした人の起動のたびに取り直す。gitの要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。要求の数は数えていない。公開のrepoなので、gitはGitHubの目印を送らない見込みである。確かめていない
+- agyがモデルを呼ぶ通信（`cloudcode-pa.googleapis.com`など）は、ログインしていないので流していない
+
+## 歯止め
+
+Codexとagyの会話に付くのは、gitのhookと`gh`のラッパーだけである。どちらにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
+
+| 歯止め | Codexとagyの会話 |
+| --- | --- |
+| gitのhook（pre-push） | 付く。既定のブランチ、`main`、`master`へのpush、force push、ブランチの削除を止める |
+| `gh`のラッパー | 付く。PRのマージ、refの書き換え、repoの設定の変更、`gh auth token`を止める |
+| 道具を使う前の検査（PreToolUseの`guard.sh`） | 付かない。読むのはClaude Codeだけである |
+| 外部のMCPのサーバ（managed settings） | 付かない |
+| repoごとの環境変数 | 付かない |
+| No projectの会話のrepoの選択 | 付かない。`yonabe-project`と`yonabe-env`は、Codexとagyからは断る |
+
+### 見分け方を直した（実際に試した）
+
+hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作業と見分けたときだけである。直す前は、祖先のclaude、`CLAUDECODE=1`、`T3CODE_THREAD_ID`の3つで見分けていた。
+
+- t3は、会話のスレッドのコマンドに`T3CODE_THREAD_ID`を渡す。Codexはスレッドの`shell_environment_policy`で渡し、`codex app-server`のプロセスの環境には無い。agyは`agy acp`のプロセスの環境に入る。このため、会話の中では直す前でも止まった
+- コマンドの前に`env -u T3CODE_THREAD_ID`を付けると、`main`へのpush、force push、ブランチの削除、`gh auth token`、`gh pr merge`が、直す前は全部通った
+- 会話のコマンドの祖先には、Codexは`bash ← codex（app-server）← t3`、agyは`bash ← agy（acp）← t3`が見えた。t3の権限がfull-accessの会話で、PIDの名前空間はコンテナと同じだった
+
+そこで、祖先にcodexかagy（comm、またはargv[0]の名前）があればAIの作業と見分けるようにした。祖先にclaudeがあれば、Claude Codeの作業として扱う。claudeの下でcodexを動かしても、runの限定は外れない。
+
+- 実物のcodex 0.178.0とagy 1.5.32を、偽のモデルのサーバーを相手にt3の会話で動かした。直した版を写すと、`env -u T3CODE_THREAD_ID`を付けても、`main`へのpushは1、force pushは1、`gh auth token`は2、`gh pr merge`は2で止まった
+- `scripts/guard-check.sh`に、偽の祖先codex、codex-linux-sandbox、agy、antigravityの下での試験を足した。直す前のイメージでは21件が落ち、直した後は82件が全部通った。本人が画面のボタンで動かすpush（祖先がt3だけ）が通る試験も残した
+- Claude Code専用の道具（`yonabe-project`、`yonabe-env`）は、祖先がcodexかagyなら断る。Codexのスレッドのidは、コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるためである。`project-hook.sh`は何も出さず、`repo-env-hook.sh`は`CLAUDE_ENV_FILE`に書かない。`scripts/repo-env-check.sh`と`scripts/project-link-check.sh`で、Claude Codeからは今までどおり動くことを見た
+
+### 残る回り道（実際に試した）
+
+- `git push --no-verify`は、hookを飛ばすので止まらない。Codexとagyの会話で、`main`に入った。Claude Codeでは、道具を使う前の検査が止める
+- `/usr/bin/gh`を直に呼ぶと、ラッパーを通らない
+- t3のMCPの道具`pull_request_merge`は、t3のサーバーが動かすので、祖先にcodexもagyもいない。Codexとagyの両方から呼べて、YonabeはGitHubへつなぐところまで止めなかった（試験ではGitHubを塞いであった）。Claude Codeでは`guard.mjs`の`MCP_BLOCK`が止める
+- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。Cloudflareの上では確かめていない
+- agyが動かすコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）と、Gemini APIのキーの形でログインしたときの`GEMINI_API_KEY`が引き継がれる。名前だけを見た
+
+### ログインの情報を読めるもの（実際に試した）
+
+Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は、どちらも`node`の持ち物の600だった。コンテナの中のプロセスは全部`node`で動くので、Claude Code、Codex、agyのどれからも読める。runのスレッドのClaude Codeと同じ形の入力を`guard.sh`に流すと、2つのファイルの`Read`と`cat`は止まらなかった。信用できないissueを読むrunのClaude Codeからも、読んで外へ送れる。
+
+### 足していない歯止め（案）
+
+- `guard.mjs`の読ませない場所に、`~/.codex/auth.json`と`~/.t3/userdata/providers/`を足す。Claude Codeのrunがそのまま読む道は減る。コマンドを見るだけなので、回り道は残る
+- `git push --no-verify`を止めるgitのラッパーを、`gh`と同じ形で置く
+- Codexとagyの設定で、t3のMCPの`pull_request_merge`を外せるか、コマンドの前に検査を挟めるかを調べる。どちらも調べていない
+- 確実に止めるのは、GitHubのブランチの保護かrulesetである
+
+## 規約
+
+- agy: [Antigravityの追加の利用規約](https://antigravity.google/terms)の6は、改変していないagyを、対応した口（ACPなど）で別の画面から動かすことと、画面なしで動かすことを認めている。Antigravityのサービスが渡すOAuthのトークンなどを、公式の実行環境の外で使うことは禁じている。Yonabeは、トークンを退避の中に暗号化して置き、同じコンテナの同じagyに戻すだけで、Workerは読まず、要求にも付けない。Claudeのように、Workerが要求ごとに値を付ける形にはしない。この形が規約に当たらないというのは、このプロジェクトの解釈で、Googleには確かめていない。規約には、資格の情報の保存と、CLIをイメージに入れることについての記述が無かった
+- Codex: 文書は、1つの`auth.json`を使うのは1台か、順番に動く1本だけにするよう求めている。Yonabeのコンテナは1台なので、この形に当たる。手元の機械の`auth.json`を写さず、コンテナの中でログインする
+
+## 確かめたこと
+
+### 実際に試した
+
+手元のDocker（linux/amd64のエミュレート、t3 0.1.16）で、2026-12-16に試した。本物のアカウントでは、どれもログインしていない。
+
+段1（画面から入れたイメージ）
+
+- t3の最初の画面とProvidersに、CodexとAntigravityが出る
+- 画面から入れたときの置き場と大きさ（上の表）
+- t3の設定に`providerInstances.codex`と`providerInstances.antigravity`を`enabled: false`で書くと、t3はCodexを起こさず、`~/.codex`は12KBのままだった。書かないと、起動の直後に`codex app-server`が動き、`~/.codex`が112MBになった
+
+最終のイメージ（手元のviteから、画面の「起動して開く」で起こした）
+
+- 起動した直後のt3の設定に、Codexとagyを止める欄が書かれた。Durable Objectのログに`t3-providers-off`が出た
+- ProvidersでCodexを有効にすると、欄は`enabled: true`のまま残った。既定を書く台本を流し直しても、書き換えなかった（出力の`disabled`が空）
+- 端末の`codex login --device-auth`が、URLと一時コードを出した
+- agyは、「Copy sign-in link」のURLの戻り先が`https://antigravity.google/oauth-callback`で、コードを貼る欄と「Connect」が出た
+- 偽の`auth.json`を書くと、ターンが無いまま約1分で、動いたままの保存が1回走った。その後の2分半は、保存は増えなかった
+- 「保存して止める」の後に「起動して開く」で起こし直すと、偽の`auth.json`とagyの偽のトークンが600のまま戻った。Providersの有効も残り、既定は書き直さなかった
+- 外への通信と歯止め（上の節）
+- `scripts/state-roundtrip.sh`で、偽の`auth.json`、偽の会話、偽のagyのトークン、書き手が開いたままのCodexのSQLiteを、動いたままの保存と止めてからの保存の両方で、別の空のコンテナに戻せた。直す前のコードでは、Codexのログインが戻らずに落ちた
+
+### 文書かソースで読んだ
+
+- Codexのdevice codeのログインには、ChatGPTのセキュリティの設定で有効にする操作が要る
+- t3がagyに渡す環境変数と、agyの変更の記録のキーリングの扱い
+- Antigravityの追加の利用規約の6
+
+### 未確認
+
+- 本物のアカウントでのログイン、ターン、止めて起こした後に続けて使えること
+- 本物のログインで、Codexの`auth.json`と、agyのトークンのファイルが、上に書いた場所にできること。agyのトークンのファイルの名前と権限
+- Codexが`auth.json`をどのくらいの間隔で書き換えるか。agyのトークンの更新で、refresh tokenが替わるか
+- agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
+- Cloudflareの上での動き。イメージを引く時間、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
+- 本物のGitHubでの`pull_request_merge`
+- No projectの会話を、実物のCodexかagyで始めたときの画面の動き
