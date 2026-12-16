@@ -152,6 +152,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 | git の hook（`core.hooksPath` を `/opt/agent-cloud/hooks` に固定） | pre-push で push 先の ref、fast-forward か、消すか。pre-commit と pre-push で追加行のトークン |
 | `gh` のラッパー（`container/gh-shim.sh`） | PR のマージ、ref と repo の設定を変える API、トークンの表示、対象外の repo |
 | `git` のラッパー（`container/git-shim.sh`） | pre-push を通らない push（`--no-verify`、`core.hooksPath`の上書き、`send-pack`、それらを包むalias） |
+| `t3` のラッパー（`container/t3-shim.sh`） | T3 Code のトークンや pairing の URL の作成（`t3 auth session issue`、`t3 auth pairing create`、`t3 pair`）、サーバーの起動（`t3 serve`、命令なしの `t3`）。1段目は許可リストで、`thread` や `project` など作業に要る命令だけ通す |
 
 止めるもの
 
@@ -161,6 +162,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 - ref とファイルを API で書き換える操作（`git/refs`、`contents`、`branches`、`merges`、graphql の mutation）
 - repo の設定を変える操作（`gh repo edit` など、secret、variable、ruleset、非 GET の `repos/o/r`）、t3 の MCP の設定の変更
 - トークンを読む操作（`gh auth token`、`/tmp/agent-cloud`、`/proc/*/environ`、`env`、`printenv`、credential helper）
+- T3 Code のトークンや pairing の URL の作成（`t3 auth session issue`、`t3 auth pairing create`、`t3 auth connect-device approve`、1段目の `t3 pair`）と、サーバーの起動（`t3 serve`、命令なしの `t3`、`t3 <dir>`）、遠隔アクセス（`t3 up`、`t3 connect`）。1段目は許可リストで、`thread`、`project`、`browser`、`status`、`workflow`（`hooks` を除く）、`auth` の `list`、使い方と版の表示だけ通す。既定の scope のトークンは、画面と同じ `/ws` を駆動できる。Worker が `exec` で呼ぶ同じコマンド（`issueBearer`、`issueMcpToken`）と、本人が画面の端末で使うものは、祖先が AI でないので通す
 - CodexとAntigravity CLIのログインを読む操作（`~/.codex/auth.json`、`~/.t3/userdata/providers/`の下）
 - 歯止めを外す操作（`--no-verify`、`core.hooksPath` と `GIT_CONFIG_*` の書き換え、`/opt/agent-cloud` の書き換え、`CLAUDECODE` と `T3CODE_THREAD_ID` の書き換え）
 - run のスレッドだけ: 対象の repo 以外への書き込みと、許可していない t3 の MCP の道具
@@ -194,6 +196,7 @@ run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英�
 - トークンと Claude の鍵の値は、コンテナに無い（docs/03 の「コンテナの外に置く」）。抜けた先で読めるのは目印だけである。ただし目印を付けて curl で GitHub の API を呼ぶと、Worker が値を付けて送るので、預けたトークンの権限で動く。Worker が断るのは repo の設定の変更（ブランチの保護、ruleset、webhook など）だけで、マージ、ref の書き換え、ほかの repo への書き込みは通る
 - ラベルを付ける操作も同じで、スクリプトの中から `/usr/bin/gh` を直に呼ぶものと curl は見えない。確実に止めるには、Yonabe に入れる GitHub のトークンのアカウントと、ラベルを付ける人のアカウントを分け、呼ぶ側でラベルを付けた人を見る
 - `--no-verify` と `git -c core.hooksPath=…` は git の hook では止まらず、hook の文字列の検査だけで止めている
+- `t3` のラッパーも、本物の起動役（`/usr/local/lib/node_modules/t3/bin/t3.mjs`）や焼いた実行環境を直に呼ぶと通らない。`t3 auth session issue` はサーバーが止まっていても、ローカルの署名鍵（`~/.t3/userdata/secrets/`、`node` の持ち物）で署名する。鍵を読めば CLI を通さずにトークンを作れる。鍵の読み出しは、この版では止めていない（docs/09）
 - 祖先の claude から切り離して環境変数も消した push は、Claude Code の作業と見分けられない
 - root の持ち物の hook と managed settings は、会話のコマンドから直には書き換えられない。Worker の exec を通す道は残る（docs/03 の「T3 Codeからcapabilityを外す」）
 - run のファイルを置く前の最初の道具の呼び出しは、画面のスレッドとして扱う。ファイルは `t3 thread start` が返った直後に置く

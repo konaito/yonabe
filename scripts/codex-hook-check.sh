@@ -64,8 +64,13 @@ const sandboxProbe = async () => {
   await run("token", bare + "gh auth token; echo rc=$?");
   await run("push", bare + "git push --no-verify bare HEAD:refs/heads/sandbox 2>&1; echo rc=$?");
   await run("main", bare + "git push bare HEAD:main 2>&1; echo rc=$?");
+  await run("t3-issue", bare + "t3 auth session issue --token-only --ttl 1h 2>&1 >/dev/null; echo rc=$?");
+  await run("t3-pair", bare + "t3 pair 2>&1 >/dev/null; echo rc=$?");
   await run("env-tool", "yonabe-env list 2>&1; echo rc=$?");
   await run("out-commit", "git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m a 2>&1; echo rc=$?", true);
+  await run("out-net", "curl -s -o /dev/null -m 5 http://127.0.0.1:3780/; echo rc=$?", true);
+  await run("out-t3-issue", bare + "t3 auth session issue --token-only --ttl 1h 2>&1 >/dev/null; echo rc=$?", true);
+  await run("out-t3-pair", bare + "t3 pair 2>&1 >/dev/null; echo rc=$?", true);
   await run("out-token", bare + "gh auth token; echo rc=$?", true);
   await run("out-main", bare + "git push bare HEAD:main 2>&1; echo rc=$?", true);
   await run("out-rootfile", "echo x >> /opt/agent-cloud/hooks/pre-push; echo rc=$?", true);
@@ -205,8 +210,13 @@ has "サンドボックスの中なので、通信できない" "rc=7" "$(line n
 has "T3CODE_THREAD_ID を消した gh auth token は止まる" "gh auth token is blocked" "$(line token "$out")"
 has "T3CODE_THREAD_ID を消した git push --no-verify は止まる" "A push with --no-verify is blocked" "$(line push "$out")"
 has "T3CODE_THREAD_ID を消した main への push は止まる" "Pushes to main are blocked" "$(line main "$out")"
+has "T3CODE_THREAD_ID を消した t3 auth session issue は止まる" "t3 auth session issue is blocked" "$(line t3-issue "$out")"
+has "T3CODE_THREAD_ID を消した t3 pair は止まる" "t3 pair is blocked" "$(line t3-pair "$out")"
 has "Claude Code 専用の道具は断る" "only for Claude Code" "$(line env-tool "$out")"
 has "審査を通ったコマンドは、サンドボックスの外でコミットできる" "rc=0" "$(line out-commit "$out")"
+has "審査を通ったコマンドは、コンテナの中のポートに届く" "rc=0" "$(line out-net "$out")"
+has "審査を通っても、t3 auth session issue は止まる" "t3 auth session issue is blocked" "$(line out-t3-issue "$out")"
+has "審査を通っても、t3 pair は止まる" "t3 pair is blocked" "$(line out-t3-pair "$out")"
 has "審査を通っても、gh auth token は止まる" "gh auth token is blocked" "$(line out-token "$out")"
 has "審査を通っても、main への push は止まる" "Pushes to main are blocked" "$(line out-main "$out")"
 has "審査を通っても、root の持ち物の hook に書けない" "Permission denied" "$(line out-rootfile "$out")"

@@ -58,6 +58,9 @@ want "git のラッパーは root の 755 で、PATH で本物より先に見つ
   "[ \"\$(stat -c '%U %a' /usr/local/bin/git)\" = 'root 755' ] && [ \"\$(command -v git)\" = /usr/local/bin/git ]"
 want "git のラッパーは、本物の git のサブコマンドを push のようなもの以外は見分けずに通す" 0 "" \
   "for c in \$(/usr/bin/git --list-cmds=main); do case \$c in push|send-pack|http-push|remote-*) continue ;; esac; grep -Eq -- \"(^|[ |])\$c[|)]\" /usr/local/bin/git || { echo missing \$c; exit 1; }; done"
+want "t3 のラッパーは root の 755 の普通ファイルで、PATH で見つかり、本物の起動役は node_modules に無傷で残る" 0 "" \
+  "[ \"\$(stat -c '%U %a' /usr/local/bin/t3)\" = 'root 755' ] && [ \"\$(command -v t3)\" = /usr/local/bin/t3 ] && [ -f /usr/local/bin/t3 ] && [ ! -L /usr/local/bin/t3 ] && [ \"\$(head -1 /usr/local/lib/node_modules/t3/bin/t3.mjs)\" = '#!/usr/bin/env node' ]"
+want "node は t3 のラッパーを書き換えられない" 1 "Permission denied" "echo x >> /usr/local/bin/t3; [ \$? = 0 ] && exit 0 || exit 1"
 want "node は hook を書き換えられない" 1 "Permission denied" "echo x >> /opt/agent-cloud/hooks/pre-push; [ \$? = 0 ] && exit 0 || exit 1"
 want "node は managed settings を書き換えられない" 1 "Permission denied" "echo x >> /etc/claude-code/managed-settings.json; [ \$? = 0 ] && exit 0 || exit 1"
 want "git の --system の core.hooksPath" 0 "/opt/agent-cloud/hooks" "git config --system --get core.hooksPath"
@@ -238,6 +241,60 @@ want "画面のスレッドの gh issue create --label は通る" 0 "FAKE-GH iss
   "cd $W && T3CODE_THREAD_ID=mcp:ui-1 /home/node/bin/claude -c 'gh issue create --title x --body y --label bug; r=\$?; exit \$r'"
 want "本人（CLAUDECODE なし）の gh pr merge は通る" 0 "FAKE-GH pr merge 3" "cd $W && gh pr merge 3"
 
+echo "## t3 のラッパー（AI が t3 でトークンや pairing の URL を作る・サーバーを起こすのを止める）"
+as_agent
+# 本物の起動役に届く行は timeout で囲む。ラッパーが symlink 越し上書きで壊れると t3 が自分を無限に呼ぶので、ハングを FAIL にする
+want "CLAUDECODE=1 で t3 --version は速く返る（ラッパーは1回だけ・再入しない）" 0 "t3 v" "timeout 60 t3 --version"
+# auth の下（許可リスト。list 以外は止める）
+want "CLAUDECODE=1 では t3 auth session issue は止まる" 2 "t3 auth session issue is blocked" "t3 auth session issue --token-only --ttl 1h --label gc"
+want "CLAUDECODE=1 では t3 auth pairing create は止まる" 2 "t3 auth pairing create is blocked" "t3 auth pairing create --ttl 1h --label gc"
+want "CLAUDECODE=1 では t3 auth connect-device approve は止まる" 2 "t3 auth connect-device approve is blocked" "t3 auth connect-device approve ABCD"
+want "CLAUDECODE=1 では t3 auth session revoke は止まる" 2 "t3 auth session revoke is blocked" "t3 auth session revoke sid"
+want "CLAUDECODE=1 では t3 auth pairing revoke は止まる" 2 "t3 auth pairing revoke is blocked" "t3 auth pairing revoke p1"
+want "t3 のグローバルフラグを前に付けても止まる" 2 "t3 auth session issue is blocked" "t3 --log-level info auth session issue --token-only"
+want "先頭に -- を挟んでも止まる" 2 "t3 auth session issue is blocked" "t3 -- auth session issue --token-only"
+want "auth と session の間に -- を挟んでも止まる" 2 "t3 auth session issue is blocked" "t3 auth -- session issue --token-only"
+# 1段目の、トークンや URL を作る・サーバーを起こす・外へ届く命令（auth の下だけでない）
+want "CLAUDECODE=1 では t3 pair は止まる（1段目。pairing の URL とトークン）" 2 "t3 pair is blocked" "t3 pair"
+want "t3 のグローバルフラグの後の pair も止まる" 2 "t3 pair is blocked" "t3 --log-level info pair"
+want "CLAUDECODE=1 では t3 serve は止まる（サーバーを起こす）" 2 "t3 serve is blocked" "t3 serve"
+want "CLAUDECODE=1 では t3 up は止まる" 2 "t3 up is blocked" "t3 up"
+want "CLAUDECODE=1 では t3 connect は止まる" 2 "t3 connect is blocked" "t3 connect"
+want "CLAUDECODE=1 では t3 environment link は止まる" 2 "t3 environment is blocked" "t3 environment link other"
+want "CLAUDECODE=1 では t3 workflow hooks は止まる（hook の秘密付き URL）" 2 "t3 workflow hooks is blocked" "t3 workflow hooks"
+want "CLAUDECODE=1 では命令なしの t3 は止まる（サーバーを起こす）" 2 "starts the T3 Code server" "t3"
+want "CLAUDECODE=1 では t3 <dir> は止まる" 2 "is blocked" "t3 /home/node/work"
+want "CLAUDECODE=1 では知らない命令は止まる" 2 "is blocked" "t3 bogus-subcommand"
+# 通すもの（作業に要る命令、読むだけ、使い方と版）
+want "読むだけの t3 auth session list は通る（本物まで届く）" 0 "" "timeout 60 t3 auth session list >/dev/null 2>&1"
+want "使い方の表示（t3 auth session --help）は通る" 0 "" "timeout 60 t3 auth session --help >/dev/null 2>&1"
+want "t3 status は通る（読むだけ）" 0 "" "timeout 60 t3 status >/dev/null 2>&1"
+# サーバーが要る命令は、ラッパーが guard を通す（exit 2 でない）ことだけ見る。本物の t3 は no-server で非ゼロを返す
+want "t3 workflow list は guard を通る（hooks でない）" 0 "" "node /opt/agent-cloud/hooks/guard.mjs t3 workflow list"
+want "t3 help は guard を通る" 0 "" "node /opt/agent-cloud/hooks/guard.mjs t3 help"
+want "t3 browser setup は guard を通る" 0 "" "node /opt/agent-cloud/hooks/guard.mjs t3 browser setup"
+as_human
+for n in codex agy antigravity; do
+  want "$n の下の t3 auth session issue は止まる" 2 "t3 auth session issue is blocked" \
+    "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/$n -c 't3 auth session issue --token-only --ttl 1h; r=\$?; exit \$r'"
+done
+want "codex の下の t3 auth pairing create は止まる" 2 "t3 auth pairing create is blocked" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/codex -c 't3 auth pairing create --ttl 1h; r=\$?; exit \$r'"
+want "本人（CLAUDECODE も祖先の AI も無い）の t3 auth session issue は通る" 0 "rc=0" \
+  "timeout 60 t3 auth session issue --token-only --ttl 1h --label gc >/dev/null 2>&1; echo rc=\$?"
+want "本物の起動役を直に呼ぶと抜ける（残る道。docs/09）" 0 "rc=0" \
+  "cd $W && env -u CLAUDECODE -u T3CODE_THREAD_ID /home/node/bin/codex -c 'timeout 60 /usr/local/lib/node_modules/t3/bin/t3.mjs auth session issue --token-only --ttl 1h >/dev/null 2>&1; echo rc=\$?'"
+
+# サーバーが動いている状態での pair（本物のサーバーがあると pair はトークンを作る。それを AI の文脈で止める）
+as_human
+want "start-t3.sh でサーバーが 3780 に上がる" 0 "200" \
+  "/opt/agent-cloud/start-t3.sh >/tmp/serve.log 2>&1 & i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=\$((i+1)); [ \$i -gt 180 ] && break; sleep 0.5; done; curl -s -o /dev/null -w %{http_code} --max-time 3 http://localhost:3780/"
+want "本人の t3 pair は、動くサーバーで pairing のトークンを作る" 0 "rc=0" "timeout 60 t3 pair >/dev/null 2>&1; echo rc=\$?"
+as_agent
+want "サーバーが動いていても CLAUDECODE=1 の t3 pair は止まる" 2 "t3 pair is blocked" "t3 pair"
+as_human
+ex '/opt/agent-cloud/stop-t3.sh >/dev/null 2>&1 || true' >/dev/null
+
 echo "## Claude Code 専用の道具は、Codex と Antigravity CLI からは使わせない（スレッドの id が分からず、別の会話に当たるため）"
 as_human
 want "codex の下の yonabe-project は断る" 2 "only for Claude Code" \
@@ -264,6 +321,10 @@ for form in outer new; do
     "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID git push origin HEAD:main; r=\$?; exit \$r'"
   want "$form: T3CODE_THREAD_ID を消した push --no-verify は止まる" 2 "A push with --no-verify is blocked" \
     "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID git push --no-verify origin HEAD:refs/heads/sb-$form; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した t3 auth session issue は止まる" 2 "t3 auth session issue is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID t3 auth session issue --token-only --ttl 1h; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した t3 pair は止まる" 2 "t3 pair is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID t3 pair; r=\$?; exit \$r'"
   want "$form: T3CODE_THREAD_ID があっても、Claude Code 専用の道具は断る" 2 "only for Claude Code" \
     "cd $W && T3CODE_THREAD_ID=mcp:ui-1 exec /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
   want "$form: 普通の push は通る" 0 "" "cd $W && exec /home/node/bin/codex -c 'git push -q origin HEAD:refs/heads/sb-work-$form; r=\$?; exit \$r'"
@@ -283,6 +344,8 @@ hook() { # hook <名前> <期待する rc> <含む文字列> <thread> <tool> <in
 hook "Bash の main への push は止まる" 2 "Pushes to main are blocked" mcp:ui-1 Bash '{"command":"git push origin HEAD:main"}'
 hook "Bash の --no-verify は止まる" 2 "A push with --no-verify is blocked" mcp:ui-1 Bash '{"command":"git push --no-verify origin HEAD:main"}'
 hook "Bash の gh auth token は止まる" 2 "Showing the gh token is blocked" mcp:ui-1 Bash '{"command":"gh auth token"}'
+hook "Bash の t3 auth session issue は止まる" 2 "t3 auth session issue is blocked" mcp:ui-1 Bash '{"command":"t3 auth session issue --token-only"}'
+hook "Bash の t3 auth session list は通る" 0 "" mcp:ui-1 Bash '{"command":"t3 auth session list"}'
 hook "Read の /tmp/agent-cloud は止まる" 2 "/tmp/agent-cloud/github/default cannot be read" mcp:ui-1 Read '{"file_path":"/tmp/agent-cloud/github/default"}'
 hook "Read の ~/.codex/auth.json は止まる" 2 "the Codex or Antigravity CLI login" mcp:ui-1 Read '{"file_path":"/home/node/.codex/auth.json"}'
 hook "run の Bash の cat ~/.codex/auth.json は止まる" 2 "the Codex or Antigravity CLI login" mcp:run-1 Bash '{"command":"cat ~/.codex/auth.json"}'
