@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { parseClaudeAuth } from "../lib/claude-auth";
-import { authorize, CLAUDE_PLACEHOLDER, claudePlaceholderEnv, EGRESS_HOSTS, githubPlaceholder, relay, settingsChange, type EgressSecrets } from "../lib/egress";
+import { authorize, CLAUDE_PLACEHOLDER, claudeLaunchEnv, claudePlaceholderEnv, EGRESS_HOSTS, githubPlaceholder, relay, settingsChange, type EgressSecrets } from "../lib/egress";
 
 const GH_ANY = "ghp_" + "A".repeat(36);
 const GH_OCTO = "github_pat_" + "B".repeat(40);
@@ -29,6 +29,14 @@ test("コンテナに渡す値は目印だけで、預かった値の形の検�
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["setup-token"])).toMatchObject({ kind: "setup-token" });
   expect(githubPlaceholder(null)).toBe("yonabe-github-placeholder-_any");
   expect(githubPlaceholder("Octo-Org")).toBe("yonabe-github-placeholder-octo-org");
+});
+
+test("値を預けたときだけ、Worker が断る要求を Claude Code に送らせない設定を目印と一緒に渡す", () => {
+  const quiet = { DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
+  expect(claudeLaunchEnv({ kind: "api-key", value: API_KEY })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
+  expect(claudeLaunchEnv({ kind: "setup-token", value: OAT })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
+  expect(claudeLaunchEnv(null)).toEqual({});
+  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth) })');
 });
 
 test("git の Basic の目印を、その owner のトークンに替える", () => {
@@ -140,6 +148,74 @@ test("断った要求は Anthropic へ送らず、method と道だけをログ�
   }
 });
 
+test("設定で止められず、Claude Code が目印を付けて呼ぶ道は、断ってもログに出さない。設定で止める道、似た道、ほかの断りは出す", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  const send = (url: string, method: string, extra: Record<string, string> = {}) =>
+    relay(req(url, { ...placeholderHeaders, ...extra }, { method, body: method === "POST" ? "{}" : undefined }), async () => secrets());
+  try {
+    for (const [method, path] of [
+      ["GET", "/api/claude_cli/bootstrap"],
+      ["GET", "/api/claude_cli/bootstrap?model=claude-haiku-5-5"],
+      ["GET", "/api/claude_code_penguin_mode"],
+    ] as const)
+      expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
+    expect(warned).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+
+    for (const [method, path] of [
+      ["POST", "/api/event_logging/v2/batch"],
+      ["POST", "/api/artifacts/mcp"],
+      ["POST", "/api/eval/sdk-AbC123xyz"],
+      ["GET", "/api/claude_code_penguin_mode/"],
+      ["GET", "/api/event_logging/v2/batch"],
+      ["POST", "/api/event_logging/v2/batch/"],
+      ["POST", "/api/artifacts/mcp/pre-publish/a1"],
+      ["POST", "/api/eval/sdk-AbC123xyz/x"],
+      ["POST", "/api/eval/sdk-"],
+      ["POST", "/api/eval-authed/sdk-AbC123xyz"],
+      ["GET", "/API/claude_cli/bootstrap"],
+      ["POST", "/api/claude_cli/bootstrap"],
+      ["GET", "/api/claude_code/organizations/metrics_enabled"],
+    ] as const)
+      expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
+    expect((await send(`${ANTHROPIC}/v1/messages`, "POST", { "anthropic-beta": "mcp-client-2025-04-04" })).status).toBe(403);
+    expect((await send("https://api.anthropic.com:8443/api/claude_cli/bootstrap", "GET")).status).toBe(403);
+    expect(warned.mock.calls).toEqual([
+      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch"],
+      ["egress refused: POST api.anthropic.com/api/artifacts/mcp"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-AbC123xyz"],
+      ["egress refused: GET api.anthropic.com/api/claude_code_penguin_mode/"],
+      ["egress refused: GET api.anthropic.com/api/event_logging/v2/batch"],
+      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch/"],
+      ["egress refused: POST api.anthropic.com/api/artifacts/mcp/pre-publish/a1"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-AbC123xyz/x"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-"],
+      ["egress refused: POST api.anthropic.com/api/eval-authed/sdk-AbC123xyz"],
+      ["egress refused: GET api.anthropic.com/API/claude_cli/bootstrap"],
+      ["egress refused: POST api.anthropic.com/api/claude_cli/bootstrap"],
+      ["egress refused: GET api.anthropic.com/api/claude_code/organizations/metrics_enabled"],
+      ["egress refused: POST api.anthropic.com/v1/messages"],
+      ["egress refused: GET api.anthropic.com/api/claude_cli/bootstrap"],
+    ]);
+    expect(fetched).not.toHaveBeenCalled();
+  } finally {
+    fetched.mockRestore();
+    warned.mockRestore();
+  }
+});
+
+test("目印の無い要求は、知っている道でも断らずにそのまま送る", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
+  try {
+    const r = await relay(req(`${ANTHROPIC}/api/event_logging/v2/batch`, { authorization: "Bearer sk-ant-oat01-users-own-login" }, { method: "POST", body: "{}" }), async () => secrets());
+    expect(await r.text()).toBe("upstream");
+    expect((fetched.mock.calls[0][0] as Request).headers.get("authorization")).toBe("Bearer sk-ant-oat01-users-own-login");
+  } finally {
+    fetched.mockRestore();
+  }
+});
+
 test("道の書き方を変えても、一覧に無い道へ値を付けて送らない", () => {
   const ALLOWED = ["/v1/messages", "/v1/messages/count_tokens", "/api/claude_code/settings", "/api/claude_code/policy_limits"];
   for (const path of [
@@ -238,7 +314,7 @@ test("コンテナに GitHub のトークンと Claude の鍵の値を渡す道�
   expect(apply).toContain("githubPlaceholder(t.owner)");
   expect(apply).not.toContain("unseal");
   const c = readFileSync("lib/container.ts", "utf8");
-  expect(c).toContain("env: claudePlaceholderEnv(auth)");
+  expect(c).toContain("env: claudeLaunchEnv(auth)");
   expect(c).not.toContain("claudeEnv(");
 });
 
