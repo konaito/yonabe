@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { parseClaudeAuth } from "../lib/claude-auth";
-import { authorize, CLAUDE_PLACEHOLDER, claudePlaceholderEnv, EGRESS_HOSTS, githubPlaceholder, relay, settingsChange, type EgressSecrets } from "../lib/egress";
+import { authorize, CLAUDE_PLACEHOLDER, claudeLaunchEnv, claudePlaceholderEnv, EGRESS_HOSTS, githubPlaceholder, relay, settingsChange, type EgressSecrets } from "../lib/egress";
 
 const GH_ANY = "ghp_" + "A".repeat(36);
 const GH_OCTO = "github_pat_" + "B".repeat(40);
@@ -29,6 +29,14 @@ test("コンテナに渡す値は目印だけで、預かった値の形の検�
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["setup-token"])).toMatchObject({ kind: "setup-token" });
   expect(githubPlaceholder(null)).toBe("yonabe-github-placeholder-_any");
   expect(githubPlaceholder("Octo-Org")).toBe("yonabe-github-placeholder-octo-org");
+});
+
+test("値を預けたときだけ、Worker が断る要求を Claude Code に送らせない設定を目印と一緒に渡す", () => {
+  const quiet = { DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
+  expect(claudeLaunchEnv({ kind: "api-key", value: API_KEY })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
+  expect(claudeLaunchEnv({ kind: "setup-token", value: OAT })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
+  expect(claudeLaunchEnv(null)).toEqual({});
+  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth) })');
 });
 
 test("git の Basic の目印を、その owner のトークンに替える", () => {
@@ -152,6 +160,7 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
       ["POST", "/api/eval/sdk-AbC123xyz"],
       ["GET", "/api/claude_cli/bootstrap"],
       ["GET", "/api/claude_cli/bootstrap?model=claude-haiku-5-5"],
+      ["GET", "/api/claude_code_penguin_mode"],
     ] as const)
       expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
     expect(warned).not.toHaveBeenCalled();
@@ -166,6 +175,7 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
       ["POST", "/api/eval-authed/sdk-AbC123xyz"],
       ["GET", "/API/claude_cli/bootstrap"],
       ["POST", "/api/claude_cli/bootstrap"],
+      ["GET", "/api/claude_code/organizations/metrics_enabled"],
     ] as const)
       expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
     expect((await send(`${ANTHROPIC}/v1/messages`, "POST", { "anthropic-beta": "mcp-client-2025-04-04" })).status).toBe(403);
@@ -179,6 +189,7 @@ test("Claude Code が目印を付けて呼ぶ知っている道は、断って�
       ["egress refused: POST api.anthropic.com/api/eval-authed/sdk-AbC123xyz"],
       ["egress refused: GET api.anthropic.com/API/claude_cli/bootstrap"],
       ["egress refused: POST api.anthropic.com/api/claude_cli/bootstrap"],
+      ["egress refused: GET api.anthropic.com/api/claude_code/organizations/metrics_enabled"],
       ["egress refused: POST api.anthropic.com/v1/messages"],
       ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch"],
     ]);
@@ -298,7 +309,7 @@ test("コンテナに GitHub のトークンと Claude の鍵の値を渡す道�
   expect(apply).toContain("githubPlaceholder(t.owner)");
   expect(apply).not.toContain("unseal");
   const c = readFileSync("lib/container.ts", "utf8");
-  expect(c).toContain("env: claudePlaceholderEnv(auth)");
+  expect(c).toContain("env: claudeLaunchEnv(auth)");
   expect(c).not.toContain("claudeEnv(");
 });
 

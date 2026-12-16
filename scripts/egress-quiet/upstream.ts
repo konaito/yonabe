@@ -96,4 +96,6 @@ createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, r
   }
   res.writeHead(r.status, Object.fromEntries(r.headers));
   res.end(Buffer.from(await r.arrayBuffer()));
-}).listen(443, "127.0.0.1", () => log({ ready: true }));
+})
+  .on("tlsClientError", (e, socket) => log({ tlsError: String(e.message), servername: (socket as { servername?: string }).servername }))
+  .listen(443, "127.0.0.1", () => log({ ready: true }));

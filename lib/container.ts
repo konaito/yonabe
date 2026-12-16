@@ -4,7 +4,7 @@
 // 次の起動から Anthropic に届かなくなる。必ず OPTIONS を渡す。
 import { getSandbox } from "void/sandbox";
 import type { ClaudeAuth } from "./claude-auth";
-import { claudePlaceholderEnv } from "./egress";
+import { claudeLaunchEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
 import { archiveFailure, type Head } from "./links";
 import { managedMcp } from "./mcp-servers";
@@ -59,8 +59,11 @@ export const trustEgressCa = () =>
     timeoutMs: 60_000,
     user: "root",
   });
-/** Claude の値はコンテナに渡さない。種類に合わせた目印だけを渡し、Worker の中継が本物に替える */
-export const startT3 = (auth: ClaudeAuth | null) => run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudePlaceholderEnv(auth) });
+/**
+ * Claude の値はコンテナに渡さない。種類に合わせた目印だけを渡し、Worker の中継が本物に替える。
+ * exec はイメージの ENV を継がず PATH だけを継ぐ（Cloudflare の Durable Object Container の exec）。t3 に要る値は env か start-t3.sh で渡す
+ */
+export const startT3 = (auth: ClaudeAuth | null) => run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth) });
 export const stopT3 = () => run(["/opt/agent-cloud/stop-t3.sh"], { timeoutMs: 60_000 });
 export const waitForT3 = () =>
   run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });

@@ -28,6 +28,13 @@ const GITHUB_PLACEHOLDER = /^yonabe-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0
 export const claudePlaceholderEnv = (a: ClaudeAuth | null): Record<string, string> =>
   !a ? {} : a.kind === "setup-token" ? { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] } : { ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] };
 
+/**
+ * 値を預けたときに t3 を起こす exec に渡す環境変数。目印と、目印で呼ぶと Worker が断る要求を Claude Code に送らせない設定。
+ * 断る道の機能はもともと動かないので、止めても使える機能は変わらない。/login した人には渡さない（docs/03）
+ */
+export const claudeLaunchEnv = (a: ClaudeAuth | null): Record<string, string> =>
+  !a ? {} : { ...claudePlaceholderEnv(a), DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
+
 // 預かった Claude の値を付ける method と道。ここに無い道で目印を使う要求は断り、コンテナのコマンドが預かった値で
 // 推論のほかの API（claude.ai のコネクタの一覧、ファイル、組織の管理など）に届かないようにする。
 // 下の2つの GET は、組織の管理者が Claude Code にかける制限を配る
@@ -42,7 +49,12 @@ const CLAUDE_ROUTES = new Set([
  * Claude Code 2.1.347 が目印を付けて呼び、CLAUDE_ROUTES に無いので断る道。断った記録をログに出さない。
  * ここに無い道を断ったときは今までどおり出し、Claude Code の新しい版が呼び始めた道に気づけるようにする（docs/03）
  */
-const QUIET_REFUSALS = new Set(["POST /api/event_logging/v2/batch", "POST /api/artifacts/mcp", "GET /api/claude_cli/bootstrap"]);
+const QUIET_REFUSALS = new Set([
+  "POST /api/event_logging/v2/batch",
+  "POST /api/artifacts/mcp",
+  "GET /api/claude_cli/bootstrap",
+  "GET /api/claude_code_penguin_mode",
+]);
 const QUIET_EVAL = /^\/api\/eval\/sdk-[A-Za-z0-9]+$/;
 const quietRefusal = (req: Request) => {
   const url = new URL(req.url);
