@@ -215,7 +215,7 @@ curl "https://<your host>/api/runs?state=failed&source=ci" -H …
 
 The body is `{"repo","issue"}` or `{"url":"https://github.com/owner/repo/issues/12"}`. Optional: `source`, any short label you can filter by, and `model`. Without `model`, the run uses the default model chosen under "Default model" on `/yonabe`, or Claude Opus 5.5 (`claude-opus-5-5`) if none is chosen. The same default applies to new conversations you start in T3 Code, unless you chose a default model in T3 Code's own settings. Changing it does not stop the container and applies from the next conversation. Sending the same `Idempotency-Key` again returns the same run. A second request for an issue that already has a running run gets 409.
 
-Errors look like `{"error":"…","code":"run_exists"}`. Branch on `code`, which does not change. `error` is for people, and is in Japanese when `Accept-Language` asks for Japanese first. A failed run has the same `code` in its `error`, next to `kind` and `message`.
+Errors look like `{"error":"…","code":"run_exists"}`. Branch on `code`, which does not change. `error` is for people, and is in Japanese when `Accept-Language` asks for Japanese first. A failed run has the same `code` in its `error`, next to `kind` and `message`. If the run stopped because Claude kept asking (`needs-input`), `error.questions` holds what it asked. Send the answer with `POST /api/runs/:id/messages`.
 
 It starts a stopped container. A container started only by the API stops 3 minutes after its runs end. Each run gets 30 minutes and at most 3 turns: the request, one answer if Claude asks a question, and one reminder if no pull request appears. When a run fails, Yonabe writes the kind of failure on the issue once, unless someone stopped or cancelled it. Two runs go at once. More wait in a queue of up to 20.
 
@@ -226,7 +226,7 @@ It starts a stopped container. A container started only by the API stops 3 minut
 | `limits.parallelRuns` | `2` | Runs at the same time, 1 to 4 |
 | `limits.runMinutes` | `30` | Longest single run |
 
-If Claude hits a usage limit (429, overloaded, "hit your limit"), Yonabe does not retry. It records the reset time on the run and refuses new runs until then. Authentication and permission errors stop at once. Other errors are retried up to 3 times, after 1, 2 and 4 minutes.
+If Claude hits a usage limit (429, overloaded, "hit your limit"), Yonabe does not retry. It records the reset time on the run and refuses new runs until then. Those 429 responses carry `Retry-After`, the number of seconds until Yonabe accepts runs again. Authentication and permission errors stop at once. Other errors are retried up to 3 times, after 1, 2 and 4 minutes.
 
 Issue text and comments come from anyone who can write on the issue. Only text written by the owner, organization members and collaborators (OWNER, MEMBER, COLLABORATOR) goes to Claude; for an issue opened by anyone else, Claude gets the title only. That text is still marked as untrusted input. Claude Code is also blocked from pushing to the default branch, force pushing, deleting branches, merging pull requests and printing tokens. Those checks read the commands Claude runs and can be bypassed, so turn on branch protection or rulesets on GitHub as well.
 

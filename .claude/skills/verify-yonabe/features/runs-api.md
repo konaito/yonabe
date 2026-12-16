@@ -25,6 +25,8 @@ gh pr view <番号> -R <owner/repo> --json headRefName,body,files    # ブラン
 | model を省く | 画面の「既定のモデル」で `claude-haiku-5-5` を選び、`RUNS_MODEL= scripts/runs.sh post …` | `state` が done、run の `model` が選んだ値。`#model-section` の `data-model` も同じ値 |
 | 同時の2件が混ざらない | 2件を続けて `post` し、両方 `wait` | PR が2つ、ブランチと差分がそれぞれの issue のものだけ |
 | 断り方 | `raw POST /api/runs '<本文>'`、トークンを外す（`RUNS_TOKEN_FILE` に違う値） | 401、403（消したトークン、範囲の外の repo、文を受けないトークンの `text`）、404（無い issue）、409（閉じた issue、動いている同じ issue）、422（PR の番号、トークンの無い owner）、同じ Idempotency-Key は 200 で同じ id |
+| 聞かれて止まる | `AskUserQuestion` で聞くよう頼む issue で `post` し、`wait` する。終わったら `raw POST /api/runs/<id>/messages '{"text":"<答え>"}'`、もう一度 `get` | 1回目の `get` は `error.kind` が needs-input で、`error.questions` に2回目の質問と選択肢がある。issue のコメントと `scripts/cloud.sh history` には質問の文が無い。続きの run が `running` になった後の `get` では、前の run の `error.questions` が消えている |
+| 利用上限の429 | 手元で、利用上限の失敗を返す偽の上流に向けて run を1件失敗させ、`curl -i` で `POST /api/runs` を送る | 429 で `code` が `claude_limit_hold`、`Retry-After` が1以上の整数。月の上限と順番待ちの429には `Retry-After` が無い |
 | トークンの範囲 | 手元で `RUNS_URL=http://localhost:5291 scripts/token-scope-check.sh` | 全行 OK で終了コード0。範囲の外の repo（`repo`、`url`、PR）と、文を受けないトークンの `text` と `messages` が 403。範囲の中は 403 以外 |
 | 途中で止める | 長いコマンドを頼む issue で `post` し、`running` になってから `cancel` | `cancelled`。コンテナの中にそのスレッドの claude と子のコマンドが残らない |
 | Access | サービストークンで `/yonabe`、`/yonabe/api/status`、`/`、`/api/projects` を叩く | 全部 403。`/api/runs` だけ通る |

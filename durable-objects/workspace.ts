@@ -95,6 +95,7 @@ import {
   newRunId,
   nextStep,
   pickNext,
+  retryAfterSeconds,
   retryDelay,
   runFileBody,
   runFileName,
@@ -140,7 +141,7 @@ const PR_REFRESH_MAX = 20;
 const SYNC_READS = 30;
 const PRUNE_PER_TICK = 3;
 type ClaudeHold = { until: number; message: Text };
-export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text };
+export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
 class WorkspaceObject extends DurableObject<Env> {
   private readonly life = new Lifecycle(this.ctx, this.env, container, {
@@ -1232,7 +1233,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { status: 429, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
     if ((await this.session())?.phase === "stopping") return { status: 503, error: msg("container_stopping") };
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
-    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }) };
+    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }), retryAfter: retryAfterSeconds(hold.until, now) };
     return null;
   }
 
@@ -1348,6 +1349,15 @@ class WorkspaceObject extends DurableObject<Env> {
     const r = await this.getRun(id);
     if (r?.idempotencyKey) await this.kv.delete(r.idempotencyKey);
     await this.kv.delete(`run:${id}`);
+  }
+
+  /** 続きが届いたスレッドの、前の run に残した質問を消す。終わった run は putRun が書かないので直接置く */
+  private async dropQuestions(threadId: string) {
+    const ids = (await this.kv.get<string[]>("runIds")) ?? [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
+      for (const { questions, ...r } of m.values()) if (questions && r.threadId === threadId) await this.kv.put(`run:${r.id}`, r);
+    }
   }
 
   /** threadId のある run の分だけ、新しい run を優先して書く */
@@ -1683,6 +1693,7 @@ class WorkspaceObject extends DurableObject<Env> {
         await container.writeRunFile(runFileName(r.threadId!), runFileBody(r));
         const view = await container.readThread(await this.mcpToken(), r.threadId!);
         await container.sendTurn(r.threadId!, text, `${r.id}-0`);
+        await this.dropQuestions(r.threadId!);
         sentRunCount = view.runCount + 1;
       }
       const latest = await this.getRun(r.id);
@@ -1760,6 +1771,7 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     if (step.do !== "fail") return void (await this.putRun(r));
     if (step.stop) await container.stopThread(r.threadId).catch(() => {});
+    if (step.questions) r.questions = step.questions;
     await this.endRun(r, "failed", step.error);
     if (step.error.kind === "limit") {
       const until = step.error.resetAt && step.error.resetAt > now ? step.error.resetAt : now + 3_600_000;
