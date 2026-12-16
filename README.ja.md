@@ -52,7 +52,7 @@ flowchart LR
   E --> G[GitHub、Anthropic]
 ```
 
-[Void](https://void.cloud)のアプリです。`lib/settings.ts`が設定をWorkerの構成に直し、`durable-objects/workspace.ts`がコンテナの起動と停止を決めます。
+[Void](https://void.cloud)のアプリです。`lib/settings.ts`が設定をWorkerの構成に直し、`lib/lifecycle.ts`がコンテナの起動と停止を決めます。
 
 このリポジトリには、T3 Codeのソース、ロゴ、ビルド済みのイメージを入れていません。コンテナを組むときに、あなたのコンピューターが公式の`t3`と`@anthropic-ai/claude-code`をnpmから入れます。どちらも改変しません。Workerは、中継するT3 Codeの画面にYonabeのスクリプトを1つ足します。repoへ移った会話を、1本につなげて見せるためのスクリプトです。
 

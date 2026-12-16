@@ -41,7 +41,7 @@ test("保存したものが頼っている名前は変えない", () => {
   expect(read("container/state.mjs")).toContain('const LIVE_DB = ".agent-cloud-live.sqlite"');
   expect(read("durable-objects/workspace.ts")).toContain('defineDurableObject({ name: "workspace"');
   expect(read("durable-objects/workspace.ts")).toContain('Workspace.get("main")');
-  expect(read("lib/container.ts")).toContain('const SANDBOX_ID = "main"');
+  expect(read("lib/container.ts")).toContain('export const MAIN_CONTAINER = "main"');
 });
 test("/api/runs の Access アプリの AUD と、run の上限を Worker に渡す", () => {
   const vars = voidConfig({ name: "yonabe", access: { ...access, runsAud: "1".repeat(64) }, limits: { parallelRuns: 3, runMinutes: 20 } }).worker?.vars;
