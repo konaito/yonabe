@@ -22,6 +22,7 @@ AGY=/home/node/.t3/userdata/providers/antigravity/roundtrip/antigravity-acp
 # plugins/cache は Codex が plugin を入れた先。ChatGPT のアカウントから取り直す remote の marketplace だけを外し、人が足したものと data は残す
 REMOTE_PLUGINS="openai-curated-remote created-by-me-remote workspace-directory workspace-shared-with-me workspace-shared-with-me-private workspace-shared-with-me-unlisted"
 KEPT_PLUGINS="openai-curated/github/01234567 roundtrip-market/roundtrip/local"
+PLUGIN_STAGING=".remote-plugin-install-staging .marketplace-plugin-source-staging"
 docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.codex/packages/standalone ~/.codex/.tmp/plugins ~/.codex/plugins/data/roundtrip-roundtrip-market $AGY
   echo '{\"auth_mode\":\"chatgpt\",\"tokens\":{\"refresh_token\":\"roundtrip-fake\"}}' > ~/.codex/auth.json
   echo codex-session > ~/.codex/sessions/2026/12/16/rollout-roundtrip.jsonl
@@ -29,6 +30,7 @@ docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.code
   echo binary > ~/.codex/packages/standalone/codex; echo plugin > ~/.codex/.tmp/plugins/x; echo log > ~/.codex/logs_2.sqlite
   for m in $REMOTE_PLUGINS; do mkdir -p ~/.codex/plugins/cache/\$m/roundtrip/1.0.0 && echo remote > ~/.codex/plugins/cache/\$m/roundtrip/1.0.0/plugin.json; done
   for p in $KEPT_PLUGINS; do mkdir -p ~/.codex/plugins/cache/\$p && echo kept > ~/.codex/plugins/cache/\$p/plugin.json; done
+  for s in $PLUGIN_STAGING; do mkdir -p ~/.codex/plugins/\$s/roundtrip && echo partial > ~/.codex/plugins/\$s/roundtrip/plugin.json; done
   echo plugin-data > ~/.codex/plugins/data/roundtrip-roundtrip-market/state"
 # Codex の DB は、書き手が開いたまま WAL に行を残した状態で保存する
 docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)("/home/node/.codex/state_5.sqlite"); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); setInterval(() => {}, 1e9)'
@@ -55,6 +57,7 @@ for kind in live stopped; do
   for m in $REMOTE_PLUGINS; do docker exec "$B" test ! -e "/home/node/.codex/plugins/cache/$m" || fail "$kind: アカウントから取り直す plugin（${m}）が退避に入っていた"; done
   for p in $KEPT_PLUGINS; do [ "$(docker exec "$B" cat "/home/node/.codex/plugins/cache/$p/plugin.json" 2>&1)" = kept ] || fail "$kind: 作り直されない plugin（${p}）が戻らない"; done
   [ "$(docker exec "$B" cat /home/node/.codex/plugins/data/roundtrip-roundtrip-market/state 2>&1)" = plugin-data ] || fail "$kind: plugin の data が戻らない"
+  for s in $PLUGIN_STAGING; do docker exec "$B" test ! -e "/home/node/.codex/plugins/$s" || fail "$kind: plugin を入れる途中の置き場（${s}）が退避に入っていた"; done
   t3 "$B"
   # 元のコンテナで発行した t3 のトークンが、戻した DB でも通る = DB が戻っている
   docker exec "$B" curl -sf -H "authorization: Bearer $TOKEN" http://localhost:3780/api/auth/session | grep -q '"authenticated":true' || fail "$kind: t3 の DB が戻っていない"

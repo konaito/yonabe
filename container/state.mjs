@@ -31,8 +31,10 @@ const CODEX = ".codex";
  * 人が足した marketplace と openai-curated は、起動のときに作り直されないので残す（docs/09）
  */
 const CODEX_REMOTE_PLUGINS = ["openai-curated-remote", "created-by-me-remote", "workspace-directory", "workspace-shared-with-me", "workspace-shared-with-me-private", "workspace-shared-with-me-unlisted"];
+/** plugin を入れる途中の一時の置き場。途中で止まると中身が残る（docs/09） */
+const CODEX_PLUGIN_STAGING = ["plugins/.remote-plugin-install-staging", "plugins/.marketplace-plugin-source-staging"];
 /** ~/.codex のうち、t3 の画面から入れたバイナリと、Codex が取り直すもの（plugins の写し、ログ）。~/.codex を頭に固定して外す */
-const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
+const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_PLUGIN_STAGING, ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
 /** 動いたまま取った DB の写し。tar の除外の名前とぶつからないよう別の名前で入れ、戻すときに元の場所へ移す */
 const LIVE_DB = ".agent-cloud-live.sqlite";
