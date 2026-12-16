@@ -1,6 +1,7 @@
 // 起動、停止、Claude と GitHub の認証、repo を開く画面。t3 の画面とは別に、コンテナが止まっていても開ける。
 // 文は lib/messages.ts に2言語で置く。HTML の中は h()、script の中は t() で引く
 import { LIMIT_KEYS } from "./limits";
+import { PRESETS } from "./mcp-servers";
 import { html, scriptText, type Lang } from "./messages";
 
 /** script に埋める JSON。</script> で途中で閉じないようにする */
@@ -60,6 +61,7 @@ details[open] summary { margin: 0 0 16px; }
 .field small { font-size: 14px; }
 #mcp-list li { display: block; }
 #mcp-list .row { margin: 8px 0 0; }
+#mcp-presets { margin: 0 0 8px; }
 #mcp-tools { margin: 0 0 16px; }
 #mcp-tools ul { max-height: 384px; overflow-y: auto; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; }
 #mcp-tools li:last-child { border-bottom: 0; }
@@ -129,11 +131,12 @@ details[open] summary { margin: 0 0 16px; }
       <button type="button" id="mcp-tools-cancel">${h("token_cancel")}</button>
     </div>
   </form>
+  <div class="row" id="mcp-presets" hidden></div>
   <form class="row" id="mcp-form" autocomplete="off">
     <input id="mcp-name" aria-label="${h("mcp_name")}" placeholder="${h("mcp_name_hint")}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required>
     <input id="mcp-url" type="url" aria-label="${h("mcp_url")}" placeholder="https://api.githubcopilot.com/mcp/" autocomplete="off" spellcheck="false" required>
-    <input id="mcp-token" type="password" aria-label="${h("mcp_token")}" placeholder="${h("mcp_token")}" autocomplete="off" spellcheck="false" required>
-    <button type="submit" id="mcp-add">${h("mcp_add")}</button>
+    <input id="mcp-token" type="password" aria-label="${h("mcp_token")}" placeholder="${h("mcp_token_hint")}" autocomplete="off" spellcheck="false">
+    <button type="submit" id="mcp-add"></button>
   </form>
   <p class="sub" id="mcp-state" role="status"></p>
   <p class="error" id="mcp-error" role="alert" hidden></p>
@@ -440,7 +443,46 @@ async function loadTokens() {
     return li;
   }));
 }
+const MCP_PRESETS = ${embed(PRESETS)};
 let mcpEditing = null;
+async function connectMcp(name, url, button) {
+  fail("mcp-error", "");
+  button.disabled = true;
+  $("mcp-state").textContent = t("mcp_connecting");
+  const r = await api("mcp/connect", json("POST", { name, url })).catch(() => null);
+  const body = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok && body.authorizeUrl) { location.href = body.authorizeUrl; return; }
+  $("mcp-state").textContent = "";
+  button.disabled = false;
+  fail("mcp-error", body.error || t("failed", { status: r ? r.status : 0 }));
+}
+async function deleteMcp(name, button) {
+  button.disabled = true;
+  fail("mcp-error", "");
+  $("mcp-state").textContent = "";
+  const r = await api("mcp", json("DELETE", { name }));
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) fail("mcp-error", body.error || t("failed", { status: r.status }));
+  if (body.revoked === false) fail("mcp-error", t("mcp_not_revoked", { name }));
+  closeMcp();
+  loadMcp();
+}
+const mcpAction = () => {
+  const signIn = $("mcp-token").value === "";
+  $("mcp-add").textContent = t(signIn ? "mcp_connect" : "mcp_add");
+};
+$("mcp-token").oninput = mcpAction;
+mcpAction();
+async function showConnected() {
+  const name = new URLSearchParams(location.hash.slice(1)).get("mcp");
+  await loadMcp();
+  if (!name) return;
+  history.replaceState(null, "", location.pathname);
+  const li = [...$("mcp-list").children].find((x) => x.dataset.server === name);
+  if (!li) return;
+  $("mcp-state").textContent = t("mcp_connected", { name, allowed: li.dataset.allowed, total: li.dataset.total });
+  $("mcp-section").scrollIntoView();
+}
 async function loadMcp() {
   const r = await api("mcp", { cache: "no-store" }).catch(() => null);
   if (!r || !r.ok) { fail("mcp-error", t("mcp_failed")); return; }
@@ -453,6 +495,7 @@ async function loadMcp() {
     li.dataset.runs = String(s.runs);
     const allowed = s.tools.filter((x) => x.allowed).length;
     li.dataset.allowed = String(allowed);
+    li.dataset.total = String(s.tools.length);
     const title = document.createElement("strong");
     title.textContent = s.name;
     const url = document.createElement("div");
@@ -460,7 +503,11 @@ async function loadMcp() {
     url.textContent = s.url;
     const meta = document.createElement("div");
     meta.className = "sub";
-    meta.textContent = t("mcp_item", { allowed, total: s.tools.length, time: time(s.savedAt) }) + (s.runs ? t("mcp_item_runs") : "");
+    meta.textContent = t(s.auth === "oauth" ? "mcp_item_signed_in" : "mcp_item", { allowed, total: s.tools.length, time: time(s.savedAt) }) + (s.runs ? t("mcp_item_runs") : "");
+    li.dataset.auth = s.auth;
+    const ended = s.auth === "oauth" && s.signIn.state !== "ok";
+    if (s.auth === "oauth") li.dataset.signIn = s.signIn.state;
+    if (ended) { const w = document.createElement("div"); w.className = "error"; w.textContent = t("mcp_reconnect_needed"); meta.append(w); }
     const row = document.createElement("div");
     row.className = "row";
     const edit = document.createElement("button");
@@ -468,10 +515,24 @@ async function loadMcp() {
     edit.onclick = () => editMcp(s);
     const del = document.createElement("button");
     del.type = "button"; del.dataset.action = "delete"; del.textContent = t("delete"); del.setAttribute("aria-label", t("mcp_delete_label", { name: s.name }));
-    del.onclick = async () => { del.disabled = true; await act("mcp", json("DELETE", { name: s.name }), "mcp-error"); closeMcp(); loadMcp(); };
-    row.append(edit, del);
+    del.onclick = () => deleteMcp(s.name, del);
+    if (s.auth === "oauth") {
+      const again = document.createElement("button");
+      again.type = "button"; again.dataset.action = "reconnect"; again.textContent = t("mcp_reconnect"); again.setAttribute("aria-label", t("mcp_reconnect_label", { name: s.name }));
+      if (ended) again.className = "primary";
+      again.onclick = () => connectMcp(s.name, s.url, again);
+      row.append(...(ended ? [again, edit] : [edit, again]), del);
+    } else row.append(edit, del);
     li.append(title, url, meta, row);
     return li;
+  }));
+  const presets = MCP_PRESETS.filter((p) => !servers.some((s) => s.name === p.name || s.url === p.url));
+  show("mcp-presets", presets.length > 0);
+  $("mcp-presets").replaceChildren(...presets.map((p) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.preset = p.name; b.textContent = t("mcp_connect_preset", { name: p.label });
+    b.onclick = () => connectMcp(p.name, p.url, b);
+    return b;
   }));
   $("mcp-calls-list").replaceChildren(...(calls.length ? calls : [null]).map((k) => {
     const li = document.createElement("li");
@@ -513,7 +574,9 @@ $("mcp-tools").onsubmit = async (e) => {
 $("mcp-form").onsubmit = async (e) => {
   e.preventDefault();
   const token = $("mcp-token").value;
+  if (!token) { connectMcp($("mcp-name").value, $("mcp-url").value, $("mcp-add")); return; }
   $("mcp-token").value = "";
+  mcpAction();
   $("mcp-add").disabled = true;
   $("mcp-state").textContent = t("mcp_adding");
   if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; closeMcp(); await loadMcp(); }
@@ -679,10 +742,11 @@ $("history-q").oninput = () => { clearTimeout(historyInput); historyInput = setT
 $("history-repo").onchange = loadHistory;
 $("history-state").onchange = loadHistory;
 $("history-form").onsubmit = (e) => { e.preventDefault(); loadHistory(); };
-document.addEventListener("visibilitychange", () => { if (!document.hidden) loadHistory(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadHistory(); loadMcp(); } });
+window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 loadHistory();
 loadTokens();
-loadMcp();
+showConnected();
 loadModel();
 loadSettings();
 refresh();

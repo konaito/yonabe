@@ -114,6 +114,31 @@ const ERRORS = {
   mcp_server_tools_invalid: ["tools must be a list of tool names this server has", "tools は、そのサーバにある道具の名前の一覧にしてください"],
   mcp_server_runs_invalid: ["runs must be true or false", "runs は true か false にしてください"],
 
+  // 外部の MCP のサーバへのログイン（OAuth）
+  mcp_oauth_unsupported: [
+    "This server does not offer a sign-in that Yonabe can use. If the service gives you a token, enter it and add the server again",
+    "このサーバには、Yonabe が使える形のログインがありません。サービスでトークンを作れるなら、トークンを入れて足してください",
+  ],
+  mcp_oauth_no_registration: [
+    "This service does not accept new apps automatically, so Yonabe cannot sign in to it yet. If the service gives you a token, enter it and add the server again",
+    "このサービスは、アプリの自動の登録を受け付けていません。Yonabe からは、まだログインできません。サービスでトークンを作れるなら、トークンを入れて足してください",
+  ],
+  mcp_oauth_registration_refused: ["The service refused to register Yonabe ({status}). Nothing was saved", "サービスが Yonabe の登録を断りました（{status}）。保存していません"],
+  mcp_oauth_url_refused: [
+    "The sign-in settings of this server point to an address that is not a public https URL, so Yonabe stopped. Nothing was saved",
+    "このサーバのログインの設定に、公開された https の URL でない宛先が書かれていたので、止めました。保存していません",
+  ],
+  mcp_oauth_unreachable: ["Could not reach the server or its sign-in service. Nothing was saved. Try again in a minute", "サーバか、そのログインのサービスに届きませんでした。保存していません。1分ほど待って、もう一度試してください"],
+  mcp_oauth_unreadable: ["The sign-in service sent an answer that Yonabe could not read. Nothing was saved", "ログインのサービスの応答を読めませんでした。保存していません"],
+  mcp_oauth_state_invalid: [
+    "This sign-in expired, was already used, or started in another browser. Go back to the Yonabe page and connect again",
+    "このログインは、時間が切れたか、もう使われたか、別のブラウザで始めたものです。Yonabe の画面に戻って、もう一度つないでください",
+  ],
+  mcp_oauth_issuer_mismatch: ["The answer came from a different sign-in service than the one you were sent to. Nothing was saved", "ログインの画面を開いたサービスとは、別のサービスから応答が届きました。保存していません"],
+  mcp_oauth_denied: ["Access was not allowed on the service's page. Nothing was saved", "サービスの画面で許可されませんでした。保存していません"],
+  mcp_oauth_refused: ["The service ended the sign-in with an error ({reason}). Nothing was saved", "サービスがログインをエラーで終えました（{reason}）。保存していません"],
+  mcp_oauth_exchange_refused: ["The service did not give Yonabe a token ({reason}). Nothing was saved", "サービスがトークンを渡しませんでした（{reason}）。保存していません"],
+
   // 起動、停止、repo を開く
   disabled: ["Starting is turned off (disabled in yonabe.config.json)", "起動は止めてあります（yonabe.config.json の disabled）"],
   month_limit: ["This month's container hours have reached the limit ({hours} hours)", "今月のコンテナの時間が上限（{hours}時間）に届いています"],
@@ -288,7 +313,9 @@ const HTML = {
   mcp_name_hint: ["Name (for example, github)", "名前（例: github）"],
   mcp_url: ["Server URL", "サーバの URL"],
   mcp_token: ["Token", "トークン"],
-  mcp_add: ["Add", "足す"],
+  mcp_token_hint: ["Token (leave empty to sign in)", "トークン（ログインするなら空のまま）"],
+  mcp_connect_failed: ["Could not connect", "つなげませんでした"],
+  mcp_connect_back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
   mcp_runs: ["Allow for API runs. While a run is active, every conversation can use only the servers allowed here", "API の run にも許す。run が動いている間は、どの会話も、ここを選んだサーバだけを使えます"],
   mcp_calls: ["Recent tool calls", "最近の呼び出し"],
   repo_title: ["Open a repository", "repo を開く"],
@@ -425,6 +452,22 @@ const SCRIPT = {
   mcp_failed: ["Could not read the MCP servers", "MCP のサーバを読めませんでした"],
   mcp_adding: ["Reading the tools from the server", "サーバから道具の一覧を読んでいます"],
   mcp_item: ["{allowed} of {total} tools allowed, token saved {time}", "道具 {total} 個のうち {allowed} 個を許可、トークンは {time} に保存"],
+  mcp_item_signed_in: ["{allowed} of {total} tools allowed, signed in {time}", "道具 {total} 個のうち {allowed} 個を許可、{time} にログイン"],
+  mcp_add: ["Add", "足す"],
+  mcp_connect: ["Connect", "つなぐ"],
+  mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
+  mcp_connecting: ["Opening the sign-in page of the service", "サービスのログインの画面を開いています"],
+  mcp_connected: [
+    "Connected {name}. {allowed} of {total} tools are allowed. Conversations you start from now on can use them",
+    "{name} をつなぎました。道具 {total} 個のうち {allowed} 個を許しています。この後に始めた会話から使えます",
+  ],
+  mcp_reconnect: ["Reconnect", "つなぎ直す"],
+  mcp_reconnect_label: ["Reconnect {name}", "{name} をつなぎ直す"],
+  mcp_reconnect_needed: ["The sign-in has ended. Reconnect to use the tools again", "ログインが切れました。つなぎ直すと、また使えます"],
+  mcp_not_revoked: [
+    "Deleted {name}. Its sign-in could not be canceled on the service. Remove Yonabe in the settings of the service",
+    "{name} を消しました。サービスの側のログインは取り消せませんでした。サービスの設定の画面で Yonabe を外してください",
+  ],
   mcp_item_runs: [", also allowed for API runs", "、API の run にも許可"],
   mcp_tools: ["Choose tools", "道具を選ぶ"],
   mcp_tools_label: ["Choose the tools of {name}", "{name} の道具を選ぶ"],

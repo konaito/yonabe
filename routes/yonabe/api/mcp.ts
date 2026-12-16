@@ -46,6 +46,6 @@ export const DELETE = defineHandler(async (c) => {
   const lang = pickLang(c.req.header("accept-language"));
   const body = (await c.req.json().catch(() => null)) as Body;
   const name = parseName(body?.name);
-  const ok = typeof name === "string" && (await workspace().deleteMcp(name));
-  return ok ? c.json({ ok }) : c.json({ ok, ...errorBody(msg("mcp_server_not_found"), lang) }, 404);
+  const { removed, revoked } = typeof name === "string" ? await workspace().deleteMcp(name) : { removed: false, revoked: null };
+  return removed ? c.json({ ok: true, revoked }) : c.json({ ok: false, ...errorBody(msg("mcp_server_not_found"), lang) }, 404);
 });
