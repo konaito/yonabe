@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>routing selftest</title>
+  </head>
+  <body>
+    <script>
+      // scripts/routing-relay.ts が、lib/routing.ts のスクリプトを head に足して配る。引数が落ちないことを、ブラウザの本物の fetch、XHR、WebSocket で見る
+      const results = {};
+      const echo = (input = "/__check/echo", init) => fetch(input, init).then((r) => r.json());
+      const socket = (url, ...rest) =>
+        new Promise((done, fail) => {
+          const ws = new WebSocket(url, ...rest);
+          ws.onmessage = (e) => (done({ ...JSON.parse(e.data), chosen: ws.protocol, kind: ws instanceof WebSocket }), ws.close());
+          ws.onerror = () => fail(new Error("socket error"));
+        });
+      const wsUrl = `${location.origin.replace("http", "ws")}/__check/ws`;
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      /** 途中で止めたときの失敗が、包んでいない fetch と同じか。理由の渡り方はブラウザごとに違う */
+      const stopsLikeNative = async (call) => {
+        const run = async (F) => {
+          const started = performance.now();
+          const c = new AbortController();
+          setTimeout(() => c.abort(new Error("stopped by the test")), 100);
+          const how = await call(F, c.signal).then(
+            () => "finished",
+            (e) => `${e.name}: ${e.message}`,
+          );
+          return performance.now() - started < 3000 ? how : "too late";
+        };
+        const [wrapped, native] = [await run(fetch), await run(frame.contentWindow.fetch)];
+        return (wrapped === native && !/finished|too late/.test(wrapped)) || `${wrapped} / ${native}`;
+      };
+      const other = (init) => fetch("OTHER_ORIGIN/__check/other", init).then((r) => r.text());
+
+      const tests = {
+        header: async () => (await echo()).header === "ENV",
+        post: async () => {
+          const r = await echo("/__check/echo", { method: "POST", body: "本文", headers: { "x-a": "1" } });
+          return r.method === "POST" && r.body === "本文" && r.custom === "1" && r.header === "ENV";
+        },
+        form: async () => {
+          const body = new FormData();
+          body.append("f", new Blob(["file"]), "f.txt");
+          return /filename="f.txt"[\s\S]*file/.test((await echo("/__check/echo", { method: "POST", body })).body);
+        },
+        request: async () => {
+          const r = await echo(new Request("/__check/echo", { method: "PUT", body: "b", headers: { "x-a": "2" } }));
+          return r.method === "PUT" && r.body === "b" && r.custom === "2" && r.header === "ENV";
+        },
+        requestAsInit: async () => {
+          const r = await echo("/__check/echo", new Request("/elsewhere", { method: "PUT", headers: { "x-a": "3" } }));
+          return r.method === "PUT" && r.custom === "3" && r.header === "ENV";
+        },
+        requestFromFrame: async () => {
+          const r = await echo(new frame.contentWindow.Request(`${location.origin}/__check/echo`, { method: "PUT", body: "b", headers: { "x-a": "4" } }));
+          return r.method === "PUT" && r.custom === "4" && r.header === "ENV";
+        },
+        referrer: async () => (await echo(new Request("/__check/echo"))).referer === location.href,
+        noReferrer: async () => (await echo(new Request("/__check/echo", { referrerPolicy: "no-referrer" }))).referer === null,
+        abort: () => stopsLikeNative((F, signal) => F("/__check/slow", { signal })),
+        abortRequest: () => stopsLikeNative((F, signal) => F(new Request("/__check/slow", { signal }))),
+        timeout: () => stopsLikeNative((F) => F("/__check/slow", { signal: AbortSignal.timeout(100) })),
+        invalid: async () => (await fetch("/__check/echo", { method: "GET", body: "x" }).catch((e) => e.name)) === "TypeError",
+        xhr: () =>
+          new Promise((done) => {
+            const x = new XMLHttpRequest();
+            x.open("POST", "/__check/echo");
+            x.setRequestHeader("x-a", "5");
+            x.onload = () => {
+              const r = JSON.parse(x.responseText);
+              done(r.header === "ENV" && r.custom === "5" && r.body === "x");
+            };
+            x.send("x");
+          }),
+        socket: async () => {
+          const r = await socket(`${wsUrl}?q=%20a+b`);
+          return r.path === "?q=%20a+b&yonabe-env=ENV" && r.chosen === "" && r.kind;
+        },
+        protocols: async () => (await socket(wsUrl, ["p1", "p2"])).chosen === "p1" && (await socket(new URL(wsUrl), "p3")).chosen === "p3",
+        otherHost: async () => (await other()) === "ok" && (await other({ method: "POST", body: "x" })) === "ok",
+      };
+      (async () => {
+        for (const [name, run] of Object.entries(tests)) results[name] = await run().catch((e) => `${e.name}: ${e.message}`);
+        const from = new URLSearchParams(location.search).get("from") ?? "";
+        await fetch(`/__check/result?from=${from}`, { method: "POST", body: JSON.stringify(results) });
+        addEventListener("pagehide", () => fetch(`/__check/late?from=${from}`, { method: "POST", body: "bye", keepalive: true }));
+        location.href = "/__check/end";
+      })();
+    </script>
+  </body>
+</html>
