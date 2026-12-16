@@ -140,6 +140,66 @@ test("断った要求は Anthropic へ送らず、method と道だけをログ�
   }
 });
 
+test("Claude Code が目印を付けて呼ぶ知っている道は、断ってもログに出さない。似た道とほかの断りは出す", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  const send = (url: string, method: string, extra: Record<string, string> = {}) =>
+    relay(req(url, { ...placeholderHeaders, ...extra }, { method, body: method === "POST" ? "{}" : undefined }), async () => secrets());
+  try {
+    for (const [method, path] of [
+      ["POST", "/api/event_logging/v2/batch"],
+      ["POST", "/api/artifacts/mcp"],
+      ["POST", "/api/eval/sdk-AbC123xyz"],
+      ["GET", "/api/claude_cli/bootstrap"],
+      ["GET", "/api/claude_cli/bootstrap?model=claude-haiku-5-5"],
+    ] as const)
+      expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
+    expect(warned).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+
+    for (const [method, path] of [
+      ["GET", "/api/event_logging/v2/batch"],
+      ["POST", "/api/event_logging/v2/batch/"],
+      ["POST", "/api/artifacts/mcp/pre-publish/a1"],
+      ["POST", "/api/eval/sdk-AbC123xyz/x"],
+      ["POST", "/api/eval/sdk-"],
+      ["POST", "/api/eval-authed/sdk-AbC123xyz"],
+      ["GET", "/API/claude_cli/bootstrap"],
+      ["POST", "/api/claude_cli/bootstrap"],
+    ] as const)
+      expect([method, path, (await send(`${ANTHROPIC}${path}`, method)).status]).toEqual([method, path, 403]);
+    expect((await send(`${ANTHROPIC}/v1/messages`, "POST", { "anthropic-beta": "mcp-client-2025-04-04" })).status).toBe(403);
+    expect((await send("https://api.anthropic.com:8443/api/event_logging/v2/batch", "POST")).status).toBe(403);
+    expect(warned.mock.calls).toEqual([
+      ["egress refused: GET api.anthropic.com/api/event_logging/v2/batch"],
+      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch/"],
+      ["egress refused: POST api.anthropic.com/api/artifacts/mcp/pre-publish/a1"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-AbC123xyz/x"],
+      ["egress refused: POST api.anthropic.com/api/eval/sdk-"],
+      ["egress refused: POST api.anthropic.com/api/eval-authed/sdk-AbC123xyz"],
+      ["egress refused: GET api.anthropic.com/API/claude_cli/bootstrap"],
+      ["egress refused: POST api.anthropic.com/api/claude_cli/bootstrap"],
+      ["egress refused: POST api.anthropic.com/v1/messages"],
+      ["egress refused: POST api.anthropic.com/api/event_logging/v2/batch"],
+    ]);
+    expect(fetched).not.toHaveBeenCalled();
+  } finally {
+    fetched.mockRestore();
+    warned.mockRestore();
+  }
+});
+
+test("目印の無い要求は、知っている道でも断らずにそのまま送る", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
+  try {
+    const r = await relay(req(`${ANTHROPIC}/api/event_logging/v2/batch`, { authorization: "Bearer sk-ant-oat01-users-own-login" }, { method: "POST", body: "{}" }), async () => secrets());
+    expect(await r.text()).toBe("upstream");
+    expect((fetched.mock.calls[0][0] as Request).headers.get("authorization")).toBe("Bearer sk-ant-oat01-users-own-login");
+  } finally {
+    fetched.mockRestore();
+  }
+});
+
 test("道の書き方を変えても、一覧に無い道へ値を付けて送らない", () => {
   const ALLOWED = ["/v1/messages", "/v1/messages/count_tokens", "/api/claude_code/settings", "/api/claude_code/policy_limits"];
   for (const path of [

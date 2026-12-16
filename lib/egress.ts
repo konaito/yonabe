@@ -39,6 +39,17 @@ const CLAUDE_ROUTES = new Set([
   "GET /api/claude_code/policy_limits",
 ]);
 /**
+ * Claude Code 2.1.347 が目印を付けて呼び、CLAUDE_ROUTES に無いので断る道。断った記録をログに出さない。
+ * ここに無い道を断ったときは今までどおり出し、Claude Code の新しい版が呼び始めた道に気づけるようにする（docs/03）
+ */
+const QUIET_REFUSALS = new Set(["POST /api/event_logging/v2/batch", "POST /api/artifacts/mcp", "GET /api/claude_cli/bootstrap"]);
+const QUIET_EVAL = /^\/api\/eval\/sdk-[A-Za-z0-9]+$/;
+const quietRefusal = (req: Request) => {
+  const url = new URL(req.url);
+  if (url.protocol !== "https:" || url.hostname !== "api.anthropic.com" || url.port) return false;
+  return QUIET_REFUSALS.has(`${req.method} ${url.pathname}`) || (req.method === "POST" && QUIET_EVAL.test(url.pathname));
+};
+/**
  * Messages API から MCP につなぐ機能は、mcp-client- の beta の header が無いと使えない。受け付ける beta は認証の種類で変わり、
  * setup-token では確かめられないので、mcp- で始まるものは全部断る。Claude Code 2.1.347 は推論の要求にどれも付けない（docs/03）
  */
@@ -179,7 +190,7 @@ export async function relay(req: Request, secrets: () => Promise<EgressSecrets>)
   const next = authorize(read, await secrets());
   if (next instanceof Response) {
     const url = new URL(req.url);
-    console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
+    if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
     return next;
   }
   return fetch(next, { redirect: "manual" });
