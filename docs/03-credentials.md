@@ -276,6 +276,13 @@ Cloudflareの[Durable Object Container](https://developers.cloudflare.com/contai
 | 中継を入れた後 | コンテナの中で、nodeの利用者が読める全プロセスの環境変数と、`/home/node`、`/tmp`、`/root`、`/opt`のファイル | 本物の値は0件 |
 | 値を付ける道を4つに絞った後 | run 2回 | どちらも動いた。断られた道は「Claudeの値を付ける道」に書いた |
 
+2026-12-17に、67d5cddの版で、渡した環境変数が届くことを持ち主の環境で確かめた（1回）。
+
+- 預けた値でClaude Codeの会話を1ターン流した。claudeのプロセスに`DISABLE_TELEMETRY=1`と`CLAUDE_CODE_DISABLE_ARTIFACT=1`があり、返事も来た
+- 起こしてから止めるまで（2回分）のWorkers Logsに、`egress refused`の行は0件だった。`event_logging`、`eval`、`artifacts/mcp`への要求も、断ったものと通したものの両方で0件だった。同じ時間帯の`claude_cli/bootstrap`の要求は7件あったので、ログは届いている
+- 直す前は、同じ環境の約18時間のログに、`egress refused`の行が406行あった
+- `t3 serve`と、その子のプロセスの全部に`T3CODE_TELEMETRY_ENABLED=false`があった
+
 ## コンテナの中での置き場
 
 ```
@@ -386,8 +393,8 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - 中継を入れた後の、長いターンと、T3 CodeのPRボタン
 - 本番のコンテナをrootで探すこと。本番で探したのは、nodeの利用者が読める範囲だけである
 - 本番で、別のrepoのセッションのBashに、repoの環境変数が入らないこと
-- 本番で、預けた値のrunのclaudeに`DISABLE_TELEMETRY`と`CLAUDE_CODE_DISABLE_ARTIFACT`が届き、event_logging、eval、artifacts/mcpが送られなくなること。手元のDockerでだけ確かめた
-- 本番のt3 serveに`T3CODE_TELEMETRY_ENABLED=false`が届くこと。手元では、Workerのexecと同じく`env -i`で起こして確かめた
+- 本番で、runのclaudeに`DISABLE_TELEMETRY`と`CLAUDE_CODE_DISABLE_ARTIFACT`が届くこと。確かめたのは会話のclaudeだけである
+- 本番で、T3 Codeの利用統計の送信が0件になること。手元のDockerでだけ確かめた
 - 本物のsetup-tokenで、許した2つの`GET`が何を返すか。手元では、偽のsetup-tokenを預け、`/v1/messages`だけを試験用のAPIキーに付け替えて動かした。2つの`GET`には401が返り、ターンは終わった
 - 本物のsetup-tokenで`/v1/mcp_servers`がコネクタの一覧を返すか。[Authentication](https://code.claude.com/docs/en/authentication)には、setup-tokenは"can't establish Remote Control sessions or fetch claude.ai connectors"とある。Anthropicの側で断られる見込みだが、呼んでいない
 - 対話のclaudeで`/usage`の画面を開いたときの要求。`/api/oauth/usage`への要求は出なかったが、画面が開いたことは確かめられなかった
