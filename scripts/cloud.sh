@@ -22,7 +22,8 @@
 #   wait <phase> [秒]       その状態になるまで待つ
 #   project [パス]          t3 の画面でプロジェクトを足す（既定は ~/work/demo）
 #   new [worktree]          新しいスレッドの下書きを開く。プロジェクトが2つ以上あれば AC_PROJECT（既定は demo）を選ぶ
-#   send <文>               いま開いているスレッドか下書きに Haiku 5.5 で送る（待たない）
+#   send <文>               いま開いているスレッドか下書きに Haiku 5.5 で送り、送られたのを見て戻る。ターンの終わりは待たない
+#                           Enter が拾われず文が欄に残っていれば1回だけ送り直す。送られたか分からなければ送り直さずに失敗にする
 #   turn <文> [待つ秒]      送って、終わるまでの秒数を出す
 #   env                     repo の環境変数の一覧の JSON（名前と時刻だけ）
 #   env-set <owner/repo> <名前>      標準入力の値を「repo の環境変数」の欄から保存する（値は出さない）
@@ -63,6 +64,39 @@ try() { # <秒> <find の引数...>
   local i limit="$1"; shift
   for ((i = 0; i < limit; i++)); do ab find "$@" >/dev/null 2>&1 && return 0; sleep 1; done
   return 1
+}
+composer() { js "(()=>{const c=document.querySelector('[role=textbox][contenteditable=true]');const b=[...document.querySelectorAll('button')];return JSON.stringify({text:c?c.innerText.trim():null,ready:b.some(x=>x.ariaLabel==='Submit message'&&!x.disabled),busy:b.some(x=>x.ariaLabel==='Stop generation'),path:location.pathname})})()" | jq -r .; }
+finished() { api metrics 2>/dev/null | jq -r '.turns | select(.completed != null) | .completed + (.failed // 0)' 2>/dev/null || true; }
+delivery() { # <いまの入力欄の JSON> <Enter の前の入力欄の JSON>。sent、held、unknown のどれか
+  local r; r=$(jq -r --argjson b "$2" 'if .text == "" or (.busy and ($b.busy | not)) or .path != $b.path then "sent" elif .text == $b.text then "held" else "unknown" end' <<<"$1" 2>/dev/null || true)
+  echo "${r:-unknown}"
+}
+# 機械が混んでいると、Enter が拾われないことがある（#33）。二重に送らないことを優先し、送り直すのは、入れた文が欄にそのまま残っているときの1回だけにする
+send_message() { # <文>。Enter を押した時刻を T に入れる
+  local s before i n
+  case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+  if ! ab find role button click --name "Claude Haiku" >/dev/null 2>&1; then
+    try 20 role button click --name "Claude Opus" || try 5 role button click --name "Claude Sonnet" || die "モデルの欄が無い"
+    try 10 role option click --name "Claude Haiku 5.5" || die "Haiku 5.5 が無い"
+  fi
+  ab press Escape >/dev/null; ab wait 300 >/dev/null
+  try 10 role textbox fill "$1" --name "Message" || die "入力欄が無い"
+  for ((i = 0; i < 40; i++)); do s=$(composer || true); [ "$(jq -r '.text != "" and .text != null and .ready' <<<"$s" 2>/dev/null)" = true ] && break; sleep 0.25; done
+  [ "$(jq -r '.text != "" and .text != null and .ready' <<<"$s" 2>/dev/null)" = true ] || die "入力欄に文が入らない: $s"
+  before=$s
+  for n in 1 2; do
+    T=$(now)
+    if [ "$n" = 1 ]; then ab press Enter >/dev/null; else ab find role button click --name "Submit message" --exact >/dev/null 2>&1 || die "送り直すボタンが押せない: $s"; fi
+    for ((i = 0; i < 20; i++)); do
+      s=$(composer || true)
+      case "$(delivery "$s" "$before")" in
+        sent) return 0 ;;
+        unknown) die "送られたか分からないので、送り直さずに止める: $s" ;;
+      esac
+      sleep 0.25
+    done
+  done
+  die "2回押しても送られない: $s"
 }
 
 cmd="${1:?命令を渡す}"; shift || true
@@ -142,46 +176,45 @@ case "$cmd" in
     # 初めての画面（/welcome）なら抜けて、~/work/demo をプロジェクトに足す
     ab open "$URL/" >/dev/null; ab wait 3000 >/dev/null
     case "$(ab get url)" in */welcome*) try 20 role button click --name "Start" --exact || die "Start が無い"; ab wait 2000 >/dev/null ;; esac
-    try 20 role button click --name "Add project" || die "Add project が無い"
+    try 20 role combobox click --name "Projects" --exact || die "Projects の欄が無い"
+    try 10 role option click --name "Add project" --exact || die "Add project が無い"
     try 10 role option click --name "Local folder" || die "Local folder が無い"
     try 10 role combobox fill "${1:-~/work/demo}" --name "Enter path" || die "パスの欄が無い"
-    ab press Enter >/dev/null; ab wait 2500 >/dev/null; ab get url ;;
-  send)
-    # いま開いているスレッド（か下書き）に送る。終わりは待たない
-    case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
-    if ! ab find role button click --name "Claude Haiku" >/dev/null 2>&1; then
-      try 20 role button click --name "Claude Opus" || try 5 role button click --name "Claude Sonnet" || die "モデルの欄が無い"
-      try 10 role option click --name "Claude Haiku 5.5" || die "Haiku 5.5 が無い"
-    fi
-    ab press Escape >/dev/null; ab wait 300 >/dev/null
-    try 10 role textbox fill "$1" --name "Message" || die "入力欄が無い"
-    ab press Enter >/dev/null ;;
+    ab press Enter >/dev/null; ab wait 2500 >/dev/null
+    ! ab find role heading text --name "Failed to add project" --exact >/dev/null 2>&1 || die "t3 がプロジェクトを足せなかった: ${1:-~/work/demo}"
+    ab get url ;;
+  send) send_message "$1" ;;
   new)
     # 新しいスレッドの下書きを開く。worktree を渡すと、スレッドごとに別の worktree で動かす
-    try 20 role button click --name "New thread" || die "New thread が無い"
+    try 20 role button click --name "New thread" --exact || die "New thread が無い"
     # 起動した直後は、押す前から下書きの URL にいる。URL だけで判断せず、選ぶ画面が出ていれば選ぶ
-    picked=0
+    # 選択肢の名前は「demo Current · Local · <パス>」の形で、部分一致では demo が demo2 にも当たる。名前の部分がちょうど同じものを押す
+    project="${AC_PROJECT:-demo}"; picked=0
     for i in $(seq 40); do
-      ab find role option click --name "${AC_PROJECT:-demo}" >/dev/null 2>&1 && { picked=1; break; }
+      k=$(js "[...document.querySelectorAll('[role=listbox] [role=option]')].findIndex(o=>[...o.querySelectorAll('span')].find(s=>!s.children.length&&s.textContent.trim())?.textContent.trim()===$(printf %s "$project" | jq -Rs .))" 2>/dev/null | jq -r . 2>/dev/null || true)
+      [ "${k:--1}" -ge 0 ] && ab find nth "$k" '[role=listbox] [role=option]' click >/dev/null 2>&1 && { picked=1; break; }
       [ "$i" -ge 6 ] && case "$(ab get url)" in */draft/*) [ "$(js "!document.querySelector('[role=listbox]')" | jq -r .)" = true ] && { picked=1; break; } ;; esac
       sleep 0.25
     done
-    [ "$picked" = 1 ] || die "プロジェクト ${AC_PROJECT:-demo} を選べない"
+    [ "$picked" = 1 ] || die "プロジェクト ${project} を選べない"
     ab wait 800 >/dev/null
+    try 5 role button text --name "New thread in ${project}" --exact || die "下書きのプロジェクトが ${project} になっていない"
     if [ "${1:-}" = worktree ]; then
-      try 10 role combobox click --name "Workspace" || die "Workspace の欄が無い"
-      try 10 role option click --name "New worktree" || die "New worktree が無い"
+      try 10 role combobox click --name "Workspace" --exact || die "Workspace の欄が無い"
+      try 10 role option click --name "New worktree" --exact || die "New worktree が無い"
     fi ;;
   turn)
     # 送って、動いているターンが無くなるまで待つ。Stop generation が一度出てから消えたら終わり
-    "$0" send "$1"; T=$(now); seen=0
-    for _ in $(seq $(( ${2:-120} * 3 ))); do
+    # 短いターンは Stop generation が出て消えるのを見逃すので、終わったターンの数が増えたことでも終わりと見る
+    finished0=$(finished); send_message "$1"; seen=0; ended=0
+    for i in $(seq $(( ${2:-120} * 3 ))); do
       r=$(js "[...document.querySelectorAll('button')].some(b=>b.ariaLabel==='Stop generation')" | jq -r .)
       [ "$r" = true ] && seen=1
       [ "$r" = false ] && [ "$seen" = 1 ] && break
+      if [ "$r" = false ] && [ -n "$finished0" ] && [ $((i % 5)) = 0 ]; then n=$(finished); [ -n "$n" ] && [ "$n" -gt "$finished0" ] && { ended=1; break; }; fi
       sleep 0.3
     done
-    [ "$seen" = 1 ] && [ "$r" = false ] || die "ターンが終わらない（seen=${seen}）"
+    [ "$r" = false ] && { [ "$seen" = 1 ] || [ "$ended" = 1 ]; } || die "ターンが終わらない（seen=${seen}）"
     jq -nc --argjson s "$(since "$T")" --arg w "$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .)" '{turnSeconds:$s, shown:$w}' ;;
   history) # [検索の語] 一覧の JSON。止まっていても読める
     on_panel; api "history?q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;

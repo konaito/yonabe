@@ -15,3 +15,4 @@ t3 の画面で「New thread」を押し、文を入れて Enter。
 ## Gotchas
 - 送信の後に「Stop generation」が一度も出ないときは、モデルか鍵が使えていない。`scripts/cloud.sh shot` で画面を見る
 - 既定のモデルは Opus。`send` は Haiku 5.5 に変えてから送る
+- `send` と `turn` が「送られたか分からない」で止まったときは、送り直さない。二重に送ったかどうかを画面で見てから続ける
