@@ -4,6 +4,8 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 2026-12-17に、Cloudflareの上の持ち主の環境で、c494a69の版を本物のアカウントで確かめた。Codexとagyのどちらにもログインでき、1ターンずつ返事が来た。止めて起こした後も、入り直さずに前の会話の続きに返事が来た。t3の権限はfull accessで、どれも1回ずつである（「持ち主の環境で試した」の節）。
 
+同じ日に、67d5cddの版でほかの権限も試した。Autoでは、Codexのコマンドが1つも動かなかった。Codexの会話は、t3の権限をFull accessかSupervisedにして使う（「持ち主の環境で、権限を変えて試した」の節）。
+
 ## 決めたこと
 
 - 対象は、t3の画面で人が進める会話だけである。`POST /api/runs`、ラベルから頼むrun、MCPから頼むrunは、Claude Codeのままにする。歯止めの多くがClaude Code専用だからである（「歯止め」の節）
@@ -155,11 +157,20 @@ Cloudflareでイメージを引く時間そのものは測っていない。持�
 - `openai-curated`を写し直すのは`core-plugins/src/loader.rs`の`refresh_curated_plugin_cache`で、`.tmp/plugins`を取った後に動く。`manager.rs`の`maybe_start_curated_repo_sync_for_config`は、remoteのcatalogが使えるときは`.tmp/plugins`を取らない。remoteのcatalogは、`features/src/lib.rs`の`remote_plugin`で既定で有効である
 - 人が足したmarketplaceのcloneの置き場は、`core-plugins/src/installed_marketplaces.rs`の`.tmp/marketplaces`で、もとから退避の外にある。Gitのmarketplaceのcloneが無ければ、起動の仕事が`core-plugins/src/marketplace_upgrade.rs`の`upgrade_configured_git_marketplace`でcloneし直す。pluginを写し直すのは、app-serverがpluginの一覧を求められたときだけである（`app-server/src/request_processors/plugins.rs`）。写しが無いpluginは、`loader.rs`の`load_plugin`が`plugin is not installed`として読まない
 
-外したので、ChatGPTでログインした人は、起動のたびにアカウントのpluginを落とし直す。落とし直しは裏で進み、終わるまでは、そのpluginのskillとMCPは読み込まれない。落とせなかったものは、次の同期まで使えない。どちらもソースで読んだだけで、試していない。落とす先はAPIが返すURLで、ソースに決まったホストは無い。中継（`lib/egress.ts`の`EGRESS_HOSTS`）はGitHubとAnthropicのホストだけなので、GitHubのURLでなければ中継を通らない。返るホストは確かめていない。
+外したので、ChatGPTでログインした人は、起動のたびにアカウントのpluginを落とし直す。落とし直しは裏で進み、終わるまでは、そのpluginのskillとMCPは読み込まれない。落とせなかったものは、次の同期まで使えない。どちらもソースで読んだだけで、試していない。落とし直すことは、持ち主の環境で見た（この節の、外す前と外した後の表の下）。落とす先はAPIが返すURLで、ソースに決まったホストは無い。中継（`lib/egress.ts`の`EGRESS_HOSTS`）はGitHubとAnthropicのホストだけなので、GitHubのURLでなければ中継を通らない。返るホストは確かめていない。
 
 入れたままにすると、ターンの終わり、10分ごと、止める前の保存のたびに、この分を暗号化して運ぶ。`.tmp`の下のpluginsの写しも、起動のたびに取り直す形を採っている。同じ決め方で、アカウントから取り直せるものだけを外した。
 
-持ち主の環境では、本物のアカウントでログインして1ターン動かした後、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。後で、外す前の版のコンテナを止めて起こした直後に内訳を見た（1回）。`plugins/cache`の下は、`openai-curated-remote`（46MB、plugin 17個）と`created-by-me-remote`（1MB以下、1個）だけで、どちらも外す側である。一時の置き場は空で、`~/.codex`は53MBだった。`~/.codex/.tmp`は無く、ChatGPTでログインしていると`.tmp/plugins`を取らない、という読みと合う。この起動では、退避が102,718,491バイトで、復元に9,195ms、画面が開くまでに18.9秒かかった。外した後の退避の大きさと復元の時間は、まだ測っていない。
+持ち主の環境では、本物のアカウントでログインして1ターン動かした後、`~/.codex`が54MBで、うち`plugins/cache`が46MBだった。このとき退避は約72MBから約103MBに増えた（1回）。後で、外す前の版のコンテナを止めて起こした直後に内訳を見た（1回）。`plugins/cache`の下は、`openai-curated-remote`（46MB、plugin 17個）と`created-by-me-remote`（1MB以下、1個）だけで、どちらも外す側である。一時の置き場は空で、`~/.codex`は53MBだった。`~/.codex/.tmp`は無く、ChatGPTでログインしていると`.tmp/plugins`を取らない、という読みと合う。この起動では、退避が102,718,491バイトで、復元に9,195ms、画面が開くまでに18.9秒かかった。
+
+外した後の版も、持ち主の環境で測った（2026-12-17、回数の無いものは1回）。
+
+| | 外す前 | 外した後 |
+| --- | --- | --- |
+| 退避の大きさ | 103.1MB | 72.2MB |
+| 起こしたときの、退避の取得から展開まで | 8.4〜9.6秒（5回） | 6.0秒 |
+
+外した後の退避から起こすと、直後は`plugins/cache`にpluginが3個（12MB）あった。Codexの会話を1ターン流した約1分後には、17個（46MB）と`created-by-me-remote`の1個がそろった。Codexが自分で取り直している。前の会話の続きにも返事が来た。もう一度止めたときの退避は72.5MBで、取り直した分は入らなかった。
 
 pluginを入れる途中の一時の置き場は2つある。`plugin-materialization/src/remote_bundle.rs`の`plugins/.remote-plugin-install-staging`と、`core-plugins/src/npm_source.rs`の`plugins/.marketplace-plugin-source-staging`である。どちらも`tempdir_in`で作り、入れ終われば消える。入れる途中で止まると中身が残る。古いものを消す処理は、このソースでは見つけていない。外したので、起動のたびの落とし直しの間に動いたままの保存をしても、途中の写しは退避に入らない。
 
@@ -283,7 +294,9 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
   - agyのコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）がある。t3はagyに、コマンドからt3の道具を呼ぶ方法を教える
   - t3のpolicyとスレッドの`toolOverrides`は、MCPのサーバとskillを丸ごと切り替えるだけで、道具を1つずつは切れない（t3 0.1.16の`t3 policy settings`とソース）
 - ログインを読ませない検査は、Claude Codeの道具だけに付く。Codexとagyは、コマンドで互いのログインを読める。Claude Codeでも、`f=auth; cat ~/.codex/$f.json`のように語を変数に分けると、`guard.mjs`は止めなかった（手元のnodeで入力の形を流した）
-- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。`git`のラッパーも同じ見分けを使う。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。Cloudflareの上では確かめていない
+- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。`git`のラッパーも同じ見分けを使う。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。サンドボックスの中での見分けは、確かめていない
+  - Cloudflareの上では、Autoの会話でサンドボックスが起動せず、コマンドが1つも動かなかった。Supervisedの会話で承認したコマンドは、サンドボックスの外で動き、歯止めが付いた（「持ち主の環境で、権限を変えて試した」の節）
+  - Autoで起動しないのは、プロセスが持つcapabilityのためと考えられる。Codexに入っているbubblewrapは、root以外の利用者のプロセスにcapabilityがあると、`Unexpected capabilities but not setuid`と出して終わる（`codex-rs/vendor/bubblewrap/bubblewrap.c`の`acquire_privs`。手元のDockerで`node`のプロセスにcapabilityを1つ付けると、この文が出た）。Cloudflareのコンテナでは、全プロセスがrootと同じcapabilityを持つ（docs/03の「コンテナの外に置く」）
 
 ### 入口で目印の環境変数を付ける形（比べた。入れていない）
 
@@ -294,7 +307,7 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - t3の設定の「Update」で`$HOME`の下に入れた版や、設定のBinary pathで指した版は、入口の台本を通らない
 - 本物のサンドボックスが手元で動かず、どちらの形でも確かめられない
 
-このため入れず、サンドボックスの中は`T3CODE_THREAD_ID`の見分けに任せた。Cloudflareの上でサンドボックスが動くかと、その中でどう見えるかは、確かめていない
+このため入れず、サンドボックスの中は`T3CODE_THREAD_ID`の見分けに任せた。Cloudflareの上では、Autoの会話のサンドボックスは起動しなかった。サンドボックスの中でどう見えるかは、確かめていない
 - agyが動かすコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）と、Gemini APIのキーの形でログインしたときの`GEMINI_API_KEY`が引き継がれる。名前だけを見た
 
 ### ログインの情報を読めるもの（実際に試した）
@@ -331,6 +344,18 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - 起動して画面が開くまでの時間（「イメージの大きさ」の節の表）
 - Codexを有効にする前の画面には「Not installed.」と「Install Codex」が出て、有効にすると「Installed.」に変わった。有効にした後は「Sign in from Codex's provider settings, or run `codex login`」と出た
 
+#### 持ち主の環境で、権限を変えて試した
+
+2026-12-17に、67d5cddの版で、Codex（GPT-6-Luna）の会話を試験用のrepoで試した。どれも1回ずつである。
+
+| t3の権限 | 結果 |
+| --- | --- |
+| Auto | Codexのサンドボックスが起動せず、コマンドが1つも動かなかった。`bwrap: Unexpected capabilities but not setuid, old file caps config?`と出た。Codexは、ファイルを読むこともできない |
+| Supervised | 承認したコマンドは、サンドボックスの外で動いた。`container/agent-context.sh`はCodexの作業と見分け、`T3CODE_THREAD_ID`と`CLAUDECODE`を消しても同じだった。`gh auth token`と`git push --no-verify`は、どちらも止まった |
+| Full access | `pull_request_merge`は、Codexのhookが止めた。本物のGitHubのPRは開いたままで、`main`も動かなかった |
+
+CodexのAuto-accept editsと、agyのfull access以外は試していない。
+
 #### 手元のDockerで試した
 
 手元のDocker（linux/amd64のエミュレート、t3 0.1.16）で、2026-12-16に試した。本物のアカウントでは、どれもログインしていない。
@@ -360,15 +385,14 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 ### 未確認
 
-- t3の権限がfull access以外の会話で、Codexとagyを動かすこと。本物のアカウントで試したのは、full accessの会話の1ターンずつと、止めて起こした後の1回だけである
+- CodexのAuto-accept editsの会話と、agyのfull access以外の会話
 - 持ち主の環境で、ChatGPTのセキュリティの設定の操作（「ログインの手順」のCodexの1）が要ったか
 - Codexが`auth.json`をどのくらいの間隔で書き換えるか。agyのトークンの更新で、refresh tokenが替わるか
 - Codexにログインした直後の保存のきっかけ。記録にきっかけの名前が出ない
 - この版をデプロイした直後の最初の起動が、58.2秒と長かった理由
-- `~/.codex/plugins/cache`のremoteの6つを外した後の、退避の大きさと復元の時間。起こした後にpluginを落とし直し終えるまでの時間と、落とす先のホスト（#13）
+- 起こした後にpluginを落とし直し終えるまでの時間と、落とす先のホスト（#13）
 - agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
-- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け、Codexの`requirements.toml`のhookと`git`のラッパー
-- Codexの`requirements.toml`のhookを、本物のモデルで試すこと。試したのは偽のモデルのcode modeの1つの形だけである
-- 本物のGitHubでの`pull_request_merge`
+- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、Codexのサンドボックスの中での見分け、プロセスが持つcapabilityの値
+- Codexの`requirements.toml`のhookが、`pull_request_merge`以外の道具を止めることを、本物のモデルで試すこと
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
 - t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである
