@@ -3,6 +3,7 @@ import { readLimits } from "../lib/limits";
 import { render } from "../lib/messages";
 import {
   ANSWER,
+  askedOf,
   bearerOf,
   branchOf,
   buildPrompt,
@@ -30,6 +31,7 @@ import {
   startFailure,
   TOKEN_RE,
   withCloses,
+  type Asked,
   type Run,
   type ThreadView,
 } from "../lib/runs";
@@ -130,6 +132,32 @@ test("終わったら PR を確かめる。無ければ1回だけ催促し、そ
 test("質問には1回だけ答え、2回目は止める", () => {
   expect(nextStep(run(), view({ pendingRequestCount: 1 }), now, limits)).toEqual({ do: "send", kind: "answer", text: ANSWER });
   expect(nextStep(run({ answered: 1, turns: 2 }), view({ pendingRequestCount: 1 }), now, limits)).toMatchObject({ do: "fail", error: { kind: "needs-input" }, stop: true });
+});
+test("止めたときの質問は、止める手にだけ付ける。取れなければ付けない", () => {
+  const asked = askedOf([{ question: "どちら?" }], []);
+  expect(nextStep(run(), view({ pendingRequestCount: 1, asked }), now, limits)).toEqual({ do: "send", kind: "answer", text: ANSWER });
+  expect(nextStep(run({ answered: 1, turns: 2 }), view({ pendingRequestCount: 1, asked }), now, limits)).toMatchObject({ do: "fail", questions: [{ kind: "question", text: "どちら?" }] });
+  for (const none of [undefined, []]) expect(nextStep(run({ answered: 1, turns: 2 }), view({ pendingRequestCount: 1, asked: none }), now, limits)).not.toHaveProperty("questions");
+});
+test("質問は合わせて8000文字で切り、切った項目に印を付け、その後は入れない。短ければ印は無い", () => {
+  const q = (question: string) => ({ question, header: "H", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }], multiSelect: false });
+  const whole: Asked = { kind: "question", text: "短い", header: "H", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] };
+  expect(askedOf([q("短い")], [])).toEqual([whole]);
+  expect(askedOf([q("短い"), q("x".repeat(9_000)), q("後")], [{ text: "ls" }])).toEqual([whole, { kind: "question", text: "x".repeat(8_000 - 7), truncated: true }]);
+  // ちょうど使い切った所で次の質問が来たときも、続きがあると分かる
+  expect(askedOf([{ question: "x".repeat(8_000) }], [])).toEqual([{ kind: "question", text: "x".repeat(8_000) }]);
+  expect(askedOf([{ question: "x".repeat(8_000) }, q("後")], [])).toEqual([{ kind: "question", text: "x".repeat(8_000), truncated: true }]);
+  // 絵文字の途中で切らない
+  expect(askedOf([{ question: `${"x".repeat(7_999)}😀` }], [])).toEqual([{ kind: "question", text: "x".repeat(7_999), truncated: true }]);
+});
+test("許可の待ちは、コマンドをそのまま入れる。t3 が途中で切っていたら印を付ける", () => {
+  expect(askedOf([], [{ text: "npm publish", textTruncated: false }, { text: "echo long", textTruncated: true }])).toEqual([{ kind: "approval", text: "npm publish" }, { kind: "approval", text: "echo long", truncated: true }]);
+});
+test("質問に入ったトークンは伏せる。文の無いものと、形の違うものは捨てる", () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  expect(askedOf([{ question: `${token} を使う?`, options: [{ label: token }] }], [{ text: `echo ${token}` }])).toEqual([{ kind: "question", text: "ghp_… を使う?", options: [{ label: "ghp_…" }] }, { kind: "approval", text: "echo ghp_…" }]);
+  for (const bad of [undefined, null, "x", {}, [null, 1, "x", {}, { question: "" }, { question: "  " }, { question: 5 }, { header: "H" }]]) expect(askedOf(bad, bad)).toEqual([]);
+  expect(askedOf([{ question: "q", options: "x" }, { question: "r", options: [null, { description: "名前の無い選択肢" }] }], null)).toEqual([{ kind: "question", text: "q" }, { kind: "question", text: "r" }]);
 });
 test("送るターンは3回まで。答えと催促で使い切ったら、それ以上は送らない", () => {
   expect(nextStep(run({ turns: 3 }), view({ pendingRequestCount: 1 }), now, limits)).toMatchObject({ do: "fail", error: { kind: "needs-input" } });

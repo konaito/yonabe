@@ -1223,6 +1223,15 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.delete(`run:${id}`);
   }
 
+  /** 続きが届いたスレッドの、前の run に残した質問を消す。終わった run は putRun が書かないので直接置く */
+  private async dropQuestions(threadId: string) {
+    const ids = (await this.kv.get<string[]>("runIds")) ?? [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
+      for (const { questions, ...r } of m.values()) if (questions && r.threadId === threadId) await this.kv.put(`run:${r.id}`, r);
+    }
+  }
+
   /** threadId のある run の分だけ、新しい run を優先して書く */
   private async rewriteRunFiles() {
     const files: Record<string, string> = {};
@@ -1569,6 +1578,7 @@ class WorkspaceObject extends DurableObject<Env> {
         await container.writeRunFile(runFileName(r.threadId!), runFileBody(r));
         const view = await container.readThread(await this.mcpToken(), r.threadId!);
         await container.sendTurn(r.threadId!, text, `${r.id}-0`);
+        await this.dropQuestions(r.threadId!);
         sentRunCount = view.runCount + 1;
       }
       const latest = await this.getRun(r.id);
@@ -1646,6 +1656,7 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     if (step.do !== "fail") return void (await this.putRun(r));
     if (step.stop) await container.stopThread(r.threadId).catch(() => {});
+    if (step.questions) r.questions = step.questions;
     await this.endRun(r, "failed", step.error);
     if (step.error.kind === "limit") {
       const until = step.error.resetAt && step.error.resetAt > now ? step.error.resetAt : now + 3_600_000;

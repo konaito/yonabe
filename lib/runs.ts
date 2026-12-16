@@ -16,6 +16,9 @@ export type FailureKind = "limit" | "auth" | "transient" | "needs-input" | "need
 /** message は訳す前の文。以前の版の記録では日本語の文字列 */
 export type RunError = { kind: FailureKind; message: Text; resetAt?: number | null };
 
+/** 人に聞いたこと1つ。approval の text は、許可を求めたコマンドやファイル。truncated は、最後の文字列の途中で切ったもの */
+export type Asked = { kind: "question" | "approval"; text: string; header?: string; options?: { label: string; description?: string }[]; multiSelect?: true; truncated?: true };
+
 export type Run = {
   id: string;
   repo: string;
@@ -53,6 +56,8 @@ export type Run = {
   /** 前の見回りで、背面のサブエージェントが動いていたか */
   background?: boolean;
   error?: RunError;
+  /** 人の答えを待って終えたときに聞かれていたこと。error に入れると issue のコメントや履歴に流れるので分け、publicRun だけが出す */
+  questions?: Asked[];
   /**
    * issue: issue を直して PR を出す（既定）。follow-up: 前のスレッドに続きを送る（parent が元の run）。
    * pr: PR のブランチから新しいスレッドを起こして続きを頼む（"new": true）。follow-up と pr は、ターンが終われば done
@@ -208,7 +213,49 @@ export type ThreadView = {
   /** 終わったターンの失敗の文（error の項目と最後の返事）。終わっていなければ空 */
   failureText: string;
   lastReply: string;
+  /** いま答えを待っている質問と許可。文が取れなかったものは入らない */
+  asked?: Asked[];
 };
+
+const ASKED_CHARS = 8_000;
+type Raw = Record<string, unknown>;
+const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter((x) => typeof x === "object" && x !== null) : []);
+
+/**
+ * t3 の質問（t3_pending_request の questions）と許可の待ち（t3_thread_read の approval_request）から、API で返す形。
+ * 合わせて ASKED_CHARS 文字で切り、切った所より後は入れない
+ */
+export function askedOf(questions: unknown, approvals: unknown): Asked[] {
+  let left = ASKED_CHARS;
+  let cut = false;
+  const take = (v: unknown): string | undefined => {
+    const s = typeof v === "string" ? redact(v).trim() : "";
+    if (!s || cut) return undefined;
+    const kept = s.slice(0, left).replace(/[\uD800-\uDBFF]$/, "");
+    left -= kept.length;
+    cut = kept.length < s.length;
+    return kept || undefined;
+  };
+  const out: Asked[] = [];
+  for (const q of rows(questions)) {
+    const text = take(q.question);
+    if (!text) continue;
+    const header = take(q.header);
+    const options = rows(q.options).flatMap((o) => {
+      const label = take(o.label);
+      const description = label && take(o.description);
+      return label ? [{ label, ...(description ? { description } : {}) }] : [];
+    });
+    out.push({ kind: "question", text, ...(header ? { header } : {}), ...(options.length ? { options } : {}), ...(q.multiSelect === true ? { multiSelect: true } : {}) });
+  }
+  for (const a of rows(approvals)) {
+    const text = take(a.text);
+    if (text) out.push({ kind: "approval", text, ...(a.textTruncated === true ? { truncated: true } : {}) });
+  }
+  const last = out.at(-1);
+  if (cut && last) last.truncated = true;
+  return out;
+}
 
 /**
  * t3 の pendingBackgroundTasks のうち、終わるまで run を終わりとみなさないものの数。t3 の画面が「動いている」と見せる条件と同じで、
@@ -222,7 +269,7 @@ export type Step =
   | { do: "send"; kind: "answer" | "nudge" | "retry"; text: string }
   | { do: "check-pr" }
   | { do: "done" }
-  | { do: "fail"; error: RunError; stop: boolean };
+  | { do: "fail"; error: RunError; stop: boolean; questions?: Asked[] };
 
 const RUNNING = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 export const ANSWER = "Nobody is here to answer. Decide for yourself and carry on. Finish by opening the pull request, or by saying why this cannot be fixed.";
@@ -241,7 +288,7 @@ export function nextStep(run: Run, t: ThreadView, now: number, limits: Limits, p
   if (run.sentRunCount !== undefined && t.runCount < run.sentRunCount) return { do: "wait" };
   if (t.pendingRequestCount > 0) {
     if (run.answered < 1 && run.turns < limits.runTurns) return { do: "send", kind: "answer", text: ANSWER };
-    return { do: "fail", error: { kind: "needs-input", message: msg("run_needs_input") }, stop: true };
+    return { do: "fail", error: { kind: "needs-input", message: msg("run_needs_input") }, stop: true, ...(t.asked?.length ? { questions: t.asked } : {}) };
   }
   const ended = t.status === "completed" || t.status === "idle";
   // waiting は、Claude Code が裏で動かしているコマンドやサブエージェントの終わりを待つ状態でもある。終わりとみなさない
@@ -395,7 +442,7 @@ export function bearerOf(header: string | null): string | null {
 
 /** API が返す run。トークンの id と冪等の鍵は返さない。error の code は文の名前で、以前の版の記録には無い（null） */
 export function publicRun(r: Run, origin: string | null, lang: Lang) {
-  const { tokenId: _t, idempotencyKey: _k, sentRunCount: _s, startTries: _st, background: _b, waitUntil, error, ...rest } = r;
-  const shown = error && { ...error, message: render(error.message, lang), code: typeof error.message === "string" ? null : (error.message.code satisfies Code) };
+  const { tokenId: _t, idempotencyKey: _k, sentRunCount: _s, startTries: _st, background: _b, waitUntil, error, questions, ...rest } = r;
+  const shown = error && { ...error, message: render(error.message, lang), code: typeof error.message === "string" ? null : (error.message.code satisfies Code), ...(questions ? { questions } : {}) };
   return { ...rest, ...(shown ? { error: shown } : {}), waitUntil: waitUntil ?? null, threadUrl: r.threadPath && origin ? `${origin}${r.threadPath}` : null };
 }

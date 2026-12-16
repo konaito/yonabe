@@ -62,7 +62,7 @@ queued → starting → running → done / failed / cancelled
 | --- | --- |
 | 1件30分（`limits.runMinutes`） | claude を止めて failed（timeout）。issue に失敗の種類を書く |
 | 送るターンは3回まで | 最初の依頼、質問への答え1回、PR の催促1回 |
-| 質問が来た | 1回だけ「人はいません。自分で決めて」と答える。2回目は failed（needs-input）。issue に失敗の種類を書く |
+| 質問が来た | 1回だけ「人はいません。自分で決めて」と答える。2回目は failed（needs-input）にし、そのときの質問を `error.questions` に入れる（下の「聞かれたこと」）。issue に失敗の種類を書く |
 | ターンが終わっても、背面のサブエージェントが動いている | 終わりとみなさずに待つ。この間の t3 の状態は `waiting` で、`pendingBackgroundTasks` にサブエージェントが並ぶ。終わると、Claude Code が結果を受けるターンを自分で始める。そのターンが始まるまでの約1秒は `completed` に見えるはずなので（ターンの時刻からの推定で、実物では見ていない）、前の見回りで動いていたらもう1回だけ待つ。待つのは1件の時間の上限まで |
 | PR が出ないまま終わった | 1回だけ催促する。それでも無ければ failed（no-pr）。最後の返事は run の `error` に入れ、issue には書かない |
 | 足りない環境変数を知らせて、PR が出ないまま終わった | 催促せずに failed（needs-env）。issue に足りない名前を書く。値が保存されたら、同じスレッドで続く（下の「足りない環境変数」） |
@@ -74,6 +74,46 @@ queued → starting → running → done / failed / cancelled
 | スレッドが読めない | 読めないまま30分たてば failed（timeout） |
 
 issue の run が failed になったときは、Yonabe が issue に失敗の種類（`no-pr` など）と run の id を1回書く。理由の文（Claude の最後の返事、t3 と git の標準エラー）は issue に書かず、`GET /api/runs/:id` の `error.message` と画面の履歴で見せる。公開の repo ではコメントをだれでも読め、`lib/redact.ts` は符号化した値を伏せられないためである。書かないのは、人が t3 の画面か Yonabe の画面で止めたもの、時間の歯止めでコンテナが止まったもの、中止したもの。
+
+### 聞かれたこと
+
+needs-input で終わった run の `error` には、止めたときに Claude Code が聞いていたことを `questions` に入れる。頼んだ側はこれを人に見せ、答えを `POST /api/runs/:id/messages` の `text` で返せる。
+
+```json
+"error": {
+  "kind": "needs-input",
+  "message": "Stopped because it kept waiting for an answer. Open the thread to continue",
+  "code": "run_needs_input",
+  "questions": [
+    {
+      "kind": "question",
+      "text": "Which database should the new table go in?",
+      "header": "Database",
+      "options": [
+        { "label": "Postgres", "description": "The main database" },
+        { "label": "SQLite", "description": "The local cache" }
+      ]
+    }
+  ]
+}
+```
+
+| 項目 | 中身 |
+| --- | --- |
+| `kind` | `question` は質問（`AskUserQuestion`）。`approval` は許可を求めて待っていたもので、`text` はコマンドかファイルの道のままである |
+| `text` | 聞かれた文。`header` は質問の短い見出し |
+| `options` | 選択肢。`description` は無いことがある |
+| `multiSelect` | 複数を選べるときだけ `true` |
+| `truncated` | その項目の最後の文字列を途中で切ったときか、その項目より後を入れなかったときだけ `true`。t3 が許可のコマンドを途中で切っていたときも付く |
+
+- 1回に複数を聞かれたら、聞かれた順に並ぶ。許可を待っていたものは、質問の後に並ぶ
+- 長さは、文字列を合わせて8000文字までにする。超えたらその場で切り、後の選択肢と質問は入れない
+- 文が取れなかったときは `questions` を付けない。自動で「人はいません」と答えた1回目の質問も入れない
+- 続きが届いてスレッドが動き出したら、前の run の `questions` を消す。`kind` と `message` は残る。続きの run にも入らない。人が t3 の画面で続けたときは消えない
+- `approval` は、続きの文で許可しても通らない。claude を止めた時点で許可の待ちは取り消され、同じ操作でまた聞かれる。repo の `.claude/settings.json` の `permissions.ask` を直すか、別のやり方を頼む
+- 質問の文は、issue のコメント、ログ、`/yonabe` の履歴に出さない。公開の repo では issue をだれでも読めるためである。トークンに見える文字列は、ほかの文と同じく伏せる
+
+質問の形は、t3 v0.1.16 と Claude Code 2.1.347 を偽の Messages API で動かして確かめた。`t3_thread_read` の項目にも質問はあるが、JSON の文字列が途中で切れる。そこで `t3_pending_request` の `read` で読む。この道具は許可の待ちを返さないので、許可の待ちは `t3_thread_read` の `approval_request` から読む。
 
 ### 足りない環境変数
 
@@ -96,7 +136,7 @@ t3 v0.1.16 には外から使う HTTP の API が無い（`/api/` の道をソ�
 | --- | --- | --- |
 | スレッドを起こす | `t3 thread start <path> - --worktree <元> --branch <名前> --json` を `sandbox.exec` で | MCP のトークンは approval-required が上限で、full-access のスレッドを起こすと `runtime_mode_escalation_denied` で断られた（実際に試した）。CLI は t3 の中で full-access の上限を持つ |
 | 続きを送る | `t3 thread send <id> - --json` | 同じ理由で MCP の `t3_thread_send` は断られた。動いていれば次のターンに並び、質問を待っていれば答えになる（実際に試した） |
-| 読む | MCP の `t3_thread_read` | 読むだけのトークン（`orchestration:read`）で足りる。トークンは Durable Object に暗号化して置き、通らなくなったら作り直す |
+| 読む | MCP の `t3_thread_read` と `t3_pending_request` の `read` | 読むだけのトークン（`orchestration:read`）で足りる。トークンは Durable Object に暗号化して置き、通らなくなったら作り直す |
 | 止める | そのスレッドの claude に TERM、3秒後に KILL | MCP の `t3_thread_interrupt` も断られた。claude の環境変数 `T3CODE_THREAD_ID` で見分ける。t3 はそのターンを failed にし、子のコマンドも止まる（実際に試した） |
 
 本文は引数に入れず、ファイルに書いて標準入力で渡す。issue の本文がシェルの引数として解釈されないためである。

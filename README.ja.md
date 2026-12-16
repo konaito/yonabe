@@ -215,7 +215,7 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 
 本文は`{"repo","issue"}`か`{"url":"https://github.com/owner/repo/issues/12"}`です。`source`（絞り込みに使う短い名前）と`model`も書けます。`model`を省くと、`/yonabe`の「既定のモデル」で選んだモデルを使います。選んでいなければClaude Opus 5.5（`claude-opus-5-5`）です。同じ既定は、T3 Codeの画面で新しく始める会話にも使います。T3 Codeの設定で既定のモデルを自分で選んでいれば、そちらが優先です。選び直してもコンテナは止まらず、次に始める会話から使います。同じ`Idempotency-Key`を送り直すと、同じrunが返ります。動いているrunがあるissueをもう一度送ると409です。
 
-エラーは`{"error":"…","code":"run_exists"}`の形で返ります。プログラムでは、変わらない`code`を見てください。`error`は人が読む文で、`Accept-Language`の一番の言語が日本語のときは日本語になります。失敗したrunの`error`にも、`kind`と`message`と一緒に`code`が入ります。
+エラーは`{"error":"…","code":"run_exists"}`の形で返ります。プログラムでは、変わらない`code`を見てください。`error`は人が読む文で、`Accept-Language`の一番の言語が日本語のときは日本語になります。失敗したrunの`error`にも、`kind`と`message`と一緒に`code`が入ります。Claudeが質問したまま止まったrun（`needs-input`）では、聞かれていたことが`error.questions`に入ります。答えは`POST /api/runs/:id/messages`で返せます。
 
 止まっているコンテナは起動します。APIだけで起動したコンテナは、runが終わって3分で止まります。1件は30分までで、送るターンは3回までです。最初の依頼、Claudeが質問したときの答え1回、PRが出ないときの催促1回です。runが失敗したときは、Yonabeがissueに失敗の種類を1回書きます。人が止めたものと中止したものには書きません。同時に動くのは2件で、残りは20件まで順番を待ちます。
 
