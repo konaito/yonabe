@@ -52,7 +52,7 @@ flowchart LR
   E --> G[GitHub, Anthropic]
 ```
 
-It is a [Void](https://void.cloud) app. `lib/settings.ts` turns your settings into the Worker configuration, and `durable-objects/workspace.ts` decides when the container starts and stops.
+It is a [Void](https://void.cloud) app. `lib/settings.ts` turns your settings into the Worker configuration, and `lib/lifecycle.ts` decides when the container starts and stops.
 
 This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container. The Worker adds one script of its own to the T3 Code page it passes on. The script shows a chat that moved to a repository as one conversation.
 

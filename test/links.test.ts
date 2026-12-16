@@ -272,9 +272,10 @@ test("t3 が会話は無いと答えたときだけを読み分ける", () => {
     expect([t, saysNoThread(t)]).toEqual([t, false]);
 });
 test("失われた対象は、画面を開けるようになる前に外す", () => {
-  const dobj = readFileSync(join(root, "durable-objects/workspace.ts"), "utf8");
-  const boot = dobj.slice(dobj.indexOf("private async boot("), dobj.indexOf("private async restoreLatest("));
-  const at = ["this.restoreLatest()", "container.waitForT3()", "this.dropLostTargets(savedAt)", 'phase: "running"'].map((x) => boot.indexOf(x));
+  const life = readFileSync(join(root, "lib/lifecycle.ts"), "utf8");
+  const from = life.indexOf("private async boot(");
+  const boot = life.slice(from, life.indexOf("\n  }\n", from));
+  const at = ["this.backups.restoreLatest()", "container.waitForT3()", "this.ledger.dropLostTargets(savedAt)", 'phase: "running"'].map((x) => boot.indexOf(x));
   expect(at.every((x) => x > 0)).toBe(true);
   expect(at).toEqual([...at].sort((a, b) => a - b));
 });
