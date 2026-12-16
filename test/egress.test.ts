@@ -36,7 +36,7 @@ test("値を預けたときだけ、Worker が断る要求を Claude Code に送
   expect(claudeLaunchEnv({ kind: "api-key", value: API_KEY })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
   expect(claudeLaunchEnv({ kind: "setup-token", value: OAT })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
   expect(claudeLaunchEnv(null)).toEqual({});
-  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth) })');
+  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth), hide: false })');
 });
 
 test("git の Basic の目印を、その owner のトークンに替える", () => {

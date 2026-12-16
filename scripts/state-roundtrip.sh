@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # コンテナの中の保存と復元（container/state.mjs）を、空のコンテナ2つで確かめる。Cloudflare にも Anthropic にも触らない。
-# Worker の exec に当たるもの（t3 の起動と停止、保存、復元）は、本番と同じ capability を持たせて動かす（scripts/prod-shape.sh）
+# Worker の exec に当たるもの（t3 の起動と停止、保存、復元）は、本番と同じ capability の形で、Worker と同じ前置きを付けて動かす（scripts/prod-shape.sh）
 set -euo pipefail
-. "$(dirname "$0")/prod-shape.sh"
+cd "$(dirname "$0")/.."
+. scripts/prod-shape.sh
 IMAGE="${1:-agent-cloud:dev}"; A="ac-rt-a-$$"; B="ac-rt-b-$$"; TMP=$(mktemp -d)
 trap 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 KEY=$(openssl rand -base64 32)
-st() { prod_exec -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
+st() { worker_exec values -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
 up() {
   docker run -d --platform linux/amd64 "${PROD_RUN[@]}" --name "$1" "$IMAGE" >/dev/null
-  prod_exec "$1" mkdir -p /tmp/agent-cloud
+  worker_exec none "$1" mkdir -p /tmp/agent-cloud
 }
 # Worker の exec と同じく、イメージの ENV を継がせず PATH だけを渡して起こす（Cloudflare の Durable Object Container の exec、docs/03）
 t3() {
-  prod_exec "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh'
+  worker_exec none "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh'
   docker exec "$1" sh -c 'i=0; until curl -sf -o /dev/null http://localhost:3780/; do i=$((i+1)); [ $i -gt 300 ] && exit 1; sleep 0.5; done' || fail "t3 が起きない"
 }
 up "$A"; t3 "$A"
@@ -38,8 +39,10 @@ for sh in "sh -c" "bash -lc"; do
   # shellcheck disable=SC2086
   [ "$(where $sh)" = "$BEFORE" ] || fail "$sh で、npm i -g の道具が本体かラッパーより先に見つかる: $(where $sh)"
 done
-TOKEN=$(prod_exec "$A" t3 auth session issue --token-only --ttl 1h --label roundtrip | tr -d '\r\n')
+TOKEN=$(worker_exec t3Token "$A" t3 auth session issue --token-only --ttl 1h --label roundtrip | tr -d '\r\n')
 docker exec "$A" sh -c 'echo kept > ~/work/demo/kept.txt; mkdir -p ~/.claude; echo secret > ~/.claude/.credentials.json'
+# 会話が読む権限を外したファイルとディレクトリも退避に入れる。保存の後、動いているコンテナの権限は元のままにする
+docker exec "$A" sh -c 'mkdir -p ~/work/demo/locked/in; echo locked > ~/work/demo/locked/in/f; chmod 000 ~/work/demo/locked/in/f ~/work/demo/locked/in; chmod 311 ~/work/demo/locked'
 # Codex と agy のログインと会話は残す。入れたバイナリと取り直せるものは残さない（docs/09）。値は偽物で、トークンの形にしない
 AGY=/home/node/.t3/userdata/providers/antigravity/roundtrip/antigravity-acp
 # plugins/cache は Codex が plugin を入れた先。ChatGPT のアカウントから取り直す remote の marketplace だけを外し、人が足したものと data は残す
@@ -59,8 +62,11 @@ docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.code
 docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)("/home/node/.codex/state_5.sqlite"); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); setInterval(() => {}, 1e9)'
 docker exec "$A" sh -c 'i=0; until [ -s ~/.codex/state_5.sqlite-wal ]; do i=$((i+1)); [ $i -gt 50 ] && exit 1; sleep 0.2; done' || fail "Codex の DB の試しの書き手が動かない"
 # 1) t3 を動かしたままの保存（途中の保存）と、2) t3 を止めてからの保存の両方を、別の空のコンテナに戻す
-st "$A" "$KEY" save --live; docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/live.bin"
-prod_exec "$A" /opt/agent-cloud/stop-t3.sh
+st "$A" "$KEY" save --live
+locked() { docker exec -u root "$1" stat -c '%a' /home/node/work/demo/locked /home/node/work/demo/locked/in /home/node/work/demo/locked/in/f | tr '\n' ' '; }
+[ "$(locked "$A")" = "311 0 0 " ] || fail "保存で、会話のファイルの権限が変わった: $(locked "$A")"
+docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/live.bin"
+worker_exec none "$A" /opt/agent-cloud/stop-t3.sh
 [ -z "$(docker exec "$A" sh -c 'pgrep -x t3 || true')" ] || fail "止めた後に t3 が残っている"
 [ -z "$(docker exec -u root "$A" find /home/node /tmp/agent-cloud -xdev ! -user node)" ] || fail "node の持ち物でないファイルができている"
 st "$A" "$KEY" save; docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/stopped.bin"
@@ -73,6 +79,7 @@ for kind in live stopped; do
   put "$B" "$TMP/$kind.bin"
   st "$B" "$KEY" restore
   [ "$(docker exec "$B" cat /home/node/work/demo/kept.txt)" = kept ] || fail "$kind: ファイルが戻らない"
+  [ "$(docker exec "$B" cat /home/node/work/demo/locked/in/f 2>&1)" = locked ] || fail "$kind: 読む権限を外したファイルが戻らない"
   docker exec "$B" test ! -e /home/node/.claude/.credentials.json || fail "$kind: ログインの記録が退避に入っていた"
   [ "$(docker exec "$B" stat -c '%a %s' /home/node/.codex/auth.json 2>&1)" = "600 68" ] || fail "$kind: Codex のログインが戻らない"
   [ "$(docker exec "$B" cat /home/node/.codex/sessions/2026/12/16/rollout-roundtrip.jsonl 2>&1)" = codex-session ] || fail "$kind: Codex の会話が戻らない"

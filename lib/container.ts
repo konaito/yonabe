@@ -6,6 +6,7 @@ import { getSandbox } from "void/sandbox";
 import type { ClaudeAuth } from "./claude-auth";
 import { claudeLaunchEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
+import { dropCaps, type Hide } from "./exec-caps";
 import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg, textOf } from "./messages";
@@ -54,21 +55,28 @@ export type ThreadRead = {
   asked: Asked[];
 };
 type Message = { type: string; text?: string | null; position: number };
+/**
+ * 何も書かなければ capability を全部外して流す。env を渡すときは、会話の側から読ませない値かを hide に書く（lib/exec-caps.ts）。
+ * user: "root" は外さない。会話が書き換えられるファイルを読み書きしない命令だけに使う
+ */
+type RunOptions = { timeoutMs: number } & ({ env?: undefined; hide?: Hide; user?: undefined } | { env: Record<string, string>; hide: Hide | false; user?: undefined } | { env?: Record<string, string>; user: "root" });
 
 export function containerOf(id: string) {
   const openSandbox = () => getSandbox(id, { ...OPTIONS });
 
-  async function run(argv: string[], opts: { env?: Record<string, string>; timeoutMs: number; user?: "root" }) {
+  async function run(argv: string[], opts: RunOptions) {
     const sb = await openSandbox();
-    const r = await sb.run(argv, { cwd: "/home/node", ...(opts.env ? { env: opts.env } : {}), ...(opts.user ? { user: opts.user } : {}), signal: AbortSignal.timeout(opts.timeoutMs) });
+    const r = await sb.run(opts.user ? argv : dropCaps(argv, opts.hide || undefined), { cwd: "/home/node", ...(opts.env ? { env: opts.env } : {}), ...(opts.user ? { user: opts.user } : {}), signal: AbortSignal.timeout(opts.timeoutMs) });
     const text = (b: ArrayBuffer) => new TextDecoder().decode(b);
     // 標準エラーだけを載せる。鍵は引数にも標準エラーにも出ない（env で渡している）
     if (r.exitCode !== 0) throw new Error(`${argv.slice(0, 3).join(" ")} (exit ${r.exitCode}): ${text(r.stderr).trim().slice(-400)}`);
     return text(r.stdout);
   }
 
-  const state = async <T>(args: string[], timeoutMs: number, env?: Record<string, string>) =>
-    JSON.parse(await run(["node", "/opt/agent-cloud/state.mjs", ...args], { timeoutMs, env })) as T;
+  /** env は、会話の側から読ませない値として渡す */
+  const tool = async (script: string, args: string[], timeoutMs: number, env?: Record<string, string>) =>
+    JSON.parse(await run(["node", `/opt/agent-cloud/${script}`, ...args], env ? { timeoutMs, env, hide: "values" } : { timeoutMs }));
+  const state = async <T>(args: string[], timeoutMs: number, env?: Record<string, string>) => (await tool("state.mjs", args, timeoutMs, env)) as T;
 
   const running = async () => (await openSandbox()).running();
   const destroy = async () => (await openSandbox()).destroy();
@@ -87,17 +95,17 @@ export function containerOf(id: string) {
    * Claude の値はコンテナに渡さない。種類に合わせた目印だけを渡し、Worker の中継が本物に替える。
    * exec はイメージの ENV を継がず PATH だけを継ぐ（Cloudflare の Durable Object Container の exec）。t3 に要る値は env か start-t3.sh で渡す
    */
-  const startT3 = (auth: ClaudeAuth | null) => run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth) });
+  const startT3 = (auth: ClaudeAuth | null) => run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth), hide: false });
   const stopT3 = () => run(["/opt/agent-cloud/stop-t3.sh"], { timeoutMs: 60_000 });
   const waitForT3 = () =>
     run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });
-  const issueBearer = async () => (await run(["t3", "auth", "session", "issue", "--token-only", "--ttl", "30d", "--label", "agent-cloud-worker"], { timeoutMs: 120_000 })).trim();
+  const issueBearer = async () => (await run(["t3", "auth", "session", "issue", "--token-only", "--ttl", "30d", "--label", "agent-cloud-worker"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
   /** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
   const turns = (withEnv = false) => state<Turns>(withEnv ? ["turns", "--env"] : ["turns"], 30_000);
   const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
   const save = (live: boolean, key: string) => state<Saved>(live ? ["save", "--live"] : ["save"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
 
-  const github = async (args: string[], timeoutMs: number, env?: Record<string, string>) => JSON.parse(await run(["node", "/opt/agent-cloud/github.mjs", ...args], { timeoutMs, env }));
+  const github = (args: string[], timeoutMs: number, env?: Record<string, string>) => tool("github.mjs", args, timeoutMs, env);
   /** コンテナの中の GitHub のトークンを丸ごと入れ替える。空なら全部消える */
   const applyGitHub = (g: GitHubSetup): Promise<{ tokens: number }> => github(["apply"], 30_000, { AGENT_CLOUD_GITHUB: JSON.stringify(g) });
   /** clone か取り込みをして、t3 のプロジェクトに足す。何度呼んでもよい */
@@ -118,7 +126,7 @@ export function containerOf(id: string) {
   //
   // 値は exec の環境変数で渡し、/tmp/agent-cloud/env/<owner>/<repo>.sh に書く。/tmp は退避に入らない。
   // 台本は失敗しても値を標準エラーに出さない（run() は標準エラーの末尾をエラーの文に載せる）
-  const repoEnv = async (args: string[], env?: Record<string, string>) => JSON.parse(await run(["node", "/opt/agent-cloud/repo-env.mjs", ...args], { timeoutMs: 30_000, env }));
+  const repoEnv = (args: string[], env?: Record<string, string>) => tool("repo-env.mjs", args, 30_000, env);
   /** その repo の変数を丸ごと入れ替える。空なら消える */
   const putRepoEnv = (repo: string, vars: Record<string, string>): Promise<{ names: number }> => repoEnv(["put", repo], { AGENT_CLOUD_REPO_ENV: JSON.stringify(vars) });
   const clearRepoEnv = (): Promise<{ cleared: boolean }> => repoEnv(["clear"]);
@@ -147,7 +155,7 @@ export function containerOf(id: string) {
    * Codex と Antigravity は、欄が無いときだけ止める。人が t3 の設定で選んだ値は、どちらも上書きしない。今ある会話のモデルは変わらない
    */
   const applyT3Defaults = async (model: string, prev: string | null): Promise<{ written: boolean; current: string | null; disabled: string[] }> =>
-    JSON.parse(await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? ""], { timeoutMs: 30_000, env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } }));
+    JSON.parse(await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? ""], { timeoutMs: 30_000, env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT }, hide: false }));
 
   async function bearerWorks(bearer: string) {
     const sb = await openSandbox();
@@ -252,26 +260,11 @@ export function containerOf(id: string) {
   const pruneWorktree = (path: string) => state<{ removed: boolean; reason?: string }>(["prune", path], 120_000);
 
   /** worktree に残るもの。kept は、origin の base より進んだコミットがあるか、同じ名前のブランチを push したとき。読むだけ */
-  async function worktreeLeft(path: string, branch: string, base: string): Promise<{ kept: boolean; changes: boolean }> {
-    const out = await run(
-      [
-        "sh",
-        "-c",
-        'cd "$1" || exit 1; s=$(git status --porcelain | head -c 1) || exit 1; n=$(git rev-list --count "origin/$3..HEAD") || exit 1; p=0; git rev-parse -q --verify "refs/remotes/origin/$2" >/dev/null && p=1; echo "$n $p ${s:+changed}"',
-        "sh",
-        path,
-        branch,
-        base,
-      ],
-      { timeoutMs: 30_000 },
-    );
-    const [ahead, pushed, changed] = out.trim().split(" ");
-    return { kept: Number(ahead) > 0 || pushed === "1", changes: changed === "changed" };
-  }
+  const worktreeLeft = (path: string, branch: string, base: string) => state<{ kept: boolean; changes: boolean }>(["left", path, branch, base], 30_000);
 
   /** t3 の MCP を読むだけのトークン。subject が mcp-client でないと /mcp は受けない */
   const issueMcpToken = async () =>
-    (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "yonabe-runs", "--token-only"], { timeoutMs: 120_000 })).trim();
+    (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "yonabe-runs", "--token-only"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
 
   async function mcpPost(token: string, body: unknown, session?: string) {
     const sb = await openSandbox();

@@ -41,3 +41,5 @@ jobs:
       - run: docker build --platform linux/amd64 -t yonabe:ci container
       - run: ./scripts/state-roundtrip.sh yonabe:ci
       - run: ./scripts/github-routing.sh yonabe:ci
+      # Worker がコンテナで流すコマンドから、会話が root の持ち物を書き換えられないこと。公開の octocat/Hello-World を clone する
+      - run: bun scripts/exec-caps-check.ts yonabe:ci

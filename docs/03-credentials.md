@@ -193,7 +193,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | `CLAUDE_CODE_OAUTH_SCOPES`に`user:mcp_servers`を足した`claude mcp list` | コネクタの一覧を取りに行き、403で終わった |
 | 預けていない別のトークンで`/v1/mcp_servers` | Workerは断らず、Anthropicが401を返した |
 
-コンテナの中で、利用者を分けて値を守る作りは採らなかった。Voidのコンテナは`scheduling_policy: "durable_object"`で動き、この方式では、execで動かすどのプロセスもrootと同じcapabilityを持つ。[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)のexecの`user`の注意に、"File permissions do not stop the process"とある。手元のDockerはcapabilityを落とすので、手元の試験だけが通ってしまう。その後、t3とその子からはcapabilityを外した（「T3 Codeからcapabilityを外す」の節）。Workerのexecは、いまも持ったまま動く。
+コンテナの中で、利用者を分けて値を守る作りは採らなかった。Voidのコンテナは`scheduling_policy: "durable_object"`で動き、この方式では、execで動かすどのプロセスもrootと同じcapabilityを持つ。[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)のexecの`user`の注意に、"File permissions do not stop the process"とある。手元のDockerはcapabilityを落とすので、手元の試験だけが通ってしまう。その後、t3とその子からはcapabilityを外した（「T3 Codeからcapabilityを外す」の節）。Workerのexecからも外した（「Workerのコマンドからcapabilityを外す」の節）。
 
 確かめたことは次のとおりである（手元のviteとDocker、2026-12-16）。
 
@@ -393,7 +393,90 @@ boundingは空にしない。boundingだけを空にした形では、setuidの�
 - t3の「Update」は`npm install --global --prefix /usr/local`を流すので、`npmrc`の入れ先を使わない。rootの持ち物を書き換えられず、`Provider update failed`と出る。`/usr/local`は退避に入らないので、直す前に上げた版も、止めると元に戻る。Claude Codeの版は`container/Dockerfile`で上げる。Codexもnpmで入れてあるので、同じく通らない見込みである。t3の中身を読んだだけで、Codexでは流していない
 - Workerのexecが作るファイルは、どちらの形でも`node`の持ち物になる。保存、復元、停止、起こし直しは通った（`scripts/state-roundtrip.sh`）
 
-残る道がある。Workerのexecはcapabilityを持ったまま動き、会話から書き換えられるファイルを読む。そのため、会話の側から、execを通してrootの持ち物を書き換えられる。手元で1回通った。execの側からも、要らないcapabilityを外す予定である（#29）。
+Workerのexecも同じ20個を持って動くので、execを通してrootの持ち物を書き換える道が残っていた。次の節で外した。
+
+## Workerのコマンドからcapabilityを外す
+
+Refs #29。Workerは、退避、復元、repoを開く処理などのコマンドを、コンテナの中でexecで流す（`lib/container.ts`の`run()`）。`run()`は、何も書かなければ、capabilityを全部外し、`no-new-privs`を付けて流す。外し方は`lib/exec-caps.ts`の1か所にある。
+
+| 残すもの | 流すコマンド | 理由 |
+| --- | --- | --- |
+| 無し | 下の3行のほかの全部 | rootの権限は要らない |
+| `net_bind_service`の1つ | 保存、復元、GitHubの目印の入れ替え、repoの環境変数の書き込み | 環境変数で渡す値を、会話の側から読ませない |
+| `audit_write`の1つ | `t3 auth session issue`（画面の中継と、読むだけのMCPのトークン） | 標準出力に出るトークンを、会話の側から読ませない |
+| 20個（root） | OSの証明書の更新、外部のMCPの設定 | rootの持ち物に書く。会話が書き換えられるファイルは読み書きしない |
+
+- `user: "root"`と`hide`を書かない呼び出しを足すと、全部外した形で動く。環境変数を渡す呼び出しは、隠すかどうかを書かないと型の検査で落ちる。`test/container.test.ts`は、残す関数の一覧が増えたときと、`run()`を通さずに流したときに落ちる
+- Voidの`files.readFile`と`files.writeFile`は`run()`を通らず、`/usr/local/bin/sandbox-shim`を直にexecで起こす。そこには、capabilityを外してから本物（`/usr/local/libexec/sandbox-shim`）を起こすラッパーを置いた（`container/sandbox-shim.sh`）
+- 外す処理は、イメージの台本でなくWorkerの側に置いた。Workerを新しくした後も、動いているコンテナは古いイメージのままである。台本が無いと、止める前の保存まで落ちる
+
+### 値を隠すために1つ残す理由
+
+全部外すと、execと会話は同じ利用者で、同じ権限になる。カーネルは、相手が自分に無いcapabilityを持つときだけ、`/proc/<pid>`の環境変数、メモリ、fdの読み出しを断る。本番と同じcapabilityを付けた手元のコンテナで、会話の側から読んで比べた（1回ずつ）。
+
+| execの形 | 環境変数 | メモリ |
+| --- | --- | --- |
+| 20個（直す前） | 断られる | 断られる |
+| 全部外す | 読める | 読める |
+| 全部外し、値を標準入力で渡す | 値は無い | 読める |
+| 全部外し、読み取りの権限が無い`node`で動かす | 断られる | 断られる |
+| 1つだけ残す | 断られる | 断られる |
+| 同じ1つを残した別のexecから読む | 読める | 読める |
+| 違う1つを残した別のexecから読む | 断られる | 断られる |
+
+- 残す2つは、1024より小さいポートで待つ権限と、監査の記録を書く権限である。どちらも、rootの持ち物の書き換えには使えない
+- 2つに分けたのは、`t3`の本体が`~/.t3/runtime`にあり、会話が書き換えられるためである。退避の鍵を持つexecと同じものを残すと、書き換えた`t3`の中から鍵を読める。直す前は読めた
+- 読み取りの権限が無い`node`を使う形は、約127MBの写しが要り、子の`tar`と`git`には及ばないので採らなかった。別の利用者で流す形は、ファイルの持ち主が変わるので採らなかった
+
+### repoの中で流すgit
+
+repoの`.git/config`と`~/.gitconfig`は、会話が書き換えられる。gitには、repoの設定を読まない方法が無い。`container/repo-git.mjs`が、外の命令を起こす設定を、repoの設定より強い環境変数（`GIT_CONFIG_*`）で打ち消す。repoを開く処理、worktreeの片付け、worktreeに残るものの確認が、この形で流す。
+
+| 設定 | 打ち消し方 |
+| --- | --- |
+| `core.fsmonitor`、`core.hooksPath`、`.git/hooks`、`core.alternateRefsCommand`、`merge.verifySignatures` | 決まった値で上書きする |
+| `credential.helper` | 一覧を空にしてから、Yonabeのhelperだけを足す |
+| `core.askPass` | 空の`GIT_ASKPASS`を渡す |
+| `core.sshCommand`、`ext::`、`file://`、`vcs` | `GIT_ALLOW_PROTOCOL=https`で、httpsのほかを断る |
+| `filter.*`のclean、smudge、process | 名前を読み出してから、1つずつ空にする |
+| `gc.recentObjectsHook` | `fetch`と`merge`の後の自動のgcを止める |
+| submodule | 中の設定には上の値が届かないので、中を1つずつ同じ形で見る |
+
+前と変わることがある。
+
+- 開くときのcloneと早送りで、repoの`post-checkout`と`post-merge`のhookが動かない。会話と、t3の画面のボタンのgitでは、今までどおり動く
+- `~/.gitconfig`の`init.templateDir`を、開くときのcloneで使わない
+- `filter`（git-lfsなど）の設定があると、開き直したときに早送りしない。filterを通さずに書き出すと、ファイルの中身が変わるためである
+- 本人がoriginをhttpsのほかに変えたrepoは、開き直すと失敗する。sshは、イメージに`ssh`が無いので、前も失敗した
+
+### 確かめたこと
+
+`scripts/exec-caps-check.ts`は、`lib/container.ts`の本物の関数を、本番と同じcapabilityを付けた手元のコンテナに向けて流す。会話と同じ権限で仕込みを置き、rootの持ち物が変わらないことと、Workerが渡す値が`/proc`から見えないことを見る。
+
+| 会話の側の仕込み | 直す前 | 直した後 |
+| --- | --- | --- |
+| repoの設定、`~/.gitconfig`、hook、filterに書いた命令（repoを開く、worktreeを見る、片付ける） | 20個のcapabilityで動き、rootの持ち物に書けた | 動かない |
+| `~/.t3/runtime`の`t3`の書き換え | 20個のcapabilityで動き、rootの持ち物に書けた | 会話と同じ権限で動き、書けない |
+| `/tmp/agent-cloud`の下を、rootの持ち物へのsymlinkに替える | `managed-settings.json`、`guard.mjs`、`requirements.toml`が書き換わるか消えた | 変わらない |
+| `/proc`から、退避の鍵、GitHubの目印、repoの環境変数、T3 Codeのトークンを読む | 読めない | 読めない |
+| 書き換えた`t3`の中から、退避の鍵を読む | 読めた | 読めない |
+| gitの`trace2.envVars`で、GitHubの目印をファイルに書き出させる | 書き出せた | 書き出せない |
+
+値を読めないことの試験は、1つ残すのをやめると6件とも落ちることを見た。
+
+本番のコンテナにはdocker execが無いので、`scripts/exec-caps-inside.sh`をt3の画面の端末で流して見る。会話の側から`/proc`を見張り、Workerのコマンドが動く間の、capability、`no-new-privs`、環境変数を開けるかを記録する。値は読まない。本番と同じcapabilityを付けた手元のコンテナで、値を渡す`repo-env.mjs put`は`net_bind_service`だけ、`t3 auth session issue`は`audit_write`だけ、ほかは0と出た。
+
+capabilityを外すと、会話が`chmod 000`にしたファイルが1つあるだけで、保存の`tar`が落ちた。保存は、読めないものがあったときだけ、持ち主の読む権限を足してもう1度まとめ、動いているコンテナの権限を元に戻す。戻した後のファイルには、持ち主の読む権限が付いたままになる。worktreeの片付けも、読めないか書けないディレクトリに権限を足してから見る。
+
+### 残ること
+
+- 会話が書き換えた`~/.t3/runtime`の`t3`は、Workerのexecの中で動く。rootの持ち物は書けないが、その`t3`自身が出すT3 Codeのトークンは読める。署名鍵は前から会話の側で読める（docs/09の「歯止め」）
+- Workerのexecの中で動いた仕込みには、祖先にAIがいない。`gh`、`git`、`t3`のラッパーは、本人の操作と見なして通す
+- gitの打ち消しは、知っている設定だけが相手である。漏れがあれば、仕込みは会話と同じ権限で動く。filterの名前を読んでから流すまでの間に足されたものも同じである
+- execの引数は`/proc/<pid>/cmdline`で誰でも読める。値は引数に入れない
+- 手元のDockerのexecは初めからcapabilityを持たないので、残す1つも無い。手元の開発サーバーでは、会話の側からexecの環境変数を読める
+- Workerを新しくした後も古いイメージで動いているコンテナには、`state.mjs left`が無い。No projectの会話のつなぎは、worktreeに残るものを確かめられず、ブランチの名前をいつも出す。古い`state.mjs`は読めないファイルに権限を足さないので、会話が読む権限を外したファイルがあると、保存が落ちる見込みである。どちらも、イメージを替えて起こし直すまでの間だけである。後者は確かめていない
+- 本番（Cloudflare）では、まだ確かめていない
 
 ## 残っている危険
 

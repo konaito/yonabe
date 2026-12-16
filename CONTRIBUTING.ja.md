@@ -24,7 +24,10 @@ bun run build
 docker build --platform linux/amd64 -t yonabe:ci container
 ./scripts/state-roundtrip.sh yonabe:ci
 ./scripts/github-routing.sh yonabe:ci
+bun scripts/exec-caps-check.ts yonabe:ci
 ```
+
+最後の台本は、Workerがコンテナで流すコマンドの権限を確かめます。`lib/container.ts`か`lib/exec-caps.ts`を変えたときも流してください。GitHubの公開のrepo（`octocat/Hello-World`）を、トークンを使わずにcloneします。
 
 CIは、PRのたびと`main`へのpushのたびに、この全部を流します。手元で動かす方法は、READMEの[開発](README.ja.md#開発)にあります。
 

@@ -36,7 +36,8 @@ RUN curl -fsSL -o /tmp/agy.tgz "https://storage.googleapis.com/antigravity-publi
   && agy --version | grep -qxF "${AGY_VERSION}"
 
 # Void の sandbox.files が使う補助のバイナリ。版は node_modules/@cloudflare/sandbox に合わせる（test/versions.test.ts が確かめる）
-COPY --from=docker.io/cloudflare/sandbox:1.0.3 /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
+# 本物は /usr/local/libexec に置き、/usr/local/bin には capability を外してから起こすラッパーを置く（sandbox-shim.sh）
+COPY --from=docker.io/cloudflare/sandbox:1.0.3 /usr/local/bin/sandbox-shim /usr/local/libexec/sandbox-shim
 # Void は起動のたびに mkdir -p /workspace を走らせ、exec の既定の cwd にする
 RUN mkdir -p /workspace && chown node:node /workspace
 
@@ -54,7 +55,8 @@ RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | se
 USER root
 COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
 # 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本
-COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh /opt/agent-cloud/
+COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-git.mjs repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh /opt/agent-cloud/
+COPY sandbox-shim.sh /usr/local/bin/sandbox-shim
 # repo ごとの環境変数の名前を見る、足りない名前を知らせる道具。Claude Code が Bash で呼ぶ
 COPY yonabe-env.sh /usr/local/bin/yonabe-env
 # No project の会話で、対象の repo を探して始めるよう頼む道具
@@ -80,7 +82,7 @@ COPY codex-requirements.toml /etc/codex/requirements.toml
 COPY npm-global.sh /etc/profile.d/yonabe-npm-global.sh
 RUN printf 'prefix=/home/node/.npm-global\n' > /usr/local/etc/npmrc \
   && chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code /etc/codex && chmod 644 /etc/profile.d/yonabe-npm-global.sh \
-  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/t3 /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
+  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/sandbox-shim /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/t3 /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
     /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
   && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \
        ln -s _chain "/opt/agent-cloud/hooks/$h"; done \
