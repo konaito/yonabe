@@ -62,6 +62,7 @@ details[open] summary { margin: 0 0 16px; }
 #mcp-list li { display: block; }
 #mcp-list .row { margin: 8px 0 0; }
 #mcp-presets { margin: 0 0 8px; }
+#mcp-state:not(:empty) { margin-top: 8px; }
 #mcp-tools { margin: 0 0 16px; }
 #mcp-tools ul { max-height: 384px; overflow-y: auto; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; }
 #mcp-tools li:last-child { border-bottom: 0; }

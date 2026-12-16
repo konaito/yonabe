@@ -238,6 +238,16 @@ test("認可サーバに届かないときは、期限までは今のトーク�
   expect((await call()).text).toBe("found by fake-search");
 });
 
+test("期限がとても短いトークンでも、更新は30秒に1回まで", async () => {
+  fake.life = 1;
+  await signIn();
+  for (let i = 0; i < 30; i++) {
+    expect((await call()).text).toBe("found by fake-search");
+    pass(2_000);
+  }
+  expect(fake.tokenCalls("refresh_token").length).toBe(1);
+});
+
 test("refresh token も期限も無いサーバでは、断られるまで使い、断られたらつなぎ直しにする", async () => {
   fake.life = null;
   fake.issueRefresh = false;
@@ -327,10 +337,18 @@ test("PKCE を受けると書いていない、登録を受けない、OAuth で
   expect(await connect()).toBe("mcp_oauth_registration_refused");
   intercept = () => new Response("not found", { status: 404 });
   expect(await connect()).toBe("mcp_oauth_unsupported");
-  intercept = () => {
-    throw new TypeError("network");
-  };
-  expect(await connect()).toBe("mcp_oauth_unreachable");
+  // Bun と違い、workerd の fetch は、届かないときに TypeError でない Error を投げる
+  for (const e of [new TypeError("fetch failed"), new Error("Network connection failed: TLS handshake failed")]) {
+    intercept = () => {
+      throw e;
+    };
+    expect([e.name, await connect()]).toEqual([e.name, "mcp_oauth_unreachable"]);
+    intercept = (u) => {
+      if (u.includes("well-known")) throw e;
+      return null;
+    };
+    expect([e.name, await connect()]).toEqual([e.name, "mcp_oauth_unreachable"]);
+  }
   expect(await view()).toEqual([]);
 });
 

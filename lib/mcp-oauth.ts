@@ -46,6 +46,7 @@ export type Tokens = { access: string; refresh: string | null; renewAt: number |
 const TIMEOUT_MS = 20_000;
 const MAX_BODY = 256 * 1024;
 const RENEW_EARLY_MS = 5 * 60_000;
+const MIN_RENEW_MS = 30_000;
 const NO_BODY = new Set([204, 205, 304]);
 /** 同じ要求を送り直しても通らないもの（RFC 6749 の 5.2、RFC 8707 の 2） */
 const FINAL = new Set(["invalid_grant", "invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_request", "invalid_scope", "invalid_target", "access_denied"]);
@@ -55,27 +56,26 @@ export const errorCode = (v: unknown) => (typeof v === "string" && /^[a-z0-9_.-]
 
 function connection(send: typeof fetch) {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const raw = (input: string | URL, init: RequestInit = {}): Promise<Response> => {
+  const unreachable = () => {
+    throw new AppError(msg("mcp_oauth_unreachable"));
+  };
+  const raw = async (input: string | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     if (!isPublic(url)) throw new AppError(msg("mcp_oauth_url_refused"));
     const headers = new Headers(init.headers);
     headers.set("user-agent", "yonabe");
-    return send(url, { ...init, headers, redirect: "manual", signal });
+    return Promise.resolve(send(url, { ...init, headers, redirect: "manual", signal })).catch(unreachable);
   };
   const net = async (input: string | URL, init?: RequestInit): Promise<Response> => {
     const r = await raw(input, init);
-    const text = await readText(r.body, MAX_BODY);
+    const text = await readText(r.body, MAX_BODY).catch(unreachable);
     if (text === null) throw new AppError(msg("mcp_oauth_unreadable"));
     return new Response(NO_BODY.has(r.status) ? null : text, { status: r.status, headers: r.headers });
   };
   return { raw, net };
 }
 
-const isNetworkError = (e: unknown) => e instanceof TypeError || (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError"));
-function failureOf(e: unknown, otherwise: Msg): AppError {
-  if (e instanceof AppError) return e;
-  return new AppError(isNetworkError(e) ? msg("mcp_oauth_unreachable") : otherwise);
-}
+const failureOf = (e: unknown, otherwise: Msg): AppError => (e instanceof AppError ? e : new AppError(otherwise));
 
 async function askChallenge(url: string, send: typeof fetch) {
   const r = await connection(send).raw(url, {
@@ -109,7 +109,7 @@ export async function discover(url: string, send: typeof fetch): Promise<OAuthTa
     const challenge = await askChallenge(url, send);
     const { net } = connection(send);
     const described = await discoverOAuthProtectedResourceMetadata(url, { resourceMetadataUrl: challenge.resourceMetadataUrl }, net).catch((e) => {
-      if (e instanceof AppError || isNetworkError(e)) throw e;
+      if (e instanceof AppError) throw e;
       return null;
     });
     if (described && !checkResourceAllowed({ requestedResource: url, configuredResource: described.resource })) throw new AppError(unsupported);
@@ -183,7 +183,7 @@ function tokensOf(t: OAuthTokens): Tokens {
     access: t.access_token,
     refresh: t.refresh_token || null,
     expiresAt: life === null ? null : now + life,
-    renewAt: life === null ? null : now + life - Math.min(RENEW_EARLY_MS, life / 2),
+    renewAt: life === null ? null : now + Math.max(life - Math.min(RENEW_EARLY_MS, life / 2), MIN_RENEW_MS),
   };
 }
 
