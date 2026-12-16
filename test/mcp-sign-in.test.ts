@@ -5,7 +5,7 @@ import { FakeOAuth } from "../scripts/fake-oauth";
 import { browserCookie, browserOf, callbackUrl } from "../lib/connect-flow";
 import { gateway } from "../lib/mcp-gateway";
 import { McpRegistry } from "../lib/mcp-registry";
-import { managedMcp, MAX_SERVERS, PRESETS } from "../lib/mcp-servers";
+import { managedMcp, MAX_SERVERS, parseClient, PRESETS } from "../lib/mcp-servers";
 import { newBrowserId, PENDING_MS } from "../lib/mcp-sign-in";
 import { connectFailedPage } from "../lib/link-page";
 import { render } from "../lib/messages";
@@ -471,9 +471,102 @@ test("つなげなかったときの画面は、理由を両方の言語で出�
 });
 
 test("ボタンでつなぐサービスは、登録の検査に通る。OAuth の値を復号するのは Durable Object の中だけ", () => {
-  expect(PRESETS.map((p) => p.url)).toEqual(["https://mcp.notion.com/mcp"]);
+  expect(PRESETS.map((p) => p.url)).toEqual(["https://mcp.notion.com/mcp", "https://gmailmcp.googleapis.com/mcp/v1self"]);
   const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   for (const f of ["routes/yonabe/api/mcp.ts", "routes/yonabe/api/mcp/connect.ts", "routes/yonabe/oauth/callback.ts"]) expect(read(f)).not.toMatch(/mcpOpen|mcpRenew|mcp-oauth"/);
   expect(read("lib/mcp-sign-in.ts")).not.toMatch(/setAlarm|setTimeout|setInterval|console\./);
   expect(read("lib/mcp-oauth.ts")).not.toMatch(/console\./);
+});
+
+const pastedSecret = (c: { id: string; secret: string }) => `Basic ${btoa(`${c.id}:${c.secret}`)}`;
+
+test("登録を受けないサービスは、貼った ID と secret でつなぐ。つなぎ直すときは貼り直さない", async () => {
+  fake.registration = false;
+  expect(codeOf(await reg.connect({ name: "notes", url: fake.mcp, redirectUri: CALLBACK, browser }))).toBe("mcp_oauth_no_registration");
+  const pasted = fake.makeClient(CALLBACK);
+  const first = await start({ client: pasted });
+  expect(first.searchParams.get("client_id")).toBe(pasted.id);
+  expect(asked.some((u) => u.endsWith("/register"))).toBe(false);
+  expect(await finish(answer(first))).toMatchObject({ ok: true, server: { name: "notes", auth: "oauth", signIn: { state: "ok" } } });
+  expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
+  pass(3600_000);
+  expect((await call()).text).toBe("found by fake-search");
+  expect(fake.tokenCalls("refresh_token").length).toBe(1);
+  expect(fake.calls.every((c) => c.authorization === pastedSecret(pasted) && c.form.client_secret === undefined)).toBe(true);
+
+  const again = await start();
+  expect(again.searchParams.get("client_id")).toBe(pasted.id);
+  expect(codeOf(await finish(answer(again)))).toBe("ok");
+  expect((await start({ redirectUri: "https://moved.example.com/yonabe/oauth/callback" })).searchParams.get("client_id")).toBe(pasted.id);
+  expect(fake.clients.size).toBe(1);
+  expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
+});
+
+test("貼った client secret は、保存先、画面に返す値、コンテナの設定、呼び出しの記録に出ない", async () => {
+  fake.registration = false;
+  const pasted = fake.makeClient(CALLBACK);
+  const started = await reg.connect({ name: "notes", url: fake.mcp, redirectUri: CALLBACK, browser, client: pasted });
+  const saved = await finish(answer(new URL((started as { authorizeUrl: string }).authorizeUrl)));
+  pass(3600_000);
+  await call();
+  const secrets = everySecret();
+  expect(secrets).toContain(pasted.secret);
+  for (const out of [[...kv.data], started, saved, await reg.view(), managedMcp(await reg.names())]) for (const s of secrets) expect(JSON.stringify(out)).not.toContain(s);
+});
+
+test("貼った ID か secret をサービスが断ったら、そう伝えて何も保存しない", async () => {
+  fake.registration = false;
+  const pasted = fake.makeClient(CALLBACK);
+  const r = await finish(answer(await start({ client: { id: pasted.id, secret: "GOCSPX-not-the-right-one" } })));
+  expect(codeOf(r)).toBe("mcp_oauth_client_refused");
+  expect(await view()).toEqual([]);
+});
+
+test("サービスの側で貼った client が消されたら、つなぎ直すときに ID と secret を貼り直す", async () => {
+  fake.registration = false;
+  const pasted = fake.makeClient(CALLBACK);
+  await signIn({ client: pasted });
+  fake.clients.delete(pasted.id);
+  pass(3600_000);
+  expect((await call()).error).toContain("has ended");
+  expect(codeOf(await reg.connect({ name: "notes", url: fake.mcp, redirectUri: CALLBACK, browser }))).toBe("mcp_oauth_no_registration");
+  const next = fake.makeClient(CALLBACK);
+  expect(codeOf(await signIn({ client: next }))).toBe("ok");
+  expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
+});
+
+test("Gmail は gmail.readonly だけを求め、offline と同意を付けて refresh token を受け取る。更新で refresh token は替わらない", async () => {
+  const gmail = PRESETS.find((p) => p.name === "gmail")!;
+  fake = new FakeOAuth("https://accounts.google.com", gmail.url).likeGoogle();
+  const pasted = fake.makeClient(CALLBACK);
+  const q = (await start({ name: "gmail", url: gmail.url, client: pasted })).searchParams;
+  expect(Object.fromEntries(q)).toMatchObject({ client_id: pasted.id, scope: "https://www.googleapis.com/auth/gmail.readonly", access_type: "offline", prompt: "consent", resource: gmail.url, redirect_uri: CALLBACK });
+  const r = await finish(answer(new URL(`https://accounts.google.com/authorize?${q}`)));
+  expect(r).toMatchObject({ ok: true, server: { name: "gmail", auth: "oauth" } });
+  expect((await view())[0].tools.filter((t) => t.allowed).map((t) => t.name)).toEqual(["fake-search", "fake-fetch"]);
+  for (const hour of [1, 2]) {
+    pass(3600_000);
+    expect([hour, (await call("fake-search", "gmail")).text]).toEqual([hour, "found by fake-search"]);
+  }
+  const refreshes = fake.tokenCalls("refresh_token").map((c) => c.form.refresh_token);
+  expect(refreshes.length).toBe(2);
+  expect(refreshes[0]).toBe(refreshes[1]);
+
+  const again = (await start({ name: "gmail", url: gmail.url })).searchParams;
+  expect([again.get("client_id"), again.get("prompt"), again.get("access_type")]).toEqual([pasted.id, "consent", "offline"]);
+  expect(codeOf(await finish(answer(new URL(`https://accounts.google.com/authorize?${again}`))))).toBe("ok");
+  pass(3600_000);
+  expect((await call("fake-search", "gmail")).text).toBe("found by fake-search");
+
+  expect(await reg.disconnect("gmail")).toEqual({ removed: true, revoked: true });
+  expect(fake.calls.filter((c) => c.at === "/revoke").map((c) => Object.keys(c.form))).toEqual([["token", "token_type_hint"]]);
+  expect(fake.grants.at(-1)!.dead).toBe(true);
+});
+
+test("貼る値の検査。両方とも無ければ登録に進み、片方だけか、空白や引用符を含む値は断る", () => {
+  expect(parseClient(undefined, undefined)).toBeNull();
+  expect(parseClient("", "  ")).toBeNull();
+  expect(parseClient(" 123-abc.apps.googleusercontent.com ", " GOCSPX-abcdef ")).toEqual({ id: "123-abc.apps.googleusercontent.com", secret: "GOCSPX-abcdef" });
+  for (const [id, secret] of [["123-abc", ""], ["", "GOCSPX-abcdef"], ["a b", "GOCSPX-abcdef"], ["123-abc", 'x"y'], ["123-abc", "x".repeat(600)], [1, "GOCSPX-abcdef"]] as const)
+    expect([id, secret, parseClient(id, secret)]).toEqual([id, secret, { error: { code: "mcp_oauth_client_invalid" } }]);
 });

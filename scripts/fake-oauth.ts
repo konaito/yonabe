@@ -1,13 +1,16 @@
 // OAuth でログインする MCP のサーバの偽物。認可サーバと MCP のサーバを1つの origin で兼ねる。
 // test/mcp-sign-in.test.ts は fetch を直に呼び、scripts/mcp-oauth-check.sh は手元の https で動かす。
 //
-//   bun scripts/fake-oauth.ts <port> <証明書> <鍵>      https://mcp.127.0.0.1.nip.io:<port>/mcp（名前は 127.0.0.1 を指す）
+//   bun scripts/fake-oauth.ts <port> <証明書> <鍵> [google]      https://mcp.127.0.0.1.nip.io:<port>/mcp（名前は 127.0.0.1 を指す）
 //
-// Notion に合わせた所: refresh token は使うたびに替わり、前のものを使うとログインごと消える。取り消しの口は /token と同じ。
+// Notion に合わせた所（既定）: refresh token は使うたびに替わり、前のものを使うとログインごと消える。取り消しの口は /token と同じ。
+// Google に合わせた所（likeGoogle、引数の google）: 登録の口が無く、POST /control の makeClient で作ったクライアントだけを受ける。
+// refresh token は access_type=offline のときだけ出し、2回目からの同意では prompt=consent も要る。更新では替えず、応答にも入れない。
+// 取り消しの口は /revoke で、token だけを受ける。トークンが無くても initialize と tools/list に答える。
 // 応答に iss を付ける。GET /control で様子を読み、POST /control で期限や失敗を変える
 
-type Grant = { client: string; scope: string; resource: string; refresh: string; used: Set<string>; access: Set<string>; dead: boolean };
-type Code = { client: string; redirect: string; challenge: string; scope: string; resource: string };
+type Grant = { client: string; scope: string; resource: string; refresh: string; used: Set<string>; access: Set<string>; dead: boolean; refreshable: boolean };
+type Code = { client: string; redirect: string; challenge: string; scope: string; resource: string; refreshable: boolean };
 export type Call = { at: string; form: Record<string, string>; authorization: string | null };
 
 const b64url = (b: Uint8Array) => Buffer.from(b).toString("base64url");
@@ -37,10 +40,33 @@ export class FakeOAuth {
   metadata: Record<string, unknown> = {};
   resourceMetadata: Record<string, unknown> = {};
   beforeToken: () => Promise<void> = async () => {};
+  registration = true;
+  offlineOnly = false;
+  rotate = true;
+  revokePath = "/token";
+  openList = false;
+  authorizations: Record<string, string>[] = [];
+  private consented = new Set<string>();
 
-  constructor(readonly origin: string) {}
-  get mcp() {
-    return `${this.origin}/mcp`;
+  constructor(
+    readonly origin: string,
+    readonly mcp = `${origin}/mcp`,
+  ) {}
+  likeGoogle() {
+    this.registration = false;
+    this.offlineOnly = true;
+    this.rotate = false;
+    this.revokePath = "/revoke";
+    this.openList = true;
+    this.methods = ["client_secret_post", "client_secret_basic"];
+    this.resourceMetadata = { authorization_servers: [`${this.origin}/`], scopes_supported: ["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"] };
+    return this;
+  }
+  /** サービスの側の画面でクライアントを作る代わり */
+  makeClient(redirect: string) {
+    const client = { client_id: id("client"), client_secret: id("secret"), redirect_uris: [redirect], token_endpoint_auth_method: "client_secret_basic" };
+    this.clients.set(client.client_id, client);
+    return { id: client.client_id, secret: client.client_secret };
   }
   tokenCalls(grantType: string) {
     return this.calls.filter((c) => c.form.grant_type === grantType);
@@ -52,16 +78,19 @@ export class FakeOAuth {
   fetch = async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
     const req = input instanceof Request ? input : new Request(input, init);
     const url = new URL(req.url);
+    const mcpPath = new URL(this.mcp).pathname;
+    if (url.pathname === `/.well-known/oauth-protected-resource${mcpPath}`)
+      return Response.json({ resource: this.mcp, authorization_servers: [this.origin], scopes_supported: ["default"], ...this.resourceMetadata });
+    if (url.pathname === mcpPath) return this.serve(req);
+    if (url.pathname === this.revokePath && this.revokePath !== "/token") return this.revokeOnly(req);
     switch (url.pathname) {
-      case "/.well-known/oauth-protected-resource/mcp":
-        return Response.json({ resource: this.mcp, authorization_servers: [this.origin], scopes_supported: ["default"], ...this.resourceMetadata });
       case "/.well-known/oauth-authorization-server":
         return Response.json({
           issuer: this.origin,
           authorization_endpoint: `${this.origin}/authorize`,
           token_endpoint: `${this.origin}/token`,
-          registration_endpoint: `${this.origin}/register`,
-          revocation_endpoint: `${this.origin}/token`,
+          ...(this.registration ? { registration_endpoint: `${this.origin}/register` } : {}),
+          revocation_endpoint: `${this.origin}${this.revokePath}`,
           scopes_supported: ["default", "admin:manage"],
           response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"],
@@ -71,13 +100,11 @@ export class FakeOAuth {
           ...this.metadata,
         });
       case "/register":
-        return this.register(await req.json());
+        return this.registration ? this.register(await req.json()) : new Response("not found", { status: 404 });
       case "/authorize":
         return req.method === "POST" ? this.decide(url, (await req.formData()).get("answer") === "allow") : this.consent(url);
       case "/token":
         return this.token(req);
-      case "/mcp":
-        return this.serve(req);
       case "/control":
         return this.control(req);
     }
@@ -103,9 +130,12 @@ export class FakeOAuth {
     const back = new URL(redirect);
     back.searchParams.set("state", q.get("state") ?? "");
     back.searchParams.set("iss", this.origin);
+    this.authorizations.push(Object.fromEntries(q));
     if (allow) {
       const code = id("code");
-      this.codes.set(code, { client: client.client_id, redirect, challenge: q.get("code_challenge") ?? "", scope: q.get("scope") ?? "", resource: q.get("resource") ?? "" });
+      const refreshable = !this.offlineOnly || (q.get("access_type") === "offline" && (!this.consented.has(client.client_id) || q.get("prompt") === "consent"));
+      this.consented.add(client.client_id);
+      this.codes.set(code, { client: client.client_id, redirect, challenge: q.get("code_challenge") ?? "", scope: q.get("scope") ?? "", resource: q.get("resource") ?? "", refreshable });
       back.searchParams.set("code", code);
     } else back.searchParams.set("error", "access_denied");
     return new Response(null, { status: 302, headers: { location: back.href } });
@@ -130,7 +160,7 @@ export class FakeOAuth {
       const c = this.codes.get(form.code);
       this.codes.delete(form.code);
       if (!c || c.client !== client.client_id || c.redirect !== form.redirect_uri || c.resource !== form.resource || c.challenge !== (await s256(form.code_verifier ?? ""))) return error("invalid_grant");
-      const g: Grant = { client: client.client_id, scope: c.scope, resource: c.resource, refresh: "", used: new Set(), access: new Set(), dead: false };
+      const g: Grant = { client: client.client_id, scope: c.scope, resource: c.resource, refresh: "", used: new Set(), access: new Set(), dead: false, refreshable: c.refreshable };
       this.grants.push(g);
       return this.issue(g);
     }
@@ -141,6 +171,7 @@ export class FakeOAuth {
       await this.beforeToken();
       if (this.failRefresh) return new Response(this.failRefresh.body, { status: this.failRefresh.status, headers: { "content-type": "application/json" } });
       if (!g) return error("invalid_grant");
+      if (!this.rotate) return this.issue(g, true);
       g.used.add(g.refresh);
       return this.issue(g);
     }
@@ -150,20 +181,34 @@ export class FakeOAuth {
     g.dead = true;
     g.access.clear();
   }
-  private issue(g: Grant): Response {
+  private issue(g: Grant, renewed = false): Response {
     const access = id("access");
-    g.refresh = id("refresh");
-    if (!this.refuseFresh || g.used.size === 0) g.access.add(access);
-    return Response.json({ access_token: access, token_type: "bearer", ...(this.life === null ? {} : { expires_in: this.life }), ...(this.issueRefresh ? { refresh_token: g.refresh } : {}), scope: g.scope });
+    if (!renewed) g.refresh = g.refreshable ? id("refresh") : "";
+    if (!this.refuseFresh || (g.used.size === 0 && !renewed)) g.access.add(access);
+    const refresh = this.issueRefresh && !renewed && g.refresh ? { refresh_token: g.refresh } : {};
+    return Response.json({ access_token: access, token_type: "bearer", ...(this.life === null ? {} : { expires_in: this.life }), ...refresh, scope: g.scope });
+  }
+  /** Google の /revoke の形。クライアントの認証は見ず、token だけを読む */
+  private async revokeOnly(req: Request): Promise<Response> {
+    const form = Object.fromEntries(new URLSearchParams(await req.text()));
+    this.calls.push({ at: this.revokePath, form, authorization: req.headers.get("authorization") });
+    if (this.failRevoke) return new Response("no", { status: 500 });
+    const g = this.grants.find((x) => !x.dead && (x.refresh === form.token || x.access.has(form.token)));
+    if (!g) return Response.json({ error: "invalid_token" }, { status: 400 });
+    this.revoked.push(form.token);
+    this.kill(g);
+    return new Response(null, { status: 200 });
   }
 
   private async serve(req: Request): Promise<Response> {
     if (req.method === "GET") return new Response(null, { status: 405 });
-    const token = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-    if (!this.grants.some((g) => g.access.has(token)))
-      return new Response(null, { status: 401, headers: { "www-authenticate": `Bearer realm="OAuth", resource_metadata="${this.origin}/.well-known/oauth-protected-resource/mcp", scope="default"` } });
-    if (req.method === "DELETE") return new Response(null, { status: 200 });
-    const m = (await req.json()) as { id?: number; method: string; params?: Record<string, any> };
+    const sent = req.headers.get("authorization");
+    const token = sent?.replace(/^Bearer /, "") ?? "";
+    const m = req.method === "DELETE" ? null : ((await req.json()) as { id?: number; method: string; params?: Record<string, any> });
+    const open = this.openList && sent === null && (m?.id === undefined || m.method === "initialize" || m.method === "tools/list");
+    if (!open && !this.grants.some((g) => g.access.has(token)))
+      return new Response(null, { status: 401, headers: { "www-authenticate": `Bearer realm="OAuth", resource_metadata="${this.origin}/.well-known/oauth-protected-resource${new URL(this.mcp).pathname}", scope="default"` } });
+    if (!m) return new Response(null, { status: 200 });
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: m.id, result });
     if (m.id === undefined) return new Response(null, { status: 202 });
     if (m.method === "initialize") return reply({ protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } });
@@ -177,7 +222,8 @@ export class FakeOAuth {
 
   private async control(req: Request): Promise<Response> {
     if (req.method === "POST") {
-      const p = (await req.json()) as { expireAccess?: boolean; endGrants?: boolean; life?: number; failRevoke?: boolean };
+      const p = (await req.json()) as { expireAccess?: boolean; endGrants?: boolean; life?: number; failRevoke?: boolean; makeClient?: { redirect: string } };
+      if (p.makeClient) return Response.json(this.makeClient(p.makeClient.redirect));
       if (p.expireAccess) this.expireAccess();
       if (p.endGrants) for (const g of this.grants) this.kill(g);
       if (p.life !== undefined) this.life = p.life;
@@ -190,14 +236,16 @@ export class FakeOAuth {
       refreshes: this.tokenCalls("refresh_token").length,
       revoked: this.revoked.length,
       toolCalls: this.toolCalls,
-      ...(new URL(req.url).searchParams.has("values") ? { values: this.grants.flatMap((g) => [g.refresh, ...g.used, ...g.access]) } : {}),
+      ...(new URL(req.url).searchParams.has("values") ? { values: [...this.grants.flatMap((g) => [g.refresh, ...g.used, ...g.access]), ...[...this.clients.values()].flatMap((c) => c.client_secret ?? [])].filter(Boolean) } : {}),
     });
   }
 }
 
 if (import.meta.main) {
-  const [port, cert, key] = process.argv.slice(2);
+  const [port, cert, key, style] = process.argv.slice(2);
   const fake = new FakeOAuth(`https://mcp.127.0.0.1.nip.io:${port}`);
+  // Yonabe が access_type=offline を付けるのは、発行者が Google のときだけ。手元の名前では付かないので、ここでは求めない
+  if (style === "google") fake.likeGoogle().offlineOnly = false;
   Bun.serve({ hostname: "127.0.0.1", port: Number(port), tls: { cert: Bun.file(cert), key: Bun.file(key) }, fetch: (r) => fake.fetch(r) });
   console.log(fake.mcp);
 }

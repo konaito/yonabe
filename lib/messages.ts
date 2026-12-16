@@ -120,8 +120,13 @@ const ERRORS = {
     "このサーバには、Yonabe が使える形のログインがありません。サービスでトークンを作れるなら、トークンを入れて足してください",
   ],
   mcp_oauth_no_registration: [
-    "This service does not accept new apps automatically, so Yonabe cannot sign in to it yet. If the service gives you a token, enter it and add the server again",
-    "このサービスは、アプリの自動の登録を受け付けていません。Yonabe からは、まだログインできません。サービスでトークンを作れるなら、トークンを入れて足してください",
+    "This service does not accept new apps automatically. Create an OAuth client on the service, and paste its client ID and secret",
+    "このサービスは、アプリの自動の登録を受け付けていません。サービスの側で OAuth のクライアントを作り、その ID と secret を貼ってください",
+  ],
+  mcp_oauth_client_invalid: ["Paste both the client ID and the client secret, without spaces or quotes", "クライアントの ID と secret を、両方とも、空白と引用符を含めずに貼ってください"],
+  mcp_oauth_client_refused: [
+    "The service refused the client ID or the client secret. Check them, or create a new client and paste it. Nothing was saved",
+    "サービスが、クライアントの ID か secret を断りました。値を確かめるか、クライアントを作り直して貼ってください。保存していません",
   ],
   mcp_oauth_registration_refused: ["The service refused to register Yonabe ({status}). Nothing was saved", "サービスが Yonabe の登録を断りました（{status}）。保存していません"],
   mcp_oauth_url_refused: [
@@ -318,6 +323,33 @@ const HTML = {
   mcp_connect_back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
   mcp_runs: ["Allow for API runs. While a run is active, every conversation can use only the servers allowed here", "API の run にも許す。run が動いている間は、どの会話も、ここを選んだサーバだけを使えます"],
   mcp_calls: ["Recent tool calls", "最近の呼び出し"],
+  mcp_client_note: [
+    "This service does not let Yonabe register itself. Create an OAuth client on the service, add the redirect URI below to it, and paste its client ID and secret.",
+    "このサービスは、Yonabe の登録を受けません。サービスの側で OAuth のクライアントを作り、下の戻り先の URL を入れて、ID と secret をここに貼ってください。",
+  ],
+  mcp_google_open: ["In the Google Cloud console, open", "Google Cloud のコンソールで、次の画面を開く:"],
+  mcp_google_link: ["Personal mode setup", "Personal mode の設定"],
+  mcp_google_project: ["Select a project, or create one.", "プロジェクトを選ぶか、作る。"],
+  mcp_google_redirect: [
+    "Keep Web application as the application type. Under Authorized redirect URIs, press + Add URI and paste the redirect URI below.",
+    "種類は Web application のままにする。Authorized redirect URIs の + Add URI を押し、下の戻り先の URL を貼る。",
+  ],
+  mcp_google_agent: ["Make sure Use this client for an AI-powered agent is checked. Without it, Google refuses the token.", "Use this client for an AI-powered agent に印が付いていることを確かめる。印が無いと、Google がトークンを断る。"],
+  mcp_google_continue: ["Agree to the Google API Services User Data Policy and press Continue.", "Google API Services User Data Policy に同意し、Continue を押す。"],
+  mcp_google_paste: ["Copy the Client ID and the Client Secret that appear, and paste them below.", "出てきた Client ID と Client Secret を、下に貼る。"],
+  mcp_google_note: [
+    "In Personal mode, only the Google account that created the client can sign in. The names above are from Google's English documentation.",
+    "Personal mode では、クライアントを作った Google のアカウントだけがログインできます。上の画面の名前は、Google の英語の文書のものです。",
+  ],
+  mcp_client_redirect: ["Redirect URI", "戻り先の URL"],
+  mcp_copy: ["Copy", "コピー"],
+  mcp_client_id: ["Client ID", "クライアントの ID"],
+  mcp_client_secret: ["Client secret", "クライアントの secret"],
+  mcp_client_secret_note: [
+    "Yonabe stores the secret encrypted and does not show it again. You do not paste it again to reconnect.",
+    "secret は暗号化して預かり、画面には出しません。つなぎ直すときに、貼り直す必要はありません。",
+  ],
+  mcp_client_connect: ["Connect", "つなぐ"],
   repo_title: ["Open a repository", "repo を開く"],
   env_title: ["Repository environment variables", "repo の環境変数"],
   env_note: [
@@ -457,6 +489,8 @@ const SCRIPT = {
   mcp_connect: ["Connect", "つなぐ"],
   mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
   mcp_connecting: ["Opening the sign-in page of the service", "サービスのログインの画面を開いています"],
+  mcp_client_scope: ["Yonabe asks the service only for the permission {scope}.", "Yonabe がサービスに求める権限は {scope} だけです。"],
+  mcp_copied: ["Copied the redirect URI", "戻り先の URL をコピーしました"],
   mcp_connected: [
     "Connected {name}. {allowed} of {total} tools are allowed. Conversations you start from now on can use them",
     "{name} をつなぎました。道具 {total} 個のうち {allowed} 個を許しています。この後に始めた会話から使えます",

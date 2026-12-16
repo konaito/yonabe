@@ -38,8 +38,8 @@ export type AuthServer = Pick<
 
 export type OAuthTarget = { server: AuthServer; resource: string; scope: string | null };
 
-/** from は、client id の出どころ。サービスの側で作った ID と secret を貼る形（Gmail など）は、ここに値を足す */
-export type OAuthClient = { from: "registered"; id: string; secret: string | null; method: ClientAuthMethod; redirectUri: string; expiresAt: number | null };
+/** from は、client id の出どころ。registered は Yonabe が登録したもの、pasted はサービスの側で作って画面に貼ったもの（Gmail など） */
+export type OAuthClient = { from: "registered" | "pasted"; id: string; secret: string | null; method: ClientAuthMethod; redirectUri: string; expiresAt: number | null };
 
 export type Tokens = { access: string; refresh: string | null; renewAt: number | null; expiresAt: number | null };
 
@@ -48,6 +48,11 @@ const MAX_BODY = 256 * 1024;
 const RENEW_EARLY_MS = 5 * 60_000;
 const MIN_RENEW_MS = 30_000;
 const NO_BODY = new Set([204, 205, 304]);
+/**
+ * 認可サーバごとに、同意の URL に足す値。Google は access_type=offline のときだけ refresh token を返し、
+ * 2回目からの許可でも返させるには prompt=consent も要る（developers.google.com/identity/protocols/oauth2/web-server）
+ */
+const AUTHORIZE_EXTRA: Record<string, Record<string, string>> = { "https://accounts.google.com": { access_type: "offline", prompt: "consent" } };
 /** 同じ要求を送り直しても通らないもの（RFC 6749 の 5.2、RFC 8707 の 2） */
 const FINAL = new Set(["invalid_grant", "invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_request", "invalid_scope", "invalid_target", "access_denied"]);
 
@@ -103,7 +108,8 @@ function pick(m: AuthorizationServerMetadata): AuthServer {
   };
 }
 
-export async function discover(url: string, send: typeof fetch): Promise<OAuthTarget> {
+/** scope を渡すと、401 の応答と保護リソースの文書が挙げる値の代わりに使う */
+export async function discover(url: string, send: typeof fetch, scope: string | null = null): Promise<OAuthTarget> {
   const unsupported = msg("mcp_oauth_unsupported");
   try {
     const challenge = await askChallenge(url, send);
@@ -118,9 +124,9 @@ export async function discover(url: string, send: typeof fetch): Promise<OAuthTa
     const server = pick(found);
     for (const endpoint of [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint, server.revocation_endpoint])
       if (endpoint !== undefined && !isPublic(endpoint)) throw new AppError(msg("mcp_oauth_url_refused"));
-    const asked = challenge.scope ?? described?.scopes_supported?.join(" ");
-    const scope = asked && found.scopes_supported?.includes("offline_access") && !asked.split(" ").includes("offline_access") ? `${asked} offline_access` : asked;
-    return { server, resource: described?.resource ?? resourceUrlFromServerUrl(url).href, scope: scope || null };
+    const asked = scope ?? challenge.scope ?? described?.scopes_supported?.join(" ");
+    const withOffline = asked && found.scopes_supported?.includes("offline_access") && !asked.split(" ").includes("offline_access") ? `${asked} offline_access` : asked;
+    return { server, resource: described?.resource ?? resourceUrlFromServerUrl(url).href, scope: withOffline || null };
   } catch (e) {
     throw failureOf(e, unsupported);
   }
@@ -161,6 +167,14 @@ export async function register({ server, scope }: OAuthTarget, redirectUri: stri
   }
 }
 
+/** secret を貼ったクライアントは、none を選ばない。指定が無いときの既定は client_secret_basic（RFC 8414 の 2） */
+export function pasted({ server }: OAuthTarget, c: { id: string; secret: string }, redirectUri: string): OAuthClient {
+  const supported = server.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
+  const method = supported.includes("client_secret_basic") ? "client_secret_basic" : supported.includes("client_secret_post") ? "client_secret_post" : null;
+  if (!method) throw new AppError(msg("mcp_oauth_unsupported"));
+  return { from: "pasted", id: c.id, secret: c.secret, method, redirectUri, expiresAt: null };
+}
+
 const info = (c: OAuthClient) => ({ client_id: c.id, ...(c.secret === null ? {} : { client_secret: c.secret }), token_endpoint_auth_method: c.method });
 
 export async function authorizeUrl(t: OAuthTarget, client: OAuthClient, state: string): Promise<{ url: string; verifier: string }> {
@@ -172,6 +186,7 @@ export async function authorizeUrl(t: OAuthTarget, client: OAuthClient, state: s
     state,
     resource: t.resource,
   });
+  for (const [k, v] of Object.entries(AUTHORIZE_EXTRA[t.server.issuer] ?? {})) r.authorizationUrl.searchParams.set(k, v);
   return { url: r.authorizationUrl.href, verifier: r.codeVerifier };
 }
 
@@ -211,6 +226,7 @@ export async function exchange(t: OAuthTarget, client: OAuthClient, p: { code: s
       }),
     );
   } catch (e) {
+    if (e instanceof OAuthError && e.code === "invalid_client" && client.from === "pasted") throw new AppError(msg("mcp_oauth_client_refused"));
     throw failureOf(e, e instanceof OAuthError ? msg("mcp_oauth_exchange_refused", { reason: errorCode(e.code) }) : msg("mcp_oauth_unreadable"));
   }
 }

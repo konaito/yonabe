@@ -2,8 +2,8 @@
 // Workspace の Durable Object の中だけで動く。トークン、client secret、PKCE の verifier は box（AES-GCM）でだけ置く。
 // Notion は、入れ替わる前の refresh token をもう一度使うと、ログインごと取り消す。なので更新は、サーバごとに1つしか同時に走らせない
 import { open, seal } from "./crypto";
-import { authorizeUrl, checkIssuer, discover, errorCode, exchange, refresh, register, revoke, type OAuthClient, type OAuthTarget, type Tokens } from "./mcp-oauth";
-import type { McpServer, OAuthServer, SignIn } from "./mcp-servers";
+import { authorizeUrl, checkIssuer, discover, errorCode, exchange, pasted, refresh, register, revoke, type OAuthClient, type OAuthTarget, type Tokens } from "./mcp-oauth";
+import { presetScope, type McpServer, type OAuthServer, type SignIn } from "./mcp-servers";
 import { AppError, msg, type Msg } from "./messages";
 
 type Kv = Pick<DurableObjectStorage, "get" | "put" | "delete" | "list">;
@@ -58,17 +58,26 @@ export class McpSignIn {
     };
   }
 
-  /** 登録し直すと前のログインが残るサービスがあるので、つなぎ直しでは、前に登録した client をそのまま使う */
-  private async clientFor(target: OAuthTarget, redirectUri: string, prev: OAuthServer | null): Promise<OAuthClient> {
+  /**
+   * 登録し直すと前のログインが残るサービスがあるので、つなぎ直しでは、前の client をそのまま使う。
+   * 貼った client は Yonabe が登録し直せないので、戻り先が変わっても使い続ける。戻り先はサービスの側で足してもらう
+   */
+  private async clientFor(target: OAuthTarget, redirectUri: string, prev: OAuthServer | null, given: { id: string; secret: string } | null): Promise<OAuthClient> {
+    if (given) return pasted(target, given, redirectUri);
     const kept = prev && prev.signIn.target.server.issuer === target.server.issuer ? (await this.secretsOf(prev)).client : null;
+    if (kept?.from === "pasted") return { ...kept, redirectUri };
     if (kept && kept.redirectUri === redirectUri && (kept.expiresAt === null || kept.expiresAt > Date.now() + PENDING_MS)) return kept;
     return register(target, redirectUri, this.send);
   }
 
-  async start(p: { name: string; url: string; redirectUri: string; browser: string }, prev: McpServer | null): Promise<{ ok: true; authorizeUrl: string } | { ok: false; error: Msg }> {
+  /** client は、サービスの側で作って画面に貼った ID と secret。無ければ、前の client を使うか、Yonabe を登録する */
+  async start(
+    p: { name: string; url: string; redirectUri: string; browser: string; client?: { id: string; secret: string } | null },
+    prev: McpServer | null,
+  ): Promise<{ ok: true; authorizeUrl: string } | { ok: false; error: Msg }> {
     try {
-      const target = await discover(p.url, this.send);
-      const client = await this.clientFor(target, p.redirectUri, prev?.auth === "oauth" && prev.url === p.url ? prev : null);
+      const target = await discover(p.url, this.send, presetScope(p.url));
+      const client = await this.clientFor(target, p.redirectUri, prev?.auth === "oauth" && prev.url === p.url ? prev : null, p.client ?? null);
       const state = random();
       const { url, verifier } = await authorizeUrl(target, client, state);
       const next: Pending = { name: p.name, url: p.url, at: Date.now(), browser: await sha256(p.browser), redirectUri: p.redirectUri, target, box: await seal(JSON.stringify({ client, verifier }), this.secret, "mcp-oauth") };

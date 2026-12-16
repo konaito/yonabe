@@ -19,7 +19,7 @@ Yonabeは、使う人が自分のCloudflareに入れて1人で使う。ここで
 | 外部のMCPのOAuthのrefresh token | 決まりなし | 渡さない。Workerがログインの更新と取り消しに使う |
 | 外部のMCPのOAuthのclient secret | 決まりなし | 渡さない。Workerがトークンの交換、更新、取り消しに使う |
 
-OAuthの3つは、人が入れるのではなく、画面の「つなぐ」でログインしたときにサービスから受け取る。client secretは、サービスが登録のときに出した場合だけある。画面で「削除」を押すと、3つともDurable Objectから消え、サービスにもログインの取り消しを送る。取り消せなかったときは画面に出るので、サービスの画面で外す。外部のMCPの扱いは[docs/07](07-mcp-gateway.md)にある。
+access tokenとrefresh tokenは、人が入れるのではなく、画面の「つなぐ」でログインしたときにサービスから受け取る。client secretは、サービスが登録のときに出したものか、Gmailのように持ち主がサービスの側でクライアントを作り、画面に貼ったものである。貼ったsecretも、画面、API、ログ、コンテナに出さない。つなぎ直すときは前の値を使うので、貼り直さない。画面で「削除」を押すと、3つともDurable Objectから消え、サービスにもログインの取り消しを送る。取り消せなかったときは画面に出るので、サービスの画面で外す。外部のMCPの扱いは[docs/07](07-mcp-gateway.md)にある。
 
 どれもAES-GCMで暗号化してDurable Objectに置く。鍵の元はVoidのsecret（`AGENT_CLOUD_SECRET`）で、用途ごとに別の鍵を導く。画面とAPIが返すのは、種類、保存した時刻、GitHubのownerと持ち主の名前だけである。外部のMCPでは、登録の名前、URL、道具の一覧、ログインの状態なども返すが、トークンとclient secretは返さない。
 

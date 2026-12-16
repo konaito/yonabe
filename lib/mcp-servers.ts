@@ -40,8 +40,16 @@ export type McpCall = { id: string; at: number; server: string; tool: string; ru
 /** rev は OAuth のサーバだけが持つ。固定のトークンは更新できないので null */
 export type McpGrant = { ok: true; url: string; token: string; rev: string | null; allow: string[]; call: string | null } | { ok: false; reason: string };
 
-/** 画面のボタン1つでつなげるサービス */
-export const PRESETS = [{ name: "notion", label: "Notion", url: "https://mcp.notion.com/mcp" }] as const;
+/**
+ * 画面のボタンから始めるサービス。paste は、サービスの側で OAuth のクライアントを作り、ID と secret を貼るもの。
+ * scope は、上流の文書の一覧の代わりに求める値。Gmail の文書は送信と削除を含む20個の scope を挙げる。
+ * Gmail の /mcp/v1self は、送る道具が無く、確認を求める仕組み（elicitation）が無くても使える道具だけを出す（developers.google.com/workspace/gmail/api/guides/configure-mcp-server）
+ */
+export const PRESETS = [
+  { name: "notion", label: "Notion", url: "https://mcp.notion.com/mcp", scope: null, paste: false },
+  { name: "gmail", label: "Gmail", url: "https://gmailmcp.googleapis.com/mcp/v1self", scope: "https://www.googleapis.com/auth/gmail.readonly", paste: true },
+] as const;
+export const presetScope = (url: string): string | null => PRESETS.find((p) => p.url === url)?.scope ?? null;
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** t3 が渡す MCP と、Claude Code が予約している名前（code.claude.com/docs/en/mcp） */
@@ -68,6 +76,15 @@ export function parseUrl(input: unknown): string | { error: Msg } {
   }
   if (u.protocol !== "https:" || u.username || u.password || u.hash || !HOST.test(u.hostname) || /\.(internal|local|localhost)$/.test(u.hostname)) return bad;
   return u.href;
+}
+
+const CLIENT_VALUE = /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/;
+
+/** サービスの側で作ったクライアントの ID と secret。両方とも空なら null で、Yonabe が自分を登録する */
+export function parseClient(id: unknown, secret: unknown): { id: string; secret: string } | null | { error: Msg } {
+  const [i, s] = [id, secret].map((v) => (typeof v === "string" ? v.trim() : v === undefined || v === null ? "" : null));
+  if (i === "" && s === "") return null;
+  return i !== null && s !== null && CLIENT_VALUE.test(i) && CLIENT_VALUE.test(s) ? { id: i, secret: s } : { error: msg("mcp_oauth_client_invalid") };
 }
 
 export function parseToken(input: unknown): string | { error: Msg } {

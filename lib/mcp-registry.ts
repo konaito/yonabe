@@ -68,7 +68,7 @@ export class McpRegistry implements GatewayStore {
     return this.kv.get<McpServer>(keyOf(name));
   }
 
-  async connect(p: { name: string; url: string; redirectUri: string; browser: string }) {
+  async connect(p: Parameters<McpSignIn["start"]>[0]) {
     const prev = (await this.get(p.name)) ?? null;
     if (!prev && (await this.servers()).length >= MAX_SERVERS) return { ok: false as const, error: msg("mcp_server_limit", { max: MAX_SERVERS }) };
     return this.signIn.start(p, prev);
