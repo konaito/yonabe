@@ -1,20 +1,16 @@
 // /yonabe/links/<id> の画面。t3 の画面に足したスクリプトが動かないときの逃げ道なので、script を使わずフォームだけで戻せる
 import type { Link } from "./links";
-import { linkText, type Lang } from "./messages";
+import { html, linkText, type Lang } from "./messages";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function linkPage(l: Link, lang: Lang): string {
-  const t = (key: Parameters<typeof linkText>[0]) => esc(linkText(key, lang, l.repo));
-  const heading = { starting: t("starting"), ready: t("title"), failed: t("failed"), reverted: t("reverted") }[l.state];
-  const open = l.state === "ready" || l.state === "starting";
-  return `<!doctype html>
+const document = (lang: Lang, title: string, main: string) => `<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>${heading}</title>
+<title>${title}</title>
 <style>
 :root { --background: #ffffff; --foreground: #09090b; --muted-foreground: #71717b; --border: #e4e4e7; --primary: #18181b; --primary-foreground: #fafafa; --destructive: #e7000b; --ring: #9f9fa9; }
 * { box-sizing: border-box; }
@@ -31,7 +27,18 @@ button.primary, a.primary { background: var(--primary); border-color: var(--prim
 </style>
 </head>
 <body>
-<main data-state="${l.state}">
+${main}</body>
+</html>
+`;
+
+export function linkPage(l: Link, lang: Lang): string {
+  const t = (key: Parameters<typeof linkText>[0]) => esc(linkText(key, lang, l.repo));
+  const heading = { starting: t("starting"), ready: t("title"), failed: t("failed"), reverted: t("reverted") }[l.state];
+  const open = l.state === "ready" || l.state === "starting";
+  return document(
+    lang,
+    heading,
+    `<main data-state="${l.state}">
 <h1>${heading}</h1>
 ${l.reason ? `<p>${esc(l.reason)}</p>` : ""}
 ${l.error ? `<p class="error" role="alert">${esc(l.error.message)}</p>` : ""}
@@ -41,7 +48,19 @@ ${open ? `<button class="primary" type="submit">${t("back")}</button>` : `<a cla
 ${l.state === "ready" && l.target ? `<a class="button" href="${esc(l.target.path)}">${t("stay")}</a>` : ""}
 </form>
 </main>
-</body>
-</html>
-`;
+`,
+  );
 }
+
+/** サービスから戻ってきて、つなげなかったときの画面 */
+export const connectFailedPage = (code: string, reason: string, lang: Lang) =>
+  document(
+    lang,
+    html("mcp_connect_failed", lang),
+    `<main data-state="failed" data-code="${esc(code)}">
+<h1>${html("mcp_connect_failed", lang)}</h1>
+<p class="error" role="alert">${esc(reason)}</p>
+<p><a class="button primary" href="/yonabe#mcp-section">${html("mcp_connect_back", lang)}</a></p>
+</main>
+`,
+  );

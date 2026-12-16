@@ -167,9 +167,16 @@ Details, in Japanese: [docs/03-credentials.md](docs/03-credentials.md) and [docs
 
 ### External MCP servers
 
-Under **MCP servers** on the `/yonabe` page you can add remote MCP servers for Claude Code in the container. Enter a name, the server's `https` URL and a token. We have tested GitHub's server, `https://api.githubcopilot.com/mcp/`. Servers that need an OAuth sign-in are not supported yet.
+Under **MCP servers** on the `/yonabe` page you can add remote MCP servers for Claude Code in the container. There are two ways to connect one.
+
+- **Servers that take a token**: enter a name, the server's `https` URL and a token, then press **Add**. We have tested GitHub's server, `https://api.githubcopilot.com/mcp/`
+- **Servers you sign in to**: press **Connect Notion** to go to Notion's page. After you allow access you come back to `/yonabe`. For other services, enter a name and the URL, leave the token empty and press **Connect**. We have tested this only with a fake service on our own machine, not yet with the real Notion. Services where you have to create your own OAuth client, such as Google Workspace, are not supported yet
+
+Both work like this:
+
 
 - The token stays outside the container. Claude Code talks to the Worker, and the Worker adds the token and calls the server
+- The Worker renews a sign-in when it is used. When a sign-in ends, the page shows **Reconnect**. **Delete** also asks the service to revoke the sign-in
 - At first only the tools the server marks as read-only are allowed. Press **Choose tools** to change that. Claude Code also reads text written by other people, such as issues, so allow only the writing tools you need
 - While an API run is active, only servers marked **Allow for API runs** work, in every conversation. By default none are
 - **Recent tool calls** shows the server, tool, time and result size of the last 100 calls, not their arguments or results

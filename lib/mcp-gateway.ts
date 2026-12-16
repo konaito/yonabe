@@ -9,9 +9,11 @@
 // GET の SSE は 405 で断る（仕様で許されている）。つないだままの応答がコンテナの自動停止を妨げるかを確かめていないため
 import { createParser } from "eventsource-parser";
 import { isToolName, type McpCall, type McpGrant } from "./mcp-servers";
+import { refusedAgain, type Credential } from "./mcp-sign-in";
 
 export interface GatewayStore {
   mcpOpen(server: string, tool: string | null): Promise<McpGrant>;
+  mcpRenew(server: string, rev: string): Promise<Credential>;
   mcpDone(call: string, outcome: McpCall["outcome"], bytes: number): Promise<void>;
 }
 
@@ -67,7 +69,7 @@ export function filterMessage(m: unknown, allow: string[]): Json | null {
   return { ...m, result };
 }
 
-async function readText(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+export async function readText(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
   if (!body) return "";
   const reader = body.getReader();
   const dec = new TextDecoder();
@@ -169,24 +171,39 @@ export async function gateway(req: Request, store: GatewayStore, waitUntil: (p: 
   const id = message?.id ?? null;
   const fail = (text: string) => (id === null ? refused(502, text) : rpcError(id, -32000, `Yonabe: ${text}`));
 
-  const g = await store.mcpOpen(name, message?.tool ?? null);
+  let g = await store.mcpOpen(name, message?.tool ?? null);
   if (!g.ok) return id === null ? new Response(null, { status: message ? 202 : 405 }) : rpcError(id, -32000, g.reason);
+  const { url, call } = g;
   let finished = false;
   const finish: Finish = (outcome, bytes) => {
-    if (finished || g.call === null) return;
+    if (finished || call === null) return;
     finished = true;
-    waitUntil(store.mcpDone(g.call, outcome, bytes));
+    waitUntil(store.mcpDone(call, outcome, bytes));
   };
 
-  const headers = new Headers({ authorization: `Bearer ${g.token}`, accept: "application/json, text/event-stream", "user-agent": "yonabe" });
+  const headers = new Headers({ accept: "application/json, text/event-stream", "user-agent": "yonabe" });
   if (message) headers.set("content-type", "application/json");
   for (const h of ["mcp-session-id", "mcp-protocol-version"]) {
     const v = req.headers.get(h);
     if (v && /^[\x21-\x7e]{1,512}$/.test(v)) headers.set(h, v);
   }
+  const ask = (token: string) => {
+    headers.set("authorization", `Bearer ${token}`);
+    return send(url, { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS), ...(message ? { body: JSON.stringify(message.body) } : {}) });
+  };
   let res: Response;
+  let signInFailure: string | null = null;
   try {
-    res = await send(g.url, { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS), ...(message ? { body: JSON.stringify(message.body) } : {}) });
+    res = await ask(g.token);
+    if (res.status === 401 && g.rev !== null && message) {
+      const renewed = await store.mcpRenew(name, g.rev);
+      if (renewed.ok) {
+        await res.body?.cancel();
+        g = { ...g, token: renewed.token };
+        res = await ask(g.token);
+        if (res.status === 401) signInFailure = refusedAgain(name);
+      } else signInFailure = renewed.reason;
+    }
   } catch {
     finish("error", 0);
     return fail(`could not reach the MCP server "${name}"`);
@@ -201,6 +218,8 @@ export async function gateway(req: Request, store: GatewayStore, waitUntil: (p: 
     if (res.ok) return new Response(null, { status: 202, headers: out });
     // 切れたセッションは、仕様どおり 404 で返す。Claude Code が initialize からやり直す
     if (res.status === 404 && headers.has("mcp-session-id")) return refused(404, "the MCP session has ended");
+    if (signInFailure !== null) return rpcError(id, -32000, signInFailure);
+    if (res.status === 403 && g.rev !== null) return fail(`the MCP server "${name}" refused the sign-in (403). It may lack a permission. The owner can press Reconnect on the Yonabe page`);
     if (res.status === 401 || res.status === 403) return fail(`the MCP server "${name}" refused the stored token (${res.status}). It may have expired or may lack a permission. Replace it on the Yonabe page`);
     return fail(`the MCP server "${name}" returned ${res.status}`);
   }
