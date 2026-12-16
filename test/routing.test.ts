@@ -131,7 +131,11 @@ function browser(over: { cookies?: boolean } = {}) {
       let env = "";
       const win = () => w as any;
       let w: Record<string, unknown> = {};
-      async function load(path: string, headers: Record<string, string> = {}) {
+      async function load(path: string, headers: Record<string, string> = {}, type = "navigate") {
+        listeners.get("pagehide")?.({});
+        await open(path, headers, type);
+      }
+      async function open(path: string, headers: Record<string, string>, type: string) {
         const r = req(path, { ...headers, "sec-fetch-dest": "document", ...(jar ? { cookie: jar } : {}) });
         const to = route(r, known);
         if (to.to === "missing") return void loads.push("missing");
@@ -144,7 +148,8 @@ function browser(over: { cookies?: boolean } = {}) {
         let again = false;
         listeners.clear();
         w = {
-          location: { protocol: "https:", host: HOST, origin: ORIGIN, reload: () => (again = true) },
+          location: { protocol: "https:", host: HOST, origin: ORIGIN, pathname: path, reload: () => (again = true) },
+          performance: { getEntriesByType: () => [{ type }] },
           document: {
             baseURI: ORIGIN + path,
             createElement: () => ({}),
@@ -165,7 +170,7 @@ function browser(over: { cookies?: boolean } = {}) {
         new Function("window", script)(w);
         if (again) {
           expect([w.fetch, w.WebSocket]).toEqual([before.fetch, before.WebSocket]);
-          await load(path, { referer: ORIGIN + path });
+          await open(path, { referer: ORIGIN + path }, "reload");
         }
       }
       /** いまの画面が送る WebSocket を、中継がどこへ送るか */
@@ -173,7 +178,9 @@ function browser(over: { cookies?: boolean } = {}) {
         new (win().WebSocket)(`wss://${HOST}/ws?v=2`);
         return route(req(sockets.at(-1)!.url.slice(`wss://${HOST}`.length), { ...ws, ...(jar ? { cookie: jar } : {}) }), known);
       };
-      return { loads, storage, fetched, sockets, metas, xhrs, win, load, reconnect, fire: (type: string, e: unknown = {}) => listeners.get(type)?.(e), jar: () => jar };
+      /** t3 が画面の中で URL だけを変える */
+      const move = (path: string) => void ((win().location as { pathname: string }).pathname = path);
+      return { move, loads, storage, fetched, sockets, metas, xhrs, win, load, reconnect, fire: (type: string, e: unknown = {}) => listeners.get(type)?.(e), jar: () => jar };
     },
   };
 }
@@ -209,6 +216,37 @@ test("コンテナを移った後に画面の中で下書きへ移り、再読�
   expect(tab.loads).toEqual([A, B, B]);
 });
 
+test("下書きから別のコンテナの会話へ移って「戻る」と、下書きのあったコンテナに戻る", async () => {
+  const tab = browser().tab();
+  await tab.load(`/${A}/t`);
+  await tab.load("/");
+  tab.move("/draft/d");
+  await tab.load(`/${B}/t`);
+  tab.loads.length = 0;
+  await tab.load("/draft/d", {}, "back_forward");
+  expect(tab.loads).toEqual([B, A]);
+  expect(tab.reconnect()).toEqual({ to: "container", env: A, by: "query" });
+  await tab.load(`/${B}/t`, {}, "back_forward");
+  tab.move("/settings/general");
+  await tab.load("/settings/general", {}, "reload");
+  expect(tab.loads).toEqual([B, A, B, B]);
+});
+
+test("道ごとの控えを使うのは「戻る」「進む」だけで、同じ道を新しく開いたときは使わない", async () => {
+  const tab = browser().tab();
+  await tab.load(`/${A}/t`);
+  tab.move("/settings/general");
+  await tab.load(`/${B}/t`);
+  await tab.load("/settings/general");
+  expect(tab.loads).toEqual([A, B, B]);
+});
+
+test("「戻る」の控えは、URL が environmentId を名指しする画面では残さない", async () => {
+  const tab = browser().tab();
+  for (let i = 0; i < 5; i++) await tab.load(`/${i % 2 ? A : B}/t${i}`);
+  expect([...tab.storage!.keys()]).toEqual(["yonabe-env"]);
+});
+
 test("URL が名指しする画面では、控えと違っても読み込み直さず、控えを書き換える", async () => {
   const tab = browser().tab();
   await tab.load(`/${A}/t`);
@@ -226,7 +264,7 @@ test("控えのコンテナがもう無ければ、読み込み直しは1回で�
   expect(tab.loads).toEqual([ENTRY, ENTRY]);
   await tab.load("/draft/d");
   expect(tab.loads).toEqual([ENTRY, ENTRY, ENTRY]);
-  expect([...tab.storage!]).toEqual([["yonabe-env", ENTRY]]);
+  expect([tab.storage!.get("yonabe-env"), tab.storage!.has("yonabe-env-reloaded")]).toEqual([ENTRY, false]);
 });
 
 test("Cookie を置けないときも、読み込み直しは1回で止まる", async () => {

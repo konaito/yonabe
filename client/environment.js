@@ -16,6 +16,9 @@ function pinEnvironment(w, on) {
     document.cookie = `${on.cookie}=${env}; Path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
   };
 
+  const entry = () => `${on.store}:${location.pathname}`;
+  const wentBack = () => w.performance.getEntriesByType("navigation").some((e) => /** @type {PerformanceNavigationTiming} */ (e).type === "back_forward");
+
   function claim() {
     try {
       setCookie(on.env);
@@ -26,7 +29,7 @@ function pinEnvironment(w, on) {
 
   function reloadForThisTab() {
     try {
-      const mine = w.sessionStorage.getItem(on.store);
+      const mine = (wentBack() && w.sessionStorage.getItem(entry())) || w.sessionStorage.getItem(on.store);
       if (on.named || mine === on.env || !mine || !new RegExp(on.form).test(mine) || w.sessionStorage.getItem(reloaded)) return false;
       w.sessionStorage.setItem(reloaded, "1");
       if (w.sessionStorage.getItem(reloaded) !== "1") return false;
@@ -34,6 +37,7 @@ function pinEnvironment(w, on) {
     } catch {
       return false;
     }
+    // WebKit は、読み込み直しの応答を待つ間も、いまの画面の残りのスクリプトを動かす。Chrome は動かさない
     const stop = document.createElement("meta");
     stop.httpEquiv = "Content-Security-Policy";
     stop.content = "script-src 'none'";
@@ -58,6 +62,12 @@ function pinEnvironment(w, on) {
   w.addEventListener("focus", claim);
   w.addEventListener("pageshow", (e) => {
     if (e.persisted) claim();
+  });
+  // 「戻る」で開く画面は、このタブで最後に開いたコンテナのものとは限らない
+  w.addEventListener("pagehide", () => {
+    try {
+      if (!location.pathname.includes(on.env)) w.sessionStorage.setItem(entry(), on.env);
+    } catch {}
   });
 
   const nativeFetch = w.fetch;
