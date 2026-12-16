@@ -11,11 +11,13 @@ export type Backup = { object: string; keyBox: string; size: number; at: number;
 export type RestoreFallback = { at: number; from: number; skipped: number; error: Text };
 
 const KEEP_BACKUPS = 3;
+export const backupPrefix = (id: string) => `workspaces/${id}/`;
 
 export class Backups {
   constructor(
     private readonly kv: DurableObjectStorage,
     private readonly env: { AGENT_CLOUD_SECRET: string; STORAGE: R2Bucket },
+    private readonly id: string,
     private readonly container: Container,
     private readonly note: (event: string, data?: Record<string, unknown>) => Promise<void>,
   ) {}
@@ -34,6 +36,8 @@ export class Backups {
     const errors: Text[] = [];
     for (const b of usable) {
       try {
+        // 別の台の退避を戻すと、2台が同じ T3 Code の environmentId を名乗る（#32）。workspaces/ の外の名前は、それより前の main のもの
+        if (b.object.startsWith("workspaces/") && !b.object.startsWith(backupPrefix(this.id))) throw new AppError(msg("backup_other_container", { object: b.object }));
         const obj = await createStorage(this.env.STORAGE).get(b.object);
         if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
         await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
@@ -57,7 +61,7 @@ export class Backups {
     const t0 = Date.now();
     const key = toB64(crypto.getRandomValues(new Uint8Array(32)));
     const saved = await this.container.save(live, key);
-    const object = `workspaces/main/${new Date(t0).toISOString()}.bin`;
+    const object = `${backupPrefix(this.id)}${new Date(t0).toISOString()}.bin`;
     const bucket = createStorage(this.env.STORAGE);
     const { readable, writable } = new FixedLengthStream(saved.size);
     const [put] = await Promise.all([bucket.put(object, readable), (await this.container.readSaved()).pipeTo(writable)]);

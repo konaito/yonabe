@@ -88,6 +88,9 @@ export function readLimits(env: Record<string, unknown>, o?: Overrides): Limits 
   };
 }
 
+/** 同時に動かすコンテナの数。設定ファイル（limits.containers）にだけ置き、画面からは変えない */
+export const containerLimit = (env: Record<string, unknown>) => Math.max(1, Math.floor(num(env.MAX_CONTAINERS, 1)));
+
 /**
  * 画面から届いた値を確かめる。範囲の外は直さずに断る。null は「設定ファイルの値を使う」。
  * disabled は受け取らない（設定ファイルにだけ置く、費用の歯止めの最後の手段）
@@ -146,7 +149,7 @@ export type Usage = { month: string; ms: number };
 /** 今月の使った時間。月が変わっていれば0から数える */
 export const usedMs = (u: Usage | undefined, now: number) => (u && u.month === monthOf(now) ? u.ms : 0);
 
-export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "user" | "key-changed" | "lost" | "boot-failed";
+export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "user" | "key-changed" | "lost" | "boot-failed" | "env-conflict";
 
 /**
  * 動いているコンテナを止める理由。無ければ null。
