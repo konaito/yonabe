@@ -6,6 +6,7 @@
 //   node state.mjs metrics            メモリ、CPU、プロセス
 //   node state.mjs runfiles           /tmp/agent-cloud/runfiles.json（{名前: 中身}）を、歯止めが読む run のファイルとして書く
 //   node state.mjs prune <worktree>   変更が無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
+//   node state.mjs left <worktree> <branch> <base>   worktree に残るもの。origin の base より進んだコミットか push したブランチ（kept）と、変更（changes）
 // save と restore の鍵は AGENT_CLOUD_BACKUP_KEY（base64 の32バイト。退避ごとに使い捨て）で受ける。
 //
 // 保存しないもの: Claude.ai のログイン（.credentials.json）、.claude.json のログインの欄、その写しが入る .claude/backups。
@@ -13,12 +14,13 @@
 // Codex と Antigravity CLI のログインは保存する。Codex は ~/.codex/auth.json、agy は .t3/userdata の下にある（docs/09）。
 import { spawn, execFileSync, spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { createZstdCompress, createZstdDecompress, constants } from "node:zlib";
 import { takeStarts } from "./projects.mjs";
 import { take } from "./repo-env.mjs";
+import { hasChanges, repoGit } from "./repo-git.mjs";
 
 const HOME = process.env.AGENT_CLOUD_HOME ?? "/home/node";
 const RUN = process.env.AGENT_CLOUD_RUN ?? "/tmp/agent-cloud";
@@ -45,6 +47,7 @@ const TAG = 16;
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const key = () => {
   const k = Buffer.from(process.env.AGENT_CLOUD_BACKUP_KEY ?? "", "base64");
+  delete process.env.AGENT_CLOUD_BACKUP_KEY;
   if (k.length !== 32) throw new Error("AGENT_CLOUD_BACKUP_KEY must be 32 bytes in base64");
   return k;
 };
@@ -112,6 +115,32 @@ function tar(args, stdio) {
   return { p, done };
 }
 
+/**
+ * 持ち主の権限が dir（file があればファイルは file）に足りないものへ足し、元に戻す関数を返す。exec は root の capability を
+ * 持たないので（lib/exec-caps.ts）、会話が chmod 000 にしたものは、足さないと読めない。開けたディレクトリの中も見るため、無くなるまで探す
+ */
+function loosen(paths, dir, file) {
+  const changed = [];
+  const lacks = (type, bits) => ["-type", type, "!", "-perm", `-${bits.toString(8)}`];
+  const tests = ["(", ...lacks("d", dir), ...(file ? ["-o", ...lacks("f", file)] : []), ")", "-printf", "%y %m %p\\0"];
+  for (;;) {
+    const found = spawnSync("find", [...paths, ...tests], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).stdout.split("\0").filter(Boolean);
+    if (!found.length) break;
+    for (const line of found) {
+      const [, type, octal, path] = line.match(/^(.) (\d+) (.*)$/s);
+      const mode = parseInt(octal, 8);
+      chmodSync(path, mode | (type === "d" ? dir : file));
+      changed.push([path, mode]);
+    }
+  }
+  return () => {
+    for (const [path, mode] of changed.reverse())
+      try {
+        chmodSync(path, mode);
+      } catch {}
+  };
+}
+
 async function save(live) {
   const t0 = Date.now();
   const stage = `${RUN}/stage`;
@@ -142,14 +171,30 @@ async function save(live) {
     if (copied.length) staged.push(LIVE_CODEX);
   }
   const paths = PATHS.filter((x) => existsSync(`${HOME}/${x}`));
-  const { p, done } = tar(["-cf", "-", ...excludes, "--anchored", ...codex, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], ["ignore", "pipe", "pipe"]);
-  const iv = randomBytes(IV);
-  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  const secret = key();
   const tmp = `${RUN}/save.tmp`;
-  const sink = createWriteStream(tmp, { mode: 0o600 });
-  sink.write(iv);
-  await Promise.all([pipeline(p.stdout, createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } }), cipher, sink, { end: false }), done]);
-  await new Promise((ok, ng) => sink.end(cipher.getAuthTag(), (e) => (e ? ng(e) : ok())));
+  const pack = async () => {
+    const { p, done } = tar(["-cf", "-", ...excludes, "--anchored", ...codex, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], ["ignore", "pipe", "pipe"]);
+    const iv = randomBytes(IV);
+    const cipher = createCipheriv("aes-256-gcm", secret, iv);
+    const sink = createWriteStream(tmp, { mode: 0o600 });
+    sink.write(iv);
+    const ends = await Promise.allSettled([pipeline(p.stdout, createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } }), cipher, sink, { end: false }), done]);
+    const unwritten = await new Promise((ok) => sink.end(ends[0].status === "fulfilled" ? cipher.getAuthTag() : undefined, ok));
+    const failed = ends.find((x) => x.status === "rejected")?.reason ?? unwritten;
+    if (failed) throw failed;
+  };
+  try {
+    await pack();
+  } catch (e) {
+    if (!/Permission denied/.test(e?.message ?? "")) throw e;
+    const undo = loosen(paths.map((x) => `${HOME}/${x}`), 0o500, 0o400);
+    try {
+      await pack();
+    } finally {
+      undo();
+    }
+  }
   renameSync(tmp, `${RUN}/save.bin`);
   rmSync(stage, { recursive: true, force: true });
   return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
@@ -233,17 +278,41 @@ function prune(path) {
   const root = `${HOME}/.t3/worktrees/`;
   if (!path || !path.startsWith(root) || path.includes("/../")) return { removed: false, reason: "outside" };
   if (!existsSync(path)) return { removed: false, reason: "missing" };
-  const git = (...args) => spawnSync("git", ["-C", path, ...args], { encoding: "utf8", timeout: 60_000 });
-  const status = git("status", "--porcelain");
-  if (status.status !== 0) return { removed: false, reason: "not-a-worktree" };
-  if (status.stdout.trim()) return { removed: false, reason: "dirty" };
-  const pushed = git("branch", "-r", "--contains", "HEAD");
-  if (pushed.status !== 0 || !pushed.stdout.trim()) return { removed: false, reason: "unpushed" };
-  const common = git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.trim();
-  if (!common) return { removed: false, reason: "not-a-worktree" };
-  // --force を付けない。git も、変更のある worktree は消さない
-  const rm = spawnSync("git", ["--git-dir", common, "worktree", "remove", path], { encoding: "utf8", timeout: 60_000 });
-  return rm.status === 0 ? { removed: true } : { removed: false, reason: `git: ${rm.stderr.trim().slice(-200)}` };
+  // 読めないディレクトリの中身は、git が変更に数えない。書けないディレクトリは、途中まで消してから止まる
+  const undo = loosen([path], 0o700);
+  const keep = (reason) => {
+    undo();
+    return { removed: false, reason };
+  };
+  let common;
+  try {
+    const git = repoGit(["-C", path]);
+    if (hasChanges(path, git)) return keep("dirty");
+    if (!git(["branch", "-r", "--contains", "HEAD"])) return keep("unpushed");
+    common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  } catch {
+    return keep("not-a-worktree");
+  }
+  try {
+    // --force を付けない。git も、変更のある worktree は消さない
+    repoGit(["--git-dir", common])(["worktree", "remove", path]);
+    return { removed: true };
+  } catch (e) {
+    return keep(`git: ${String(e?.stderr ?? "").trim().slice(-200)}`);
+  }
+}
+
+function left(path, branch, base) {
+  const git = repoGit(["-C", path]);
+  const changes = hasChanges(path, git);
+  const ahead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`]));
+  let pushed = true;
+  try {
+    git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`]);
+  } catch {
+    pushed = false;
+  }
+  return { kept: ahead > 0 || pushed, changes };
 }
 
 function metrics() {
@@ -286,6 +355,7 @@ if (import.meta.main) {
     else if (cmd === "metrics") out(metrics());
     else if (cmd === "runfiles") out(runfiles());
     else if (cmd === "prune") out(prune(rest[0]));
+    else if (cmd === "left") out(left(...rest));
     else throw new Error(`unknown command: ${cmd}`);
   } catch (e) {
     process.stderr.write(`${e?.message ?? e}\n`);

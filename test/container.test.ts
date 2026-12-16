@@ -3,21 +3,23 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { root, sourceFiles } from "./files";
 
-const calls: { id: string; options: unknown; argv: string[] }[] = [];
+const calls: { id: string; options: unknown; argv: string[]; user?: string; env?: Record<string, string> }[] = [];
 mock.module("void/sandbox", () => ({
   VoidPlatformSandbox: class {
     async beforeStart() {}
   },
   getSandbox: async (id: string, options: unknown) => ({
     running: async () => id === "b",
-    run: async (argv: string[]) => {
-      calls.push({ id, options, argv });
+    files: { writeFile: async () => {} },
+    run: async (argv: string[], o: { user?: string; env?: Record<string, string> }) => {
+      calls.push({ id, options, argv, user: o.user, env: o.env });
       await Bun.sleep(id === "a" ? 5 : 1);
       return { exitCode: 0, stdout: new TextEncoder().encode(`${id}\n`).buffer, stderr: new ArrayBuffer(0) };
     },
   }),
 }));
 const { containerOf, MAIN_CONTAINER } = await import("../lib/container");
+const { dropCaps } = await import("../lib/exec-caps");
 
 test("コンテナの操作は、渡した id の1台だけに届く。同時に動かしても混ざらない", async () => {
   const [a, b] = [containerOf("a"), containerOf("b")];
@@ -32,4 +34,44 @@ test("どの id でも、外への通信と止め忘れの保険の設定を渡�
 test("いま動かすのは main の1台だけ", () => {
   const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/(?<!function )\bcontainerOf\((.*?)\)/g)].map((m) => `${f}: ${m[1]}`));
   expect(uses.sort()).toEqual(["durable-objects/workspace.ts: MAIN_CONTAINER", "routes/[...path].ts: MAIN_CONTAINER"]);
+});
+
+/** 全部の関数を1回ずつ呼び、流れた命令を、関数の名前ごとに集める。t3 への fetch だけの関数は、命令を流さずに落ちる */
+async function everyCall() {
+  const found: Record<string, (typeof calls)[number][]> = {};
+  for (const name of Object.keys(containerOf("a"))) {
+    calls.length = 0;
+    const call = (containerOf("a") as unknown as Record<string, (...a: unknown[]) => unknown>)[name];
+    await (async () => call({ tokens: [], path: "p", base: "b", branch: "b", title: "t", model: "m", message: "m", key: "k" }, "x", "y"))().catch(() => {});
+    if (calls.length) found[name] = [...calls];
+  }
+  return found;
+}
+const prefix = (hide?: "values" | "t3Token") => dropCaps([], hide).join("\0");
+const tierOf = (c: (typeof calls)[number]) => {
+  if (c.user === "root") return "root";
+  const argv = c.argv.join("\0");
+  return argv.startsWith(`${prefix()}\0`) ? "none" : argv.startsWith(`${prefix("values")}\0`) ? "values" : argv.startsWith(`${prefix("t3Token")}\0`) ? "t3Token" : "all 20";
+};
+test("Worker の命令は capability を外して流す。残すのは、ここに書いた関数だけ", async () => {
+  const tiers = Object.entries(await everyCall()).map(([name, cs]) => [name, [...new Set(cs.map(tierOf))].join()] as const);
+  expect(tiers.length).toBeGreaterThan(20);
+  expect(Object.fromEntries(tiers.filter(([, t]) => t !== "none"))).toEqual({
+    trustEgressCa: "root",
+    applyMcp: "root",
+    save: "values",
+    restore: "values",
+    applyGitHub: "values",
+    putRepoEnv: "values",
+    issueBearer: "t3Token",
+    issueMcpToken: "t3Token",
+  });
+});
+test("環境変数で値を渡すのに capability を全部外すのは、隠さなくてよい値だけ", async () => {
+  const open = Object.entries(await everyCall()).flatMap(([name, cs]) => cs.filter((c) => c.env && tierOf(c) === "none").map((c) => `${name}: ${Object.keys(c.env!).join()}`));
+  expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT"]);
+});
+test("コンテナの命令を流す口は、run() の1か所だけ", () => {
+  const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/\b(?:sb|sandbox|openSandbox\(\)\))\.(?:run|exec)\(/g)].map((m) => `${f}: ${m[0]}`));
+  expect(uses).toEqual(["lib/container.ts: sb.run("]);
 });

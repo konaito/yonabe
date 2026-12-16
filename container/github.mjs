@@ -11,6 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { hasChanges, repoGit } from "./repo-git.mjs";
 import { projectOf } from "./state.mjs";
 
 const HOME = process.env.AGENT_CLOUD_HOME ?? "/home/node";
@@ -18,8 +19,7 @@ const DIR = `${process.env.AGENT_CLOUD_RUN ?? "/tmp/agent-cloud"}/github`;
 const OWNER = /^[a-z0-9][a-z0-9-]{0,38}$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
-const run = (cmd, args, timeout = 60_000) =>
-  execFileSync(cmd, args, { encoding: "utf8", timeout, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "0" } }).trim();
+const run = (cmd, args, timeout = 60_000) => execFileSync(cmd, args, { encoding: "utf8", timeout, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME } }).trim();
 
 /** { default: 鍵の名前, tokens: [{ owner: "octocat" か null, token, name, email }] } */
 function apply(input) {
@@ -53,21 +53,21 @@ function apply(input) {
 function open(full) {
   if (!REPO.test(full ?? "")) throw new Error("the repository is not valid");
   const path = `${HOME}/work/${full}`;
-  const git = (args, timeout) => run("git", ["-C", path, ...args], timeout);
   let cloned = false;
   if (!existsSync(`${path}/.git`)) {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.clone`;
     rmSync(tmp, { recursive: true, force: true });
-    run("git", ["clone", "--quiet", `https://github.com/${full}.git`, tmp], 280_000);
+    repoGit()(["clone", "--quiet", "--template=/usr/share/git-core/templates", `https://github.com/${full}.git`, tmp], 280_000);
     renameSync(tmp, path);
     cloned = true;
   } else {
-    git(["fetch", "--quiet", "--prune", "origin"], 280_000);
-    // 手元の作業は動かさない。変更が無く、早送りできるときだけ進める
-    if (!git(["status", "--porcelain"])) {
+    const git = repoGit(["-C", path]);
+    git(["fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin"], 280_000);
+    // 手元の作業は動かさない。変更が無く、早送りできるときだけ進める。filter（git-lfs など）を使う repo は、止めたまま進めると中身が変わるので進めない
+    if (!git.filters && !hasChanges(path, git)) {
       try {
-        git(["merge", "--quiet", "--ff-only", "@{upstream}"]);
+        git(["merge", "--quiet", "--ff-only", "--no-verify-signatures", "@{upstream}"]);
       } catch {}
     }
   }
@@ -83,7 +83,12 @@ const [cmd, arg] = process.argv.slice(2);
 process.umask(0o077);
 try {
   let r;
-  if (cmd === "apply") r = apply(JSON.parse(process.env.AGENT_CLOUD_GITHUB ?? "null") ?? { tokens: [] });
+  if (cmd === "apply") {
+    const input = process.env.AGENT_CLOUD_GITHUB;
+    // ~/.gitconfig の trace2.envVars は、git が受け継いだ環境変数の値をファイルに書き出す
+    delete process.env.AGENT_CLOUD_GITHUB;
+    r = apply(JSON.parse(input ?? "null") ?? { tokens: [] });
+  }
   else if (cmd === "open") {
     process.umask(0o022);
     r = open(arg);
