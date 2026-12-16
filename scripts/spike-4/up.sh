@@ -13,7 +13,9 @@ port_of() { if [ "$1" = a ]; then echo "$PORT_a"; else echo "$PORT_b"; fi; }
 mkdir -p "$E"
 
 if [ "${2:-}" = down ]; then
-  for f in router fake; do [ -f "$E/$f.pid" ] && kill "$(cat "$E/$f.pid")" 2>/dev/null; rm -f "$E/$f.pid"; done
+  for f in router fake; do
+    if [ -f "$E/$f.pid" ]; then kill "$(cat "$E/$f.pid")" 2>/dev/null || true; rm -f "$E/$f.pid"; fi
+  done
   docker rm -f yonabe-spike4-a yonabe-spike4-b >/dev/null 2>&1 || true
   rm -f "$E"/bearer-*.txt "$E"/pair-*.json
   exit 0

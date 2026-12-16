@@ -1,6 +1,6 @@
 // #4 の試作。1つのホスト名で、Docker の t3 serve を2台以上へ振り分ける中継。Worker の relay と同じ lib/proxy.ts で、要求と応答を組み直す
 //   SPIKE_TARGETS='a=37841:<bearer のファイル>,b=37842:<bearer のファイル>' SPIKE_LOG=<jsonl> bun scripts/spike-4/router.ts <port>
-// 決め方の順: ホスト名の1つ目のラベル（a.localhost）、/e/<名前>/ の前置き、パスの1つ目の区切りの environmentId、Referer、Cookie、入口（1台目）
+// 決め方の順: ホスト名の1つ目のラベル（a.localhost）、yenv のクエリ、x-yonabe-env のヘッダー、パスの1つ目の区切りの environmentId、Referer、Cookie、入口（1台目）
 import { appendFileSync, readFileSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
 import { downstreamResponse, isWebSocket, upstreamRequest } from "../../lib/proxy";
@@ -17,7 +17,7 @@ const passthru = new Set((process.env.SPIKE_PASSTHRU ?? "").split(",").filter(Bo
 const raw = (pick: Pick) => pick.via === "host" && passthru.has(pick.target.name);
 const sockets = new Set<ServerWebSocket<WsData>>();
 const pinScript = (envId: string) =>
-  `<script>(()=>{const E=${JSON.stringify(envId)};const K="yonabe-env";const S=sessionStorage.getItem(K);const inPath=/^[0-9a-f-]{36}$/.test(location.pathname.split("/")[1]||"");if(!inPath&&S&&S!==E){document.cookie="${COOKIE}="+S+"; Path=/; SameSite=Lax";location.reload();return}sessionStorage.setItem(K,E);const W=window.WebSocket;window.WebSocket=class extends W{constructor(u,p){const x=new URL(u,location.href);if(x.host===location.host)x.searchParams.set("yenv",E);super(x,p)}};const F=window.fetch;window.fetch=(i,o={})=>{const r=new Request(i,o);if(new URL(r.url).host===location.host){const h=new Headers(r.headers);h.set("x-yonabe-env",E);return F(new Request(r,{headers:h}))}return F(r)}})();</script>`;
+  `<script>(()=>{const E=${JSON.stringify(envId)};const K="yonabe-env";const S=sessionStorage.getItem(K);const inPath=/^[0-9a-f-]{36}$/.test(location.pathname.split("/")[1]||"");const R=K+"-retry";if(!inPath&&S&&S!==E&&!sessionStorage.getItem(R)){sessionStorage.setItem(R,"1");document.cookie="${COOKIE}="+S+"; Path=/; SameSite=Lax";location.reload();return}sessionStorage.removeItem(R);sessionStorage.setItem(K,E);const W=window.WebSocket;window.WebSocket=class extends W{constructor(u,p){const x=new URL(u,location.href);if(x.host===location.host)x.searchParams.set("yenv",E);super(x,p)}};const F=window.fetch;window.fetch=(i,o={})=>{const r=new Request(i,o);if(new URL(r.url).host===location.host){const h=new Headers(r.headers);h.set("x-yonabe-env",E);return F(new Request(r,{headers:h}))}return F(r)}})();</script>`;
 
 const targets: Target[] = [];
 for (const item of (process.env.SPIKE_TARGETS ?? "").split(",").filter(Boolean)) {
@@ -42,9 +42,6 @@ function choose(req: Request): Pick {
   const label = host.endsWith(".localhost") ? host.split(".")[0] : undefined;
   const h = byName(label);
   if (h) return { target: h, via: "host", path: u.pathname + u.search };
-  const m = u.pathname.match(/^\/e\/([^/]+)(\/.*)?$/);
-  const pre = m ? byName(m[1]) : undefined;
-  if (m && pre) return { target: pre, via: "prefix", path: (m[2] ?? "/") + u.search };
   const q = u.searchParams.get("yenv");
   const qt = q ? (byEnv(q) ?? byName(q)) : undefined;
   if (qt) return { target: qt, via: "query", path: u.pathname + u.search };
