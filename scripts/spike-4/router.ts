@@ -1,6 +1,6 @@
 // #4 の試作。1つのホスト名で、Docker の t3 serve を2台以上へ振り分ける中継。Worker の relay と同じ lib/proxy.ts で、要求と応答を組み直す
 //   SPIKE_TARGETS='a=37841:<bearer のファイル>,b=37842:<bearer のファイル>' SPIKE_LOG=<jsonl> bun scripts/spike-4/router.ts <port>
-// 決め方の順: ホスト名の1つ目のラベル（a.localhost）、yenv のクエリ、x-yonabe-env のヘッダー、パスの1つ目の区切りの environmentId、Referer、Cookie、入口（1台目）
+// 決め方の順: ホスト名の1つ目のラベル（a.localhost）、yenv のクエリ、x-yonabe-env のヘッダー、パスの environmentId（/<env>/… と /threads/<env>/…）、Referer、Cookie、入口（1台目）
 import { appendFileSync, readFileSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
 import { downstreamResponse, isWebSocket, upstreamRequest } from "../../lib/proxy";
@@ -17,7 +17,7 @@ const passthru = new Set((process.env.SPIKE_PASSTHRU ?? "").split(",").filter(Bo
 const raw = (pick: Pick) => pick.via === "host" && passthru.has(pick.target.name);
 const sockets = new Set<ServerWebSocket<WsData>>();
 const pinScript = (envId: string) =>
-  `<script>(()=>{const E=${JSON.stringify(envId)};const K="yonabe-env";const S=sessionStorage.getItem(K);const inPath=/^[0-9a-f-]{36}$/.test(location.pathname.split("/")[1]||"");const R=K+"-retry";if(!inPath&&S&&S!==E&&!sessionStorage.getItem(R)){sessionStorage.setItem(R,"1");document.cookie="${COOKIE}="+S+"; Path=/; SameSite=Lax";location.reload();return}sessionStorage.removeItem(R);sessionStorage.setItem(K,E);const W=window.WebSocket;window.WebSocket=class extends W{constructor(u,p){const x=new URL(u,location.href);if(x.host===location.host)x.searchParams.set("yenv",E);super(x,p)}};const F=window.fetch;window.fetch=(i,o={})=>{const r=new Request(i,o);if(new URL(r.url).host===location.host){const h=new Headers(r.headers);h.set("x-yonabe-env",E);return F(new Request(r,{headers:h}))}return F(r)}})();</script>`;
+  `<script>(()=>{const E=${JSON.stringify(envId)};const K="yonabe-env";const S=sessionStorage.getItem(K);const P=location.pathname.split("/");const inPath=/^[0-9a-f-]{36}$/.test((P[1]==="threads"?P[2]:P[1])||"");const R=K+"-retry";if(!inPath&&S&&S!==E&&!sessionStorage.getItem(R)){sessionStorage.setItem(R,"1");document.cookie="${COOKIE}="+S+"; Path=/; SameSite=Lax";location.reload();return}sessionStorage.removeItem(R);sessionStorage.setItem(K,E);const W=window.WebSocket;window.WebSocket=class extends W{constructor(u,p){const x=new URL(u,location.href);if(x.host===location.host)x.searchParams.set("yenv",E);super(x,p)}};const F=window.fetch;window.fetch=(i,o={})=>{const r=new Request(i,o);if(new URL(r.url).host===location.host){const h=new Headers(r.headers);h.set("x-yonabe-env",E);return F(new Request(r,{headers:h}))}return F(r)}})();</script>`;
 
 const targets: Target[] = [];
 for (const item of (process.env.SPIKE_TARGETS ?? "").split(",").filter(Boolean)) {
@@ -29,7 +29,10 @@ for (const item of (process.env.SPIKE_TARGETS ?? "").split(",").filter(Boolean))
 }
 const byName = (n: string | undefined) => targets.find((t) => t.name === n);
 const byEnv = (seg: string | undefined) => targets.find((t) => t.envId === seg);
-const firstSeg = (pathname: string) => decodeURIComponent(pathname.split("/")[1] ?? "");
+const envSeg = (pathname: string) => {
+  const parts = pathname.split("/");
+  return decodeURIComponent((parts[1] === "threads" ? parts[2] : parts[1]) ?? "");
+};
 const cookieOf = (req: Request, key: string) =>
   (req.headers.get("cookie") ?? "")
     .split(/;\s*/)
@@ -48,12 +51,12 @@ function choose(req: Request): Pick {
   const hd = req.headers.get("x-yonabe-env");
   const ht = hd ? byEnv(hd) : undefined;
   if (ht) return { target: ht, via: "header", path: u.pathname + u.search };
-  const env = byEnv(firstSeg(u.pathname));
+  const env = byEnv(envSeg(u.pathname));
   if (env) return { target: env, via: "path-env", path: u.pathname + u.search };
   const ref = req.headers.get("referer");
   if (ref) {
     const r = new URL(ref);
-    const re = r.host === u.host ? byEnv(firstSeg(r.pathname)) : undefined;
+    const re = r.host === u.host ? byEnv(envSeg(r.pathname)) : undefined;
     if (re) return { target: re, via: "referer", path: u.pathname + u.search };
   }
   const cv = cookieOf(req, COOKIE);
