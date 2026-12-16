@@ -272,9 +272,10 @@ test("t3 が会話は無いと答えたときだけを読み分ける", () => {
     expect([t, saysNoThread(t)]).toEqual([t, false]);
 });
 test("失われた対象は、画面を開けるようになる前に外す", () => {
-  const dobj = readFileSync(join(root, "durable-objects/workspace.ts"), "utf8");
-  const boot = dobj.slice(dobj.indexOf("private async boot("), dobj.indexOf("private async restoreLatest("));
-  const at = ["this.restoreLatest()", "container.waitForT3()", "this.dropLostTargets(savedAt)", 'phase: "running"'].map((x) => boot.indexOf(x));
+  const life = readFileSync(join(root, "lib/lifecycle.ts"), "utf8");
+  const from = life.indexOf("private async boot(");
+  const boot = life.slice(from, life.indexOf("\n  }\n", from));
+  const at = ["this.backups.restoreLatest()", "container.waitForT3()", "this.ledger.dropLostTargets(savedAt)", 'phase: "running"'].map((x) => boot.indexOf(x));
   expect(at.every((x) => x > 0)).toBe(true);
   expect(at).toEqual([...at].sort((a, b) => a - b));
 });
@@ -304,8 +305,8 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   expect(using(/\barchiveThread\b/).sort()).toEqual(["durable-objects/workspace.ts", "lib/container.ts"]);
   expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "routes/yonabe/api/links/revert.ts", "routes/yonabe/links/[id].ts"]);
   const box = read("lib/container.ts");
-  const fn = box.slice(box.indexOf("export async function archiveThread("));
-  expect(fn.slice(0, fn.indexOf(")"))).toBe("export async function archiveThread(bearer: string, threadId: string, commandId: string");
+  const fn = box.slice(box.indexOf("async function archiveThread("));
+  expect(fn.slice(0, fn.indexOf(")"))).toBe("async function archiveThread(bearer: string, threadId: string, commandId: string");
   expect([...box.matchAll(/type: "(thread\.[\w.]+)"/g)].map((m) => m[1])).toEqual(["thread.archive"]);
   const dobj = read("durable-objects/workspace.ts");
   expect([...dobj.matchAll(/\bthis\.retireTarget\(/g)]).toHaveLength(1);

@@ -8,6 +8,9 @@ import { msg, type Msg } from "./messages";
 
 export type ClaudeKind = "api-key" | "setup-token";
 export type ClaudeAuth = { kind: ClaudeKind; value: string };
+/** kind が無いのは、setup-token を受ける前に保存した API キー */
+export type StoredKey = { box: string; savedAt: number; kind?: ClaudeKind };
+export const CLAUDE_PURPOSE = { "api-key": "anthropic-api-key", "setup-token": "claude-setup-token" } as const;
 
 const API_RE = /^sk-ant-(api|usr)(\d{2})?-[A-Za-z0-9_-]{20,}$/;
 const OAT_RE = /^sk-ant-oat(\d{2})?-[A-Za-z0-9_-]{20,}$/;
