@@ -29,7 +29,7 @@ _ac_kind() {
     codex|codex-linux-san) echo codex; return 0 ;;
     agy|antigravity) echo agy; return 0 ;;
   esac
-  _ac_args=$(tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | head -n 2) || return 1
+  _ac_args=$(tr '\0' '\n' 2>/dev/null < "/proc/$1/cmdline" | head -n 2) || return 1
   _ac_a0=$(printf '%s\n' "$_ac_args" | sed -n 1p)
   _ac_a1=$(printf '%s\n' "$_ac_args" | sed -n 2p)
   case "${_ac_a0##*/}" in
@@ -52,13 +52,16 @@ _ac_ppid() {
 
 agent_context() {
   AGENT=0 AGENT_KIND="" AGENT_PID="" AGENT_THREAD="" RUN_FILE="" RUN_REPO="" RUN_BASE="" RUN_BRANCH="" RUN_ISSUE=""
-  _ac_p=$$ _ac_n=0 _ac_other=""
-  while [ -n "$_ac_p" ] && [ "$_ac_p" -gt 1 ] 2>/dev/null && [ "$_ac_n" -lt 64 ]; do
+  _ac_n=0 _ac_other=""
+  # $$ でなく /proc/self から始める。Codex のサンドボックスの中では、$$ が PID の名前空間の中の番号で、/proc の番号と違うことがある。
+  # /proc も新しいときは、サンドボックスの codex が PID 1 になるので、1 も見る（docs/09）
+  read -r _ac_p _ac_stat 2>/dev/null < /proc/self/stat || _ac_p=$$
+  while [ -n "$_ac_p" ] && [ "$_ac_p" -gt 0 ] 2>/dev/null && [ "$_ac_n" -lt 64 ]; do
     _ac_k=$(_ac_kind "$_ac_p") || _ac_k=""
     if [ "$_ac_k" = claude ]; then
       AGENT=1 AGENT_KIND=claude
       AGENT_PID=$_ac_p
-      AGENT_THREAD=$(tr '\0' '\n' < "/proc/$_ac_p/environ" 2>/dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
+      AGENT_THREAD=$(tr '\0' '\n' 2>/dev/null < "/proc/$_ac_p/environ" | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
       break
     fi
     [ -n "$_ac_k" ] && [ -z "$_ac_other" ] && _ac_other=$_ac_k

@@ -4,7 +4,9 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 2026-12-17に、Cloudflareの上の持ち主の環境で、c494a69の版を本物のアカウントで確かめた。Codexとagyのどちらにもログインでき、1ターンずつ返事が来た。止めて起こした後も、入り直さずに前の会話の続きに返事が来た。t3の権限はfull accessで、どれも1回ずつである（「持ち主の環境で試した」の節）。
 
-同じ日に、67d5cddの版でほかの権限も試した。Autoでは、Codexのコマンドが1つも動かなかった。Codexの会話は、t3の権限をFull accessかSupervisedにして使う（「持ち主の環境で、権限を変えて試した」の節）。
+同じ日に、67d5cddの版でほかの権限も試した。Autoでは、Codexのコマンドが1つも動かなかった（「持ち主の環境で、権限を変えて試した」の節）。
+
+その後、#24でAutoのコマンドが動くように直した。手元のDockerで本番と同じcapabilityの形を作り、偽のモデルで確かめた。直した版のAutoの会話は、Cloudflareの上では動かしていない（「Codexのサンドボックス」の節）。
 
 ## 決めたこと
 
@@ -231,6 +233,51 @@ OpenAIとGoogleへの通信は中継を通らず、コンテナからそのま�
 
 持ち主の環境では、CodexとagyのターンにOpenAIとGoogleのモデルから返事が来た（「持ち主の環境で試した」の節）。本番で通信がどの道を通ったか、証明書の発行者、Workerのログの`egress refused:`は見ていない。
 
+## Codexのサンドボックス
+
+Refs #24。t3の権限がAutoとAuto-accept editsのとき、Codexはコマンドを自分のサンドボックス（bubblewrapとseccomp）の中で動かす。Autoのサンドボックスは、直す前は本番で起動しなかった。
+
+### 起動しなかった理由と直し方（実際に試した）
+
+Cloudflareは、`node`で動かすexecにも20個のcapabilityを持たせる（`CapAmb`は`00000000abac35fb`）。bubblewrapは、root以外の利用者のプロセスにcapabilityがあると、`Unexpected capabilities but not setuid`と出して終わる（Codexのソースの`codex-rs/vendor/bubblewrap/bubblewrap.c`の`acquire_privs`）。手元のDockerはcapabilityを持たせないので、手元では見えなかった。
+
+`container/start-t3.sh`がt3を起こすときに、`setpriv --inh-caps=-all --ambient-caps=-all --no-new-privs`を通すようにした。t3と、その子のClaude Code、Codex、agy、端末の全部からcapabilityが外れる。何が変わるかはdocs/03の「T3 Codeからcapabilityを外す」にある。
+
+### サンドボックスの中で見えるもの（実際に試した）
+
+手元のDockerで、本番と同じ形のコンテナを起こし、偽のモデルでAutoの会話を流した。
+
+| Codexのコマンド | サンドボックスの中 | 審査を通って、外で動いたとき |
+| --- | --- | --- |
+| 作業場所と`/tmp`への書き込み | できる | できる |
+| `~`など、ほかの場所への書き込み | できない | できる（rootの持ち物を除く） |
+| `git commit` | できない。`.git`は読むだけになる | できる |
+| 外への通信と、コンテナの中のポートへの通信 | できない | できる |
+
+- サンドボックスで足りないとき、Codexは外で動かす許可を求める。Autoでは、Codexが自分のモデルに審査させる（`approvals_reviewer`の`auto_review`）。審査のたびにモデルへの要求が増える。Auto-accept editsでは本人に聞く
+- 審査が拒むと、そのコマンドだけが動かない。拒否が続くと、Codexはターンを中断した
+- コミットと、GitHubへのpushのような通信は、審査を通ってから外で動く
+- Auto-accept editsのサンドボックスの中でも、コマンドが動いて歯止めが付いた。Supervisedは、コマンドの前に本人の返事を待った
+
+### サンドボックスの中の歯止め（実際に試した）
+
+サンドボックスはPIDの名前空間を分ける。`container/agent-context.sh`は`$$`から祖先をたどっていたので、サンドボックスの中ではcodexに行き着かず、`T3CODE_THREAD_ID`だけで見分けていた。これを消すと、`gh auth token`、`main`へのpush、`git push --no-verify`が通った。Claude Code専用の道具も断らなかった。
+
+祖先を`/proc/self`からたどり、PID 1も見るように直した。`/proc`の見え方は2つあり、どちらでも見分けられる。
+
+| `/proc`の見え方 | 祖先 |
+| --- | --- |
+| サンドボックスが載せ替えた新しいもの。Cloudflareの上はこの形だった | サンドボックスのcodexがPID 1に見える |
+| コンテナのもの。Dockerの既定はこの形になる | コンテナの番号で、t3まで見える |
+
+- `T3CODE_THREAD_ID`を消しても、上の3つは止まった。審査を通って外で動いたコマンドにも、同じ歯止めが付いた
+- `/opt/agent-cloud`は、サンドボックスの中から読める。`gh`と`git`のラッパーと、その検査も中で動いた
+- `scripts/guard-check.sh`に、2つの見え方の試験を14件足した。直す前は8件が落ち、直した後は129件が全部通った
+- `scripts/codex-hook-check.sh`に、Autoの会話の試験を足した。この台本と`scripts/state-roundtrip.sh`は、本番と同じcapabilityの形でコンテナを起こす（`scripts/prod-shape.sh`）
+- Apple siliconのDockerでは、amd64のイメージの中でCodexのseccompが入らない。台本は、Autoの試験だけを機械と同じarchのイメージで流す。amd64のイメージでのAutoの会話は、手元では流せていない
+
+APIのrunのClaude Codeが、自分でcodexを起こした場合は、サンドボックスの中からrunのclaudeの環境変数を読めない。runの限定は`T3CODE_THREAD_ID`だけで付くので、これを消すと、対象のrepo以外への書き込みが止まらない。`main`へのpushなど、どの会話にも付く歯止めは残る。
+
 ## 歯止め
 
 Codexとagyの会話に付くのは、gitのhook、`gh`と`git`のラッパー、Codexの管理者の設定のhookである。どれにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
@@ -267,7 +314,7 @@ Refs #12。直す前の回り道のうち、3つを塞いだ。
 - ログインの置き場を読ませない。`guard.mjs`の読ませない場所に、`~/.codex/auth.json`と`~/.t3/userdata/providers/`の下を足した。Claude Codeの`Read`、`Grep`、`Glob`、`Write`と、コマンドの中のパスを見る。パスは`~`、`$HOME`、`${HOME}`、`cd`の後の相対パス、グロブで書いても当たる。`~/.codex/config.toml`の読み出しと`~/.codex`の一覧は止めない
 - `git`のラッパー（`container/git-shim.sh`）を`/usr/local/bin/git`に置いた。サブコマンドがpushのようなもの以外なら、AIの作業かを見ずに本物のgitを動かす。pushのときは、祖先にclaude、codex、agyがいれば引数を`guard.mjs`に渡す。`--no-verify`、`-c core.hooksPath=…`、環境変数かrepoの設定での`core.hooksPath`の上書き、`send-pack`、`http-push`、`remote-*`と、それらを包むaliasを止める
 - `git commit --no-verify`は通す。pre-commitを飛ばしても、pushのときにpre-pushが送るコミットを調べるためである。人が画面のボタンで動かすpushは、祖先がt3だけなので、ラッパーは見ない
-- Codexの管理者の設定`/etc/codex/requirements.toml`に、PreToolUseのhookを置いた。`mcp__`で始まる道具を`node guard.mjs codex`に渡し、t3のMCPの道具だけを、Claude Codeと同じ`checkMcp`で見る。止まるのは`pull_request_merge`、`t3_mcp_server_update`、`t3_environment_preferences_update`、承認のreview、既定のブランチをheadにしたPRの作成である。同じファイルで`[features] hooks = true`を固定する。ファイルはrootの644で、nodeは書き換えられない
+- Codexの管理者の設定`/etc/codex/requirements.toml`に、PreToolUseのhookを置いた。`mcp__`で始まる道具を`node guard.mjs codex`に渡し、t3のMCPの道具だけを、Claude Codeと同じ`checkMcp`で見る。止まるのは`pull_request_merge`、`t3_mcp_server_update`、`t3_environment_preferences_update`、承認のreview、既定のブランチをheadにしたPRの作成である。同じファイルで`[features] hooks = true`を固定する。ファイルはrootの644で、会話と端末からは書き換えられない。#24で直す前の本番では、capabilityがあるので書き換えられる形だった（docs/03の「T3 Codeからcapabilityを外す」）
 - 人が画面のボタンで行うマージは、t3のサーバーがCodexを通さずに動かすので、Codexのhookには当たらない。構成から読んだことで、画面では試していない
 
 t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場が使えなかったためである（Codexのソースで読んだ）。t3はスレッドを始めるときに`disabled_tools`を渡し、`/etc/codex/config.toml`と`~/.codex/config.toml`の`disabled_tools`を上書きする。`/etc/codex/managed_config.toml`に道具の許可だけを書くと、URLの無いMCPサーバの欄になり、設定として通らない。
@@ -294,9 +341,6 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
   - agyのコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）がある。t3はagyに、コマンドからt3の道具を呼ぶ方法を教える
   - t3のpolicyとスレッドの`toolOverrides`は、MCPのサーバとskillを丸ごと切り替えるだけで、道具を1つずつは切れない（t3 0.1.16の`t3 policy settings`とソース）
 - ログインを読ませない検査は、Claude Codeの道具だけに付く。Codexとagyは、コマンドで互いのログインを読める。Claude Codeでも、`f=auth; cat ~/.codex/$f.json`のように語を変数に分けると、`guard.mjs`は止めなかった（手元のnodeで入力の形を流した）
-- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。`git`のラッパーも同じ見分けを使う。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。サンドボックスの中での見分けは、確かめていない
-  - Cloudflareの上では、Autoの会話でサンドボックスが起動せず、コマンドが1つも動かなかった。Supervisedの会話で承認したコマンドは、サンドボックスの外で動き、歯止めが付いた（「持ち主の環境で、権限を変えて試した」の節）
-  - Autoで起動しないのは、プロセスが持つcapabilityのためと考えられる。Codexに入っているbubblewrapは、root以外の利用者のプロセスにcapabilityがあると、`Unexpected capabilities but not setuid`と出して終わる（`codex-rs/vendor/bubblewrap/bubblewrap.c`の`acquire_privs`。手元のDockerで`node`のプロセスにcapabilityを1つ付けると、この文が出た）。Cloudflareのコンテナでは、全プロセスがrootと同じcapabilityを持つ（docs/03の「コンテナの外に置く」）
 
 ### 入口で目印の環境変数を付ける形（比べた。入れていない）
 
@@ -305,9 +349,8 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - コマンドが`env -u`で目印を消すと通る。この点は、いまの`T3CODE_THREAD_ID`と同じで、サンドボックスの中で強くなるものは無い
 - t3はCodexのスレッドのコマンドに`T3CODE_THREAD_ID`をすでに渡している。サンドボックスの中で目印が届くなら、同じ道で`T3CODE_THREAD_ID`も届く見込みである
 - t3の設定の「Update」で`$HOME`の下に入れた版や、設定のBinary pathで指した版は、入口の台本を通らない
-- 本物のサンドボックスが手元で動かず、どちらの形でも確かめられない
 
-このため入れず、サンドボックスの中は`T3CODE_THREAD_ID`の見分けに任せた。Cloudflareの上では、Autoの会話のサンドボックスは起動しなかった。サンドボックスの中でどう見えるかは、確かめていない
+このため入れなかった。サンドボックスの中も、いまは祖先のcodexで見分ける（「サンドボックスの中の歯止め」の節）。
 - agyが動かすコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）と、Gemini APIのキーの形でログインしたときの`GEMINI_API_KEY`が引き継がれる。名前だけを見た
 
 ### ログインの情報を読めるもの（実際に試した）
@@ -356,6 +399,13 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 CodexのAuto-accept editsと、agyのfull access以外は試していない。
 
+同じ版の会話の端末で、#24の直した後と同じ`setpriv`を通し、コンテナの中を見た（1回）。
+
+- `/dev/null`などのデバイスと、中継のCAを読めた。`https://api.github.com`は200を返した
+- `/home/node`と`/tmp/agent-cloud`に、`node`の持ち物でないファイルは無かった
+- rootの持ち物のhookには書けなかった
+- `codex sandbox`の中でコマンドが動いた。`/proc`は新しいもので、PID 1はcodexだった。`T3CODE_THREAD_ID`は届いた
+
 #### 手元のDockerで試した
 
 手元のDocker（linux/amd64のエミュレート、t3 0.1.16）で、2026-12-16に試した。本物のアカウントでは、どれもログインしていない。
@@ -385,14 +435,15 @@ CodexのAuto-accept editsと、agyのfull access以外は試していない。
 
 ### 未確認
 
-- CodexのAuto-accept editsの会話と、agyのfull access以外の会話
+- 直した版のAutoの会話を、Cloudflareの上で、本物のモデルで流すこと。審査がコミットとpushをどのくらい通すかも見ていない
+- CodexのAuto-accept editsの会話をCloudflareの上で流すことと、agyのfull access以外の会話
 - 持ち主の環境で、ChatGPTのセキュリティの設定の操作（「ログインの手順」のCodexの1）が要ったか
 - Codexが`auth.json`をどのくらいの間隔で書き換えるか。agyのトークンの更新で、refresh tokenが替わるか
 - Codexにログインした直後の保存のきっかけ。記録にきっかけの名前が出ない
 - この版をデプロイした直後の最初の起動が、58.2秒と長かった理由
 - 起こした後にpluginを落とし直し終えるまでの時間と、落とす先のホスト（#13）
 - agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
-- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、Codexのサンドボックスの中での見分け、プロセスが持つcapabilityの値
+- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数
 - Codexの`requirements.toml`のhookが、`pull_request_merge`以外の道具を止めることを、本物のモデルで試すこと
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
 - t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである

@@ -1,24 +1,44 @@
 #!/usr/bin/env bash
-# コンテナの中の保存と復元（container/state.mjs）を、空のコンテナ2つで確かめる。Cloudflare にも Anthropic にも触らない
+# コンテナの中の保存と復元（container/state.mjs）を、空のコンテナ2つで確かめる。Cloudflare にも Anthropic にも触らない。
+# Worker の exec に当たるもの（t3 の起動と停止、保存、復元）は、本番と同じ capability を持たせて動かす（scripts/prod-shape.sh）
 set -euo pipefail
+. "$(dirname "$0")/prod-shape.sh"
 IMAGE="${1:-agent-cloud:dev}"; A="ac-rt-a-$$"; B="ac-rt-b-$$"; TMP=$(mktemp -d)
 trap 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 KEY=$(openssl rand -base64 32)
-st() { docker exec -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
+st() { prod_exec -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
 up() {
-  docker run -d --platform linux/amd64 --name "$1" "$IMAGE" >/dev/null
-  docker exec "$1" mkdir -p /tmp/agent-cloud
+  docker run -d --platform linux/amd64 "${PROD_RUN[@]}" --name "$1" "$IMAGE" >/dev/null
+  prod_exec "$1" mkdir -p /tmp/agent-cloud
 }
 # Worker の exec と同じく、イメージの ENV を継がせず PATH だけを渡して起こす（Cloudflare の Durable Object Container の exec、docs/03）
 t3() {
-  docker exec "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh'
+  prod_exec "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh'
   docker exec "$1" sh -c 'i=0; until curl -sf -o /dev/null http://localhost:3780/; do i=$((i+1)); [ $i -gt 300 ] && exit 1; sleep 0.5; done' || fail "t3 が起きない"
 }
 up "$A"; t3 "$A"
-[ "$(docker exec "$A" sh -c 'tr "\0" "\n" < /proc/$(cat /tmp/agent-cloud/t3.pid)/environ | grep -cx T3CODE_TELEMETRY_ENABLED=false')" = 1 ] ||
+[ "$(prod_exec "$A" sh -c 'tr "\0" "\n" < /proc/$(cat /tmp/agent-cloud/t3.pid)/environ | grep -cx T3CODE_TELEMETRY_ENABLED=false')" = 1 ] ||
   fail "ENV を継がない exec で起こした t3 に、T3CODE_TELEMETRY_ENABLED=false が届かない（T3 Code の利用統計が止まらない）"
-TOKEN=$(docker exec "$A" t3 auth session issue --token-only --ttl 1h --label roundtrip | tr -d '\r\n')
+# t3 とその子（会話と端末）は、exec の capability を受け継がず、setuid のファイルでも root になれない（start-t3.sh、docs/03）
+privs() { docker exec "$A" sh -c 'grep -E "^(Cap(Inh|Prm|Eff|Amb)|NoNewPrivs)" /proc/$(cat /tmp/agent-cloud/t3.pid)/status | tr -d "\t" | tr "\n" " "'; }
+[ "$(privs)" = "CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapAmb:0000000000000000 NoNewPrivs:1 " ] || fail "t3 が capability を持っている: $(privs)"
+# as_t3 <台本>: t3 と同じ PATH と権限で動かす
+as_t3() { docker exec -e "PATH=$(docker exec "$A" sh -c 'tr "\0" "\n" < /proc/$(cat /tmp/agent-cloud/t3.pid)/environ | sed -n "s/^PATH=//p"')" "$A" setpriv --no-new-privs "$@" 2>&1; }
+BINS="git gh t3 claude codex agy node npm"
+where() { as_t3 "$@" "for b in $BINS; do command -v \$b; done"; }
+BEFORE=$(where sh -c)
+docker exec "$A" sh -c "mkdir -p /tmp/pkg && cd /tmp/pkg && printf '#!/bin/sh\necho from-npm-global\n' > run.sh && chmod +x run.sh && node -e '
+  const bin = Object.fromEntries([\"yonabe-roundtrip\", ...process.argv[1].split(\" \")].map((b) => [b, \"run.sh\"]));
+  require(\"fs\").writeFileSync(\"package.json\", JSON.stringify({ name: \"yonabe-roundtrip\", version: \"1.0.0\", bin }))' '$BINS'"
+OUT=$(as_t3 npm install -g --install-links --offline --no-audit --no-fund /tmp/pkg) || fail "会話から npm i -g が通らない: $OUT"
+for sh in "sh -c" "bash -lc"; do
+  # shellcheck disable=SC2086
+  [ "$(as_t3 $sh yonabe-roundtrip)" = from-npm-global ] || fail "$sh から、npm i -g で入れた道具が見つからない"
+  # shellcheck disable=SC2086
+  [ "$(where $sh)" = "$BEFORE" ] || fail "$sh で、npm i -g の道具が本体かラッパーより先に見つかる: $(where $sh)"
+done
+TOKEN=$(prod_exec "$A" t3 auth session issue --token-only --ttl 1h --label roundtrip | tr -d '\r\n')
 docker exec "$A" sh -c 'echo kept > ~/work/demo/kept.txt; mkdir -p ~/.claude; echo secret > ~/.claude/.credentials.json'
 # Codex と agy のログインと会話は残す。入れたバイナリと取り直せるものは残さない（docs/09）。値は偽物で、トークンの形にしない
 AGY=/home/node/.t3/userdata/providers/antigravity/roundtrip/antigravity-acp
@@ -40,7 +60,9 @@ docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync
 docker exec "$A" sh -c 'i=0; until [ -s ~/.codex/state_5.sqlite-wal ]; do i=$((i+1)); [ $i -gt 50 ] && exit 1; sleep 0.2; done' || fail "Codex の DB の試しの書き手が動かない"
 # 1) t3 を動かしたままの保存（途中の保存）と、2) t3 を止めてからの保存の両方を、別の空のコンテナに戻す
 st "$A" "$KEY" save --live; docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/live.bin"
-docker exec "$A" /opt/agent-cloud/stop-t3.sh
+prod_exec "$A" /opt/agent-cloud/stop-t3.sh
+[ -z "$(docker exec "$A" sh -c 'pgrep -x t3 || true')" ] || fail "止めた後に t3 が残っている"
+[ -z "$(docker exec -u root "$A" find /home/node /tmp/agent-cloud -xdev ! -user node)" ] || fail "node の持ち物でないファイルができている"
 st "$A" "$KEY" save; docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/stopped.bin"
 put() { chmod 644 "$2"; docker cp -q "$2" "$1:/tmp/agent-cloud/restore.bin"; docker exec -u 0 "$1" chown node /tmp/agent-cloud/restore.bin; }
 for kind in live stopped; do
@@ -61,6 +83,7 @@ for kind in live stopped; do
   for p in $KEPT_PLUGINS; do [ "$(docker exec "$B" cat "/home/node/.codex/plugins/cache/$p/plugin.json" 2>&1)" = kept ] || fail "$kind: 作り直されない plugin（${p}）が戻らない"; done
   [ "$(docker exec "$B" cat /home/node/.codex/plugins/data/roundtrip-roundtrip-market/state 2>&1)" = plugin-data ] || fail "$kind: plugin の data が戻らない"
   for s in $PLUGIN_STAGING; do docker exec "$B" test ! -e "/home/node/.codex/plugins/$s" || fail "$kind: plugin を入れる途中の置き場（${s}）が退避に入っていた"; done
+  docker exec "$B" test ! -e /home/node/.npm-global || fail "$kind: npm i -g で入れた道具が退避に入っていた"
   t3 "$B"
   # 元のコンテナで発行した t3 のトークンが、戻した DB でも通る = DB が戻っている
   docker exec "$B" curl -sf -H "authorization: Bearer $TOKEN" http://localhost:3780/api/auth/session | grep -q '"authenticated":true' || fail "$kind: t3 の DB が戻っていない"

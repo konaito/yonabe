@@ -195,7 +195,7 @@ run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英�
 - ラベルを付ける操作も同じで、スクリプトの中から `/usr/bin/gh` を直に呼ぶものと curl は見えない。確実に止めるには、Yonabe に入れる GitHub のトークンのアカウントと、ラベルを付ける人のアカウントを分け、呼ぶ側でラベルを付けた人を見る
 - `--no-verify` と `git -c core.hooksPath=…` は git の hook では止まらず、hook の文字列の検査だけで止めている
 - 祖先の claude から切り離して環境変数も消した push は、Claude Code の作業と見分けられない
-- 本番のコンテナは、どの利用者のプロセスも root と同じ capability を持つ（Cloudflare の durable_object の方式）。root の持ち物の hook と managed settings も、本番ではコンテナの中から書き換えられる見込みである。確かめていない
+- root の持ち物の hook と managed settings は、会話のコマンドから直には書き換えられない。Worker の exec を通す道は残る（docs/03 の「T3 Codeからcapabilityを外す」）
 - run のファイルを置く前の最初の道具の呼び出しは、画面のスレッドとして扱う。ファイルは `t3 thread start` が返った直後に置く
 - `/tmp` は退避しないので、コンテナを起こし直すと run のファイルが無くなる。そこで、起動のたびに t3 を立てる前に、スレッドのある run の分を全部書き直す。人が t3 の画面から古いスレッドを再開しても、歯止めはその run の repo とブランチを使う（手元の Docker で、起こし直した後に別の repo への push が終了コード2で止まるのを確かめた）
 
