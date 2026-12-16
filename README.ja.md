@@ -365,9 +365,9 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 - **既定で閉じています。** Accessの値が無いときと、ログインのトークンが無い、期限切れ、偽物、別のアプリ向けのどれかのときは、Workerが要求を断り、何も渡しません。`bun run check`で、ログインしていない要求が断られることを外から確かめられます
 - **AccessはWorkerではなくホスト名に付けています。** Worker単位のAccessは、T3 Codeが使うWebSocketに対応していません。手で別のルートやドメインを足してもWorkerが断りますが、そこにもAccessを付けてください
 - **Claude Codeは、コンテナの中でどんなコマンドも実行できます。** インターネットのどこへでも通信できます。画面で保存したClaudeの鍵とGitHubのトークンの値は読めませんが、それを使って、Claudeを呼ぶことと、トークンの権限でGitHubを操作することはできます。キーには支出の上限を付け、トークンは要るリポジトリだけに絞ってください
-- **コンテナの中にある値は、中で動くAIから読めます。** repoごとの環境変数の値と、コンテナの中で自分でログインしたときの情報が、これに当たります。CodexとAntigravity CLI（agy）のログインの情報も、コンテナの中のファイルに置かれます。APIのrunで信用できないissueを読むClaude Codeからも、そのファイルを読めます
-- **Codexとagyの会話に付く歯止めは、Claude Codeより少なくなります。** どちらも、Claude Codeと同じく、どんなコマンドも実行できます。付くのはgitのhookと`gh`のラッパーです。既定のブランチへのpush、force push、ブランチの削除と、`gh`でのPRのマージとトークンの表示を止めます。道具を使う前の検査、外部のMCPのサーバ、repoごとの環境変数の読み込み、チャットからのrepoの選択は、Claude Codeだけのものです。確かめたのは、T3 Codeの権限がfull-accessの会話だけです
-- **hookとラッパーには回り道があります。** Codexとagyでは、`git push --no-verify`と、T3 Codeの道具でPRをマージする操作を、Yonabeは止めません。使うリポジトリには、GitHubのブランチの保護かrulesetを付けてください
+- **コンテナの中にある値は、中で動くAIから読めます。** repoごとの環境変数の値と、コンテナの中で自分でログインしたときの情報が、これに当たります。CodexとAntigravity CLI（agy）のログインの情報も、コンテナの中のファイルに置かれます。YonabeはClaude Codeがそのファイルを読むのを止めますが、コマンドを見るだけなので、APIのrunで信用できないissueを読むClaude Codeからも読めます。Codexとagyは、どんなコマンドでも読めます
+- **Codexとagyの会話に付く歯止めは、Claude Codeより少なくなります。** どちらも、Claude Codeと同じく、どんなコマンドも実行できます。付くのはgitのhookと、`gh`と`git`のラッパーです。既定のブランチへのpush、force push、ブランチの削除、hookを飛ばすpush（`git push --no-verify`など）と、`gh`でのPRのマージとトークンの表示を止めます。Codexの会話では、T3 Codeの道具でPRをマージする操作も止めます。道具を使う前の検査、外部のMCPのサーバ、repoごとの環境変数の読み込み、チャットからのrepoの選択は、Claude Codeだけのものです。確かめたのは、T3 Codeの権限がfull-accessの会話だけです
+- **hookとラッパーには回り道があります。** 本物の`git`か`gh`を直に呼ぶと、ラッパーを通りません。gitが自分で起こすシェル（`git rebase --exec`など）の中の`git`も同じです。agyでは、T3 Codeの道具でPRをマージする操作を、Yonabeは止めません。使うリポジトリには、GitHubのブランチの保護かrulesetを付けてください
 - Codexとagyは、T3 Codeの画面の会話だけで使います。API、ラベル、MCPから頼むrunは、Claude Codeで動きます
 - 認証情報とrepoごとの環境変数は、マスター鍵で暗号化してから保存します。退避は、それぞれ別の鍵で暗号化します。あなたのCloudflareアカウントにWorkerをデプロイできる人は、どちらも取り出せます
 - `~/.config/yonabe/`は秘密として扱ってください。マスター鍵とデプロイ用のトークンが入っています

@@ -50,7 +50,7 @@ WORKDIR /home/node
 RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | sed 's/^t3 v//')/.install-complete"
 # Worker（Durable Object）が exec で呼ぶ台本と、歯止め（hooks、gh のラッパー、managed settings）。
 # t3 の実行環境を焼く層より後に置き、台本を直しても 530MB の層を作り直さない。
-# /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh は root の持ち物にし、node（Claude Code）からは書き換えられない
+# /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh と git は root の持ち物にし、node（Claude Code）からは書き換えられない
 USER root
 COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
 # 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本
@@ -63,16 +63,20 @@ COPY yonabe-project.sh /usr/local/bin/yonabe-project
 # 設定は /etc/gitconfig に置き、退避に入る ~/.gitconfig にも、clone のリモート URL にもトークンを入れない。
 # gh は /usr/local/bin のラッパーが /usr/bin/gh より先に見つかる
 COPY gh-shim.sh /usr/local/bin/gh
+# git も同じ。コンテナの中の AI が pre-push を通らずに push するのを止める（docs/09）
+COPY git-shim.sh /usr/local/bin/git
 # 歯止め。PreToolUse の hook（guard.sh → guard.mjs）と git の hook（pre-push、pre-commit、repo の hook への呼び継ぎ）。
 # managed settings に置くので、repo の .claude/settings.json の disableAllHooks では外れない
 COPY hooks/ /opt/agent-cloud/hooks/
 COPY managed-settings.json /etc/claude-code/managed-settings.json
-RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code \
-  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
+# Codex の管理者の hook。t3 の MCP の道具での PR のマージを止める（docs/09）
+COPY codex-requirements.toml /etc/codex/requirements.toml
+RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code /etc/codex \
+  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
     /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
   && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \
        ln -s _chain "/opt/agent-cloud/hooks/$h"; done \
-  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project \
+  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /etc/codex \
   && git config --system credential.https://github.com.helper /opt/agent-cloud/git-credential-agent-cloud.sh \
   && git config --system credential.https://github.com.useHttpPath true \
   && git config --system include.path /tmp/agent-cloud/github/gitconfig \

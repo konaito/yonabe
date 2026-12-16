@@ -2,7 +2,7 @@
 // 会話の中身は控えに入れず、どこまで引き継いだか（upTo）だけを置く。test/links.test.ts で確かめる
 //
 //   starting → ready → reverted
-//            → failed
+//            → failed（ready の後でも、対象の会話が退避に残らず失われたら failed にする。lostTargets）
 //
 // 頼みは、コンテナの中の Claude が yonabe-project start で置く（container/projects.mjs）。書けるのは repo と理由の1行とスレッドの id だけで、
 // Durable Object がスレッドを t3 に聞き直し、No project の会話でなければ捨てる
@@ -47,6 +47,8 @@ export type StoredLink = Link<Text> & {
   launches: number;
   /** 引き継いだ最後の発言の position。これより後に元の会話で続けたやり取りは、対象の会話の「前のやり取り」に入れない */
   upTo: number | null;
+  /** 対象の会話が退避に残らず失われたと、起動のときに確かめた時刻。state は failed になる */
+  lostAt?: number;
   /** 戻したときに、対象の会話を t3 でアーカイブできたか。できなかった理由は画面に出さず、次に「戻す」を呼んだときにやり直す */
   archive?: ArchiveResult;
 };
@@ -225,8 +227,41 @@ export const publicView = (v: LinkView<StoredLink>, lang: Lang): LinkView => ({ 
 
 // ---- 履歴と t3 の左の一覧
 
-/** 対象の会話が t3 に残っているか。控えがまだ無いのは、起こした直後 */
-const alive = (l: StoredLink, byId: Map<string, Session>) => Boolean(l.target) && byId.get(l.target!.threadId)?.gone !== true;
+/** 履歴の控えが無いのは、起こした直後か、控えを取る前に落ちたとき。今回の起動（startedAt）より前に始まっていれば、落ちたと見る */
+const alive = (l: StoredLink, target: Session | undefined, startedAt: number) => Boolean(l.target) && (target ? target.gone !== true : (l.readyAt ?? l.createdAt) >= startedAt);
+
+/** 一覧に無い会話へ移らせると、t3 は新しい会話の下書きを開き、元の会話を開けなくなる */
+export function sourceView(l: StoredLink, source: Session | undefined, target: Session | undefined, startedAt: number): LinkView<StoredLink> {
+  const gone = l.state === "ready" && !alive(l, target, startedAt);
+  const continued = l.lostAt !== undefined && (source?.updatedAt ?? 0) > l.lostAt;
+  return gone || continued ? { link: null, role: null } : { link: l, role: "source" };
+}
+
+/** 起動のときに対象の会話を t3 に聞く時間の合計の上限。t3 への要求には時間の上限が無く、返らなければ起動が終わらない */
+const LOOK_LIMIT_MS = 10_000;
+/** 元の会話も確かめるのは、t3 が履歴を読み終えていないと、残っている対象の会話も無いと答えることがあるため */
+export async function lostTargets(links: StoredLink[], savedAt: number, look: (threadId: string) => Promise<"there" | "missing" | "unknown">, limitMs = LOOK_LIMIT_MS): Promise<StoredLink[]> {
+  const unsaved = links.filter((l) => l.state === "ready" && l.target && (l.readyAt ?? 0) > savedAt);
+  if (!unsaved.length) return [];
+  const out: StoredLink[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"unknown">((resolve) => {
+    timer = setTimeout(() => resolve("unknown"), limitMs);
+  });
+  try {
+    for (const l of unsaved) {
+      const target = await Promise.race([look(l.target!.threadId), late]);
+      const source = target === "missing" ? await Promise.race([look(l.source.threadId), late]) : target;
+      if (source === "unknown") break;
+      if (target === "missing" && source === "there") out.push(l);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return out;
+}
+/** t3 の MCP が、その会話は無いと答えたか（t3 v0.1.16 の code） */
+export const saysNoThread = (t: Text) => typeof t !== "string" && t.code === "t3_mcp_error" && String(t.args?.reason).includes('"code":"thread_not_found"');
 
 /** つないだ2つの会話を、対象の repo の1件にまとめる。戻した対象の会話は出さない。対象の会話が消えていれば、元の会話を出す */
 export function joinSessions(sessions: Session[], links: StoredLink[]): Session[] {
@@ -234,18 +269,20 @@ export function joinSessions(sessions: Session[], links: StoredLink[]): Session[
   const drop = new Set<string>();
   for (const l of links) {
     if (l.state === "reverted" && l.target) drop.add(l.target.threadId);
-    if (l.state === "ready" && alive(l, byId) && byId.has(l.target!.threadId)) drop.add(l.source.threadId);
+    const target = l.target && byId.get(l.target.threadId);
+    if (l.state === "ready" && target && !target.gone) drop.add(l.source.threadId);
   }
   return sessions.filter((s) => !drop.has(s.threadId));
 }
 
 /** t3 の左の一覧から隠すスレッド。生きている対象の会話につながる元の会話と、戻したのにアーカイブできなかった対象の会話 */
-export function hiddenThreads(sessions: Session[], links: StoredLink[]): string[] {
+export function hiddenThreads(sessions: Session[], links: StoredLink[], startedAt = 0): string[] {
   const byId = new Map(sessions.map((s) => [s.threadId, s]));
   const out = new Set<string>();
   for (const l of links) {
-    if (l.state === "ready" && alive(l, byId)) out.add(l.source.threadId);
-    if (l.state === "reverted" && l.target && l.archive?.ok !== true && alive(l, byId)) out.add(l.target.threadId);
+    if (!l.target || !alive(l, byId.get(l.target.threadId), startedAt)) continue;
+    if (l.state === "ready") out.add(l.source.threadId);
+    if (l.state === "reverted" && l.archive?.ok !== true) out.add(l.target.threadId);
   }
   return [...out];
 }

@@ -6,9 +6,9 @@ import { getSandbox } from "void/sandbox";
 import type { ClaudeAuth } from "./claude-auth";
 import { claudeLaunchEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
-import { archiveFailure, type Head } from "./links";
+import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
-import { AppError, msg } from "./messages";
+import { AppError, msg, textOf } from "./messages";
 import { holdingTasks } from "./runs";
 import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_SETTINGS } from "./t3-settings";
 
@@ -334,6 +334,15 @@ export async function readThread(token: string, threadId: string): Promise<Threa
 /** スレッドの状態だけ */
 export const readHead = async (token: string, threadId: string): Promise<Head> =>
   ((await mcpTool(token, "t3_thread_read", { threadId, limit: 1, runLimit: 1 })) as { thread: Head }).thread;
+
+export const hasThread = (token: string, threadId: string): Promise<boolean> =>
+  readHead(token, threadId).then(
+    () => true,
+    (e) => {
+      if (saysNoThread(textOf(e))) return false;
+      throw e;
+    },
+  );
 
 type Message = { type: string; text?: string | null; position: number };
 /** 会話の発言を頭から読む。1000件まで */

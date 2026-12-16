@@ -1,5 +1,5 @@
 # コンテナの中の AI（Claude Code、Codex、Antigravity CLI）が動かしたものかを見分ける部品（/opt/agent-cloud/agent-context.sh）。
-# pre-push と gh のラッパーが `.` で読む。
+# pre-push と、gh と git のラッパーが `.` で読む。
 # agent_context を呼ぶと、次の変数が決まる。
 #   AGENT         1 ならコンテナの中の AI の作業。0 なら本人が t3 の画面のボタンで動かしたもの（t3 のサーバーが git と gh を呼ぶ）
 #   AGENT_KIND    claude、codex、agy のどれか。AGENT=0 なら空。Claude Code 専用の道具は claude のときだけ動く

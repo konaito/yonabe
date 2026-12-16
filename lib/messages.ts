@@ -212,6 +212,10 @@ const ERRORS = {
   link_start_interrupted: ["Starting in the repository was interrupted twice, so it was stopped", "repo で始める途中で2回切れたので、止めました"],
   link_stopped: ["The container stopped before the session in the repository started", "repo のセッションが始まる前にコンテナが止まりました"],
   link_target_running: ["The session in the repository did not stop in time", "repo のセッションが時間内に止まりませんでした"],
+  link_target_lost: [
+    "The conversation in {repo} was lost, because the container stopped before it was saved. Ask again here to start it over",
+    "{repo} で始めた会話は、保存する前にコンテナが止まったので失われました。ここでもう一度頼むと、始め直します",
+  ],
   t3_archive_failed: ["T3 Code did not archive the session: {reason}", "t3 がセッションをアーカイブしませんでした: {reason}"],
   session_gone: [
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",

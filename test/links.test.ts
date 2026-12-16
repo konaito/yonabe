@@ -20,6 +20,7 @@ import {
   joinSessions,
   lastPosition,
   linkPath,
+  lostTargets,
   markerLine,
   modelOf,
   needsStop,
@@ -29,8 +30,10 @@ import {
   pastSessions,
   projectLinks,
   publicView,
+  saysNoThread,
   scratchProjects,
   sourceVerdict,
+  sourceView,
   threadPathOf,
   utterances,
   wentBack,
@@ -211,6 +214,71 @@ test("左の一覧から隠すのは、生きている対象につながる元�
   expect(hiddenThreads([session(), target()], [ready({ state: "reverted", archive: { ok: false, at, reason: msg("not_running") } })])).toEqual(["mcp:t"]);
   expect(hiddenThreads([session(), target({ gone: true })], [ready({ state: "reverted" })])).toEqual([]);
 });
+test("前の起動で始まったのに履歴の控えが無い対象は、生きていると数えない。今回の起動で起きたばかりなら数える", () => {
+  const booted = now + 60_000;
+  expect(hiddenThreads([session()], [ready()], booted)).toEqual([]);
+  expect(hiddenThreads([session()], [ready({ readyAt: booted + 5 })], booted)).toEqual(["src"]);
+  expect(hiddenThreads([session(), target()], [ready()], booted)).toEqual(["src"]);
+});
+test("元の会話を開いたとき、一覧に無い対象へは移らせない。アーカイブから戻せば、またつながる", () => {
+  const booted = now + 60_000;
+  const none = { link: null, role: null };
+  const l = ready();
+  const on = { link: l, role: "source" as const };
+  expect(sourceView(l, session(), target(), booted)).toEqual(on);
+  expect(sourceView(l, session(), target({ gone: true }), booted)).toEqual(none);
+  expect(sourceView(l, session(), undefined, booted)).toEqual(none);
+  const fresh = ready({ readyAt: booted + 5 });
+  expect(sourceView(fresh, session(), undefined, booted)).toEqual({ link: fresh, role: "source" });
+  for (const x of [link(), link({ state: "failed", step: "done", error: msg("link_stopped") }), ready({ state: "reverted" })]) expect(sourceView(x, session(), undefined, booted)).toEqual({ link: x, role: "source" });
+});
+test("失われたことは、元の会話を続けるまで見せる", () => {
+  const lost = ready({ state: "failed", error: msg("link_target_lost", { repo: "octo/app" }), lostAt: now + 100 });
+  expect(sourceView(lost, session(), target({ gone: true }), now + 90).link).toEqual(lost);
+  expect(sourceView(lost, session({ updatedAt: now + 101 }), target({ gone: true }), now + 90)).toEqual({ link: null, role: null });
+  expect(hiddenThreads([session(), target()], [lost], now + 90)).toEqual([]);
+  expect(publicView({ link: lost, role: "source" }, "ja").link?.error).toEqual({ code: "link_target_lost", message: "octo/app で始めた会話は、保存する前にコンテナが止まったので失われました。ここでもう一度頼むと、始め直します" });
+});
+
+// ---- 起動のときに、失われた対象を決める
+
+const answers = (there: string[], asked: string[] = []) => async (id: string) => (asked.push(id), there.includes(id) ? ("there" as const) : ("missing" as const));
+test("退避より後に始まり、t3 が無いと答えた対象だけを、失われたと決める", async () => {
+  const saved = now;
+  const l = ready();
+  expect(await lostTargets([l], saved, answers(["src"]))).toEqual([l]);
+  expect(await lostTargets([ready()], saved, answers(["src", "mcp:t"]))).toEqual([]);
+  const asked: string[] = [];
+  expect(await lostTargets([ready({ readyAt: saved })], saved, answers(["src"], asked))).toEqual([]);
+  for (const state of ["starting", "failed", "reverted"] as const) expect([state, await lostTargets([ready({ state })], saved, answers(["src"], asked))]).toEqual([state, []]);
+  expect(asked).toEqual([]);
+});
+test("確かめられないときと、t3 が元の会話もまだ読めないときは、失われたと決めない", async () => {
+  expect(await lostTargets([ready()], now, async () => "unknown")).toEqual([]);
+  expect(await lostTargets([ready()], now, async (id) => (id === "src" ? "unknown" : "missing"))).toEqual([]);
+  expect(await lostTargets([ready()], now, answers([]))).toEqual([]);
+});
+test("t3 に届かなければ残りを調べず、応答が返らなければ上限で打ち切る", async () => {
+  const asked: string[] = [];
+  const look = async (id: string) => (asked.push(id), asked.length === 1 ? ("unknown" as const) : id === "src" ? ("there" as const) : ("missing" as const));
+  expect(await lostTargets([ready(), ready()], now, look)).toEqual([]);
+  expect(asked).toEqual(["mcp:t"]);
+  expect(await lostTargets([ready(), ready()], now, () => new Promise(() => {}), 20)).toEqual([]);
+}, 2_000);
+test("t3 が会話は無いと答えたときだけを読み分ける", () => {
+  const reason = '{"_tag":"OrchestratorMcpFailure","code":"thread_not_found","message":"Thread mcp:t is no longer available."}';
+  expect(saysNoThread(msg("t3_mcp_error", { tool: "t3_thread_read", reason }))).toBe(true);
+  for (const t of [msg("t3_mcp_error", { tool: "t3_thread_read", reason: '{"code":"internal"}' }), msg("t3_mcp_failed", { tool: "t3_thread_read" }), msg("t3_mcp_status", { status: 502 }), msg("t3_mcp_unauthorized"), "thread_not_found"])
+    expect([t, saysNoThread(t)]).toEqual([t, false]);
+});
+test("失われた対象は、画面を開けるようになる前に外す", () => {
+  const dobj = readFileSync(join(root, "durable-objects/workspace.ts"), "utf8");
+  const boot = dobj.slice(dobj.indexOf("private async boot("), dobj.indexOf("private async restoreLatest("));
+  const at = ["this.restoreLatest()", "container.waitForT3()", "this.dropLostTargets(savedAt)", 'phase: "running"'].map((x) => boot.indexOf(x));
+  expect(at.every((x) => x > 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+});
+
 test("戻した repo は元の会話ごとに覚え、同じ repo で始め直したら外す", () => {
   const back = ready({ state: "reverted" });
   expect(wentBack([back])).toEqual({ src: ["octo/app"] });

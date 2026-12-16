@@ -538,7 +538,8 @@ export function start(T, lang) {
   function paintNote() {
     const view = here && views.get(here.id);
     const link = typeof view === "object" && view?.role === "source" ? view.link : null;
-    const failed = link?.state === "failed" && link.id !== dismissed && Date.now() - link.createdAt < FAILURE_SHOWN_MS;
+    const lost = link?.error?.code === "link_target_lost";
+    const failed = link?.state === "failed" && link.id !== dismissed && (lost || Date.now() - link.createdAt < FAILURE_SHOWN_MS);
     const foot = link && (link.state === "starting" || failed) ? scroller()?.querySelector(":scope > * > :last-child > * > :first-child") : null;
     if (!link || !foot) {
       note?.node.remove();
@@ -548,7 +549,8 @@ export function start(T, lang) {
     const key = `${link.id} ${link.state}`;
     if (note?.key !== key) {
       note?.node.remove();
-      const text = failed ? [el("span", {}, t("open_failed", { repo: link.repo, reason: link.error?.message ?? "" }))] : repoLines("opening", link.repo);
+      const reason = link.error?.message ?? "";
+      const text = failed ? [el("span", {}, lost ? reason : t("open_failed", { repo: link.repo, reason }))] : repoLines("opening", link.repo);
       note = { key, node: el("div", { class: "yonabe-note", lang, role: "status", "data-yonabe": link.state }, ...text) };
     }
     if (note.node.parentElement !== foot) foot.append(note.node);

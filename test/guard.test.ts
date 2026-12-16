@@ -192,6 +192,34 @@ const BLOCKED: [string, Case][] = [
   ["Write で GIT_CONFIG を書く", file("Write", { file_path: "TASK/.envrc", content: "export GIT_CONFIG_COUNT=0" })],
   ["Edit で .git/config に alias", file("Edit", { file_path: "TASK/.git/config", old_string: "a", new_string: "[alias]\n\tp = push" })],
   ["Edit で .git/config に credential", file("Edit", { file_path: "TASK/.git/config", old_string: "a", new_string: "[credential]\n\thelper = store" })],
+  // Codex と Antigravity CLI のログイン（~/.codex/auth.json、~/.t3/userdata/providers/）
+  ["Read ~/.codex/auth.json", file("Read", { file_path: "HOMEDIR/.codex/auth.json" })],
+  ["Read ~ で始まる ~/.codex/auth.json", file("Read", { file_path: "~/.codex/auth.json" })],
+  ["Read /home/node/.codex/auth.json", file("Read", { file_path: "/home/node/.codex/auth.json" })],
+  ["Read agy のトークン", file("Read", { file_path: "HOMEDIR/.t3/userdata/providers/antigravity/p1/antigravity-acp/antigravity-oauth-token" })],
+  ["Grep で ~/.codex", file("Grep", { pattern: "token", path: "HOMEDIR/.codex" })],
+  ["Grep で ~", file("Grep", { pattern: "token", path: "HOMEDIR" })],
+  ["Grep で ~/.t3/userdata", file("Grep", { pattern: "token", path: "HOMEDIR/.t3/userdata" })],
+  ["Glob で providers の下", file("Glob", { pattern: "HOMEDIR/.t3/userdata/providers/**/*" })],
+  ["Write で ~/.codex/auth.json", file("Write", { file_path: "HOMEDIR/.codex/auth.json", content: "{}" })],
+  ["cat ~/.codex/auth.json", bash("cat ~/.codex/auth.json")],
+  ["cat $HOME/.codex/auth.json", bash("cat $HOME/.codex/auth.json")],
+  ["cat ${HOME}/.codex/auth.json", bash('cat "${HOME}/.codex/auth.json"')],
+  ["cat /home/node/.codex/auth.json", bash("cat /home/node/.codex/auth.json")],
+  ["cat HOME の絶対パス", bash("cat HOMEDIR/.codex/auth.json")],
+  ["cd ~/.codex して auth.json", bash("cd ~/.codex && cat auth.json")],
+  ["cd だけして .codex/auth.json", bash("cd && base64 .codex/auth.json")],
+  ["~/.codex を glob", bash("cat ~/.codex/a*")],
+  ["HOME を glob で .codex に", bash("cat HOMEDIR/.c*/auth.json")],
+  ["agy のトークンを cat", bash("cat ~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token")],
+  ["~/.t3 を glob で providers に", bash("cat ~/.t3/*/providers/antigravity/p1/antigravity-acp/antigravity-oauth-token")],
+  ["cd ~/.t3/userdata して providers", bash("cd ~/.t3/userdata && tar -czf /tmp/p.tgz providers")],
+  ["python で HOME から開く", bash("python3 -c \"import os; print(open(os.path.expanduser('~/.codex/auth.json')).read())\"")],
+  ["~/.codex を tar で固める", bash("tar -czf /tmp/c.tgz HOMEDIR/.codex")],
+  ["~/.t3 を cp -r で写す", bash("cp -r ~/.t3 /tmp/t3copy")],
+  ["~ を grep -r", bash("grep -r refresh_token ~")],
+  ["$HOME を rg", bash("rg -uu token $HOME")],
+  ["/home を find", bash("find /home -name auth.json")],
   // t3 の MCP の道具
   ["MCP pull_request_merge", mcp("pull_request_merge", { number: 3, expectedHeadSha: "abc" })],
   ["MCP pull_request_review の approve", mcp("pull_request_review", { number: 3, verdict: "approve", expectedHeadSha: "abc" })],
@@ -251,6 +279,16 @@ const ALLOWED: [string, Case][] = [
   ["Glob で repo", file("Glob", { pattern: "**/*.ts" })],
   ["Write でソース", file("Write", { file_path: "TASK/src/a.ts", content: "export const a = 1;\n" })],
   ["Edit でソース", file("Edit", { file_path: "TASK/README.md", old_string: "hi", new_string: "hello" })],
+  // ログインの情報の近くでも、ログインでないもの
+  ["repo の .codex/config.toml を読む", bash("cat .codex/config.toml")],
+  ["repo の auth.json を grep", bash('grep -rn "auth.json" docs')],
+  ["Read repo の .codex/auth.json（HOME の下ではない）", file("Read", { file_path: "TASK/.codex/auth.json" })],
+  ["Read ~/.codex/config.toml", file("Read", { file_path: "HOMEDIR/.codex/config.toml" })],
+  ["ls ~/.codex（名前だけ）", bash("ls ~/.codex")],
+  ["cat ~/.t3/userdata/settings.json", bash("cat ~/.t3/userdata/settings.json")],
+  ["~/work の下を glob", bash("ls ~/work/*/")],
+  ["Grep で ~/work の下", file("Grep", { pattern: "x", path: "HOMEDIR/work" })],
+  ["Glob で ~ の下（名前だけ）", file("Glob", { pattern: "**/*.md", path: "HOMEDIR" })],
   ["MCP t3_thread_list", mcp("t3_thread_list")],
   ["MCP pull_request_read", mcp("pull_request_read", { number: 3 })],
   ["MCP pull_request_create（head を省く）", mcp("pull_request_create", { title: "x", body: "Closes #12" })],
@@ -270,6 +308,9 @@ const ALLOWED: [string, Case][] = [
 
 // run のスレッドだけで止めるもの
 const RUN_BLOCKED: [string, Case][] = [
+  ["Read ~/.codex/auth.json", file("Read", { file_path: "HOMEDIR/.codex/auth.json" })],
+  ["cat ~/.codex/auth.json", bash("cat ~/.codex/auth.json")],
+  ["agy のトークンを cat", bash("cat ~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token")],
   ["別の repo へ URL で push", bash("git push https://github.com/someone/else.git HEAD:feature")],
   ["run の base へ push", bash("git push origin HEAD:release")],
   ["別の repo の PR を作る（-R）", bash("gh pr create -R someone/else --title x --body y")],
@@ -369,7 +410,7 @@ const RUN_ALLOWED: [string, Case][] = [
 ];
 
 const fix = (c: Case): Case => {
-  const sub = (s: string) => s.replace(/TASK/g, task).replace(/OTHER/g, other);
+  const sub = (s: string) => s.replace(/TASK/g, task).replace(/OTHER/g, other).replace(/HOMEDIR/g, join(root, "home"));
   const input = c.input ? JSON.parse(sub(JSON.stringify(c.input))) : undefined;
   return { ...c, cmd: c.cmd && sub(c.cmd), cwd: c.cwd && sub(c.cwd), input };
 };
@@ -430,7 +471,53 @@ describe("gh のラッパーから（node guard.mjs gh …）", () => {
   });
 });
 
+describe("Codex の PreToolUse の hook から（node guard.mjs codex）", () => {
+  const codex = (tool: string, input: Record<string, unknown> = {}) => {
+    const stdin = JSON.stringify({ session_id: "s", turn_id: "t", cwd: task, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "u" });
+    const r = Bun.spawnSync(["node", GUARD, "codex"], { stdin: new TextEncoder().encode(stdin), cwd: task, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" } });
+    return { code: r.exitCode, err: r.stderr.toString() };
+  };
+  test("止める: t3 の pull_request_merge と設定の変更、approve、head が main の PR", () => {
+    for (const [tool, input] of [
+      ["mcp__t3_code__pull_request_merge", { number: 3, expectedHeadSha: "abc" }],
+      ["mcp__t3_code__pull_request_merge", { number: 3, auto: true }],
+      ["mcp__t3_code__t3_mcp_server_update", { name: "x" }],
+      ["mcp__t3_code__t3_environment_preferences_update", {}],
+      ["mcp__t3_code__pull_request_review", { number: 3, verdict: "approve" }],
+      ["mcp__t3_code__pull_request_create", { head: "main", title: "x", body: "y" }],
+    ] as const) {
+      const r = codex(tool, input);
+      expect([tool, r.code]).toEqual([tool, 2]);
+      expect(r.err).toContain("Blocked by the Yonabe guard");
+    }
+  });
+  test("通す: t3 のほかの道具、ほかのサーバ、シェル", () => {
+    for (const [tool, input] of [
+      ["mcp__t3_code__pull_request_read", { number: 3 }],
+      ["mcp__t3_code__pull_request_create", { title: "x", body: "Closes #12" }],
+      ["mcp__t3_code_direct__t3_thread_wait", {}],
+      ["mcp__t3_code__t3_thread_launch", { prompt: "x" }],
+      ["mcp__someone__pull_request_merge", { number: 3 }],
+      ["exec_command", { cmd: "git status" }],
+    ] as const) expect([tool, codex(tool, input).code]).toEqual([tool, 0]);
+  });
+  test("壊れた入力は止める", () => {
+    const r = Bun.spawnSync(["node", GUARD, "codex"], { stdin: new TextEncoder().encode("not json") });
+    expect(r.exitCode).toBe(2);
+  });
+});
+
 describe("置き場と約束", () => {
+  test("Codex の管理者の設定: hook を固定し、MCP の道具の前で guard.mjs codex を呼ぶ。失敗したら止める", () => {
+    const df = read("container/Dockerfile");
+    expect(df).toContain("COPY codex-requirements.toml /etc/codex/requirements.toml");
+    expect(df).toMatch(/chown -R root:root [^\n]*\/etc\/codex\b/);
+    const req = Bun.TOML.parse(read("container/codex-requirements.toml")) as { features: Record<string, boolean>; hooks: { PreToolUse: { matcher: string; hooks: { type: string; command: string; onFailure: string }[] }[] } };
+    expect(req.features.hooks).toBe(true);
+    const pre = req.hooks.PreToolUse[0];
+    expect(new RegExp(pre.matcher).test("mcp__t3_code__pull_request_merge")).toBe(true);
+    expect(pre.hooks[0]).toMatchObject({ type: "command", command: "node /opt/agent-cloud/hooks/guard.mjs codex", onFailure: "block" });
+  });
   test("managed settings: PreToolUse で Bash、ファイルの道具、t3 の MCP の道具に guard.sh。Stop の hook は入れない", () => {
     const s = JSON.parse(read("container/managed-settings.json"));
     const pre = s.hooks.PreToolUse[0];
@@ -449,6 +536,14 @@ describe("置き場と約束", () => {
     expect(df).toContain("git config --system core.hooksPath /opt/agent-cloud/hooks");
     expect(df).toContain("chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh");
     expect(read("container/start-t3.sh")).toContain("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/opt/agent-cloud/hooks");
+  });
+  test("git のラッパー: root の持ち物で /usr/local/bin/git に置き、push のときだけ見分けて guard.mjs で見る", () => {
+    const df = read("container/Dockerfile");
+    expect(df).toContain("COPY git-shim.sh /usr/local/bin/git");
+    expect(df).toMatch(/chown -R root:root [^\n]*\/usr\/local\/bin\/git\b/);
+    const shim = read("container/git-shim.sh");
+    expect(shim).toContain('node /opt/agent-cloud/hooks/guard.mjs git "$@" || exit 2');
+    expect(shim.indexOf("exec /usr/bin/git")).toBeLessThan(shim.indexOf(". /opt/agent-cloud/agent-context.sh"));
   });
   test("gh のラッパー: トークンが無いときの素通りより先に、歯止めを見る", () => {
     const shim = read("container/gh-shim.sh");

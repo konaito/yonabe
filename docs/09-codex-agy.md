@@ -222,12 +222,14 @@ OpenAIとGoogleへの通信は中継を通らず、コンテナからそのま�
 
 ## 歯止め
 
-Codexとagyの会話に付くのは、gitのhookと`gh`のラッパーだけである。どちらにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
+Codexとagyの会話に付くのは、gitのhook、`gh`と`git`のラッパー、Codexの管理者の設定のhookである。どれにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
 
 | 歯止め | Codexとagyの会話 |
 | --- | --- |
 | gitのhook（pre-push） | 付く。既定のブランチ、`main`、`master`へのpush、force push、ブランチの削除を止める |
 | `gh`のラッパー | 付く。PRのマージ、refの書き換え、repoの設定の変更、`gh auth token`を止める |
+| `git`のラッパー | 付く。pre-pushを通らないpushを止める。`--no-verify`、`core.hooksPath`の上書き、`send-pack`と、それらを包むaliasが当たる |
+| Codexの管理者の設定のhook（`/etc/codex/requirements.toml`） | Codexだけに付く。t3のMCPの道具を、Claude Codeと同じ規則で見る。`pull_request_merge`を止める |
 | 道具を使う前の検査（PreToolUseの`guard.sh`） | 付かない。読むのはClaude Codeだけである |
 | 外部のMCPのサーバ（managed settings） | 付かない |
 | repoごとの環境変数 | 付かない |
@@ -247,12 +249,41 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 - `scripts/guard-check.sh`に、偽の祖先codex、codex-linux-sandbox、agy、antigravityの下での試験を足した。直す前のイメージでは、足した見分けの試験17件が落ちた。ほかに4件が落ちたが、通ってしまったpushで状態が変わったためである。直した後は83件が全部通った。本人が画面のボタンで動かすpush（祖先がt3だけ）が通る試験も残した
 - Claude Code専用の道具（`yonabe-project`、`yonabe-env`）は、祖先がcodexかagyなら断る。Codexのスレッドのidは、コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるためである。`project-hook.sh`は何も出さず、`repo-env-hook.sh`は`CLAUDE_ENV_FILE`に書かない。`scripts/repo-env-check.sh`と`scripts/project-link-check.sh`で、Claude Codeからは今までどおり動くことを見た
 
+### 足した歯止め（実際に試した）
+
+Refs #12。直す前の回り道のうち、3つを塞いだ。
+
+- ログインの置き場を読ませない。`guard.mjs`の読ませない場所に、`~/.codex/auth.json`と`~/.t3/userdata/providers/`の下を足した。Claude Codeの`Read`、`Grep`、`Glob`、`Write`と、コマンドの中のパスを見る。パスは`~`、`$HOME`、`${HOME}`、`cd`の後の相対パス、グロブで書いても当たる。`~/.codex/config.toml`の読み出しと`~/.codex`の一覧は止めない
+- `git`のラッパー（`container/git-shim.sh`）を`/usr/local/bin/git`に置いた。サブコマンドがpushのようなもの以外なら、AIの作業かを見ずに本物のgitを動かす。pushのときは、祖先にclaude、codex、agyがいれば引数を`guard.mjs`に渡す。`--no-verify`、`-c core.hooksPath=…`、環境変数かrepoの設定での`core.hooksPath`の上書き、`send-pack`、`http-push`、`remote-*`と、それらを包むaliasを止める
+- `git commit --no-verify`は通す。pre-commitを飛ばしても、pushのときにpre-pushが送るコミットを調べるためである。人が画面のボタンで動かすpushは、祖先がt3だけなので、ラッパーは見ない
+- Codexの管理者の設定`/etc/codex/requirements.toml`に、PreToolUseのhookを置いた。`mcp__`で始まる道具を`node guard.mjs codex`に渡し、t3のMCPの道具だけを、Claude Codeと同じ`checkMcp`で見る。止まるのは`pull_request_merge`、`t3_mcp_server_update`、`t3_environment_preferences_update`、承認のreview、既定のブランチをheadにしたPRの作成である。同じファイルで`[features] hooks = true`を固定する。ファイルはrootの644で、nodeは書き換えられない
+- 人が画面のボタンで行うマージは、t3のサーバーがCodexを通さずに動かすので、Codexのhookには当たらない。構成から読んだことで、画面では試していない
+
+t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場が使えなかったためである（Codexのソースで読んだ）。t3はスレッドを始めるときに`disabled_tools`を渡し、`/etc/codex/config.toml`と`~/.codex/config.toml`の`disabled_tools`を上書きする。`/etc/codex/managed_config.toml`に道具の許可だけを書くと、URLの無いMCPサーバの欄になり、設定として通らない。
+
+確かめたこと。
+
+- `scripts/codex-hook-check.sh`で、本物のCodex 0.178.0とt3 0.1.16を、偽のモデルのサーバーを相手に動かした。Codexはcode modeで、t3の道具を`exec`のJavaScriptの中から呼んだ。hookがあると`pull_request_merge`は止まり、`pull_request_read`はt3まで届いた
+- `~/.codex/config.toml`で`hooks = false`にしても、止まった。hookのcommandを壊すと、Codexは道具を止めた
+- `requirements.toml`を外すと、`pull_request_merge`はt3のGitHubの操作まで届いた。試験ではGitHubを塞いであった
+- 同じ会話で、Codexの`exec_command`から`git push --no-verify`を流すと、`git`のラッパーが止めた。`GIT_CONFIG_*`の3つはCodexのコマンドに届き、普通のpushと、repoに`core.hooksPath`（huskyの形）があるpushは通った
+- `scripts/guard-check.sh`に、ラッパー、ログイン、Codexのhookの入力の試験を足した。直す前のイメージでは、足したか変えた試験24件が落ちた。直した後は115件が全部通った。`test/guard.test.ts`は、直す前のコードで33件が落ち、直した後は329件が全部通った
+- 手元のDocker（linux/amd64のエミュレート）で、ラッパーを通る`git rev-parse`は、1回あたり約20ミリ秒遅くなった。100回ずつを5組測り、`sh -c :`を1回動かす時間とほぼ同じだった。t3は、Codexの会話1回（16秒）の間にgitを39回、何もしていない1分の間に27回呼び、どれもpush以外だった。本番では測っていない
+
 ### 残る回り道（実際に試した）
 
-- `git push --no-verify`は、hookを飛ばすので止まらない。Codexとagyの会話で、`main`に入った。Claude Codeでは、道具を使う前の検査が止める
-- `/usr/bin/gh`を直に呼ぶと、ラッパーを通らない
-- t3のMCPの道具`pull_request_merge`は、t3のサーバーが動かすので、祖先にcodexもagyもいない。Codexとagyの両方から呼べて、YonabeはGitHubへつなぐところまで止めなかった（試験ではGitHubを塞いであった）。Claude Codeでは`guard.mjs`の`MCP_BLOCK`が止める
-- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。Cloudflareの上では確かめていない
+- 本物のgit（`/usr/bin/git`）と、gitが中で使う`/usr/lib/git-core/git`を直に呼ぶと、`git`のラッパーを通らない。`/usr/bin/git push --no-verify`で`main`に入った
+- gitが自分で起こすシェルの中の`git`は、`/usr/lib/git-core`を先に探すので、ラッパーを通らない。祖先がcodexの下で、`git rebase --exec "git push --no-verify …"`と、語を組み立てた`!`のaliasで、`main`に入った。`!`のaliasは、中身に`push`や`no-verify`などの語があれば止める
+- `/usr/bin/gh`を直に呼ぶと、`gh`のラッパーを通らない
+- Codexのhookが見るのは、`mcp__`で始まる道具だけである。`exec_command`から`curl`でGitHubのAPIを呼ぶと、Workerが値を付けるので、トークンの権限でマージできる見込みである。Claude Codeと同じ形の回り道で、この節の試験では流していない
+- コンテナの中のプロセスは、`t3 auth session issue`でt3のセッションのトークンを作れる。祖先がcodexの下で、トークンが出た。どの歯止めも見ていない。そのトークンで画面と同じ操作を送れるかは、確かめていない
+- agyからの`pull_request_merge`は止まらない。Yonabeの中で止める置き場が無いためである（文書かソースで読んだ）
+  - t3はagyに、t3のMCPを道具を探して呼ぶ中継の道具（`tool_search`、`tool_call`）の形で渡す。道具の名前で外す設定が当たらない
+  - agyの設定（`antigravity-acp/settings.json`）は、t3が起動のたびに書き直す。agyの`hooks.json`は`node`の持ち物の置き場にしか置けず、失敗すると通す
+  - agyのコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）がある。t3はagyに、コマンドからt3の道具を呼ぶ方法を教える
+  - t3のpolicyとスレッドの`toolOverrides`は、MCPのサーバとskillを丸ごと切り替えるだけで、道具を1つずつは切れない（t3 0.1.16の`t3 policy settings`とソース）
+- ログインを読ませない検査は、Claude Codeの道具だけに付く。Codexとagyは、コマンドで互いのログインを読める。Claude Codeでも、`f=auth; cat ~/.codex/$f.json`のように語を変数に分けると、`guard.mjs`は止めなかった（手元のnodeで入力の形を流した）
+- t3の権限がfull-access以外のCodexは、コマンドを自分のサンドボックスで動かす。新しいPIDの名前空間の中で動く見込みで、祖先のcodexが見えず、`T3CODE_THREAD_ID`だけで見分けることになる。`git`のラッパーも同じ見分けを使う。手元のDockerではサンドボックスが名前空間を作れず、コマンドまで進まなかった。Cloudflareの上では確かめていない
 
 ### 入口で目印の環境変数を付ける形（比べた。入れていない）
 
@@ -268,15 +299,14 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 
 ### ログインの情報を読めるもの（実際に試した）
 
-Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は、どちらも`node`の持ち物の600だった。コンテナの中のプロセスは全部`node`で動くので、Claude Code、Codex、agyのどれからも読める。runのスレッドのClaude Codeと同じ形の入力を`guard.sh`に流すと、2つのファイルの`Read`と`cat`は止まらなかった。信用できないissueを読むrunのClaude Codeからも、読んで外へ送れる。
+Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は、どちらも`node`の持ち物の600だった。コンテナの中のプロセスは全部`node`で動くので、Claude Code、Codex、agyのどれからも読める。runのスレッドのClaude Codeと同じ形の入力を`guard.sh`に流すと、直す前は2つのファイルの`Read`と`cat`が止まらなかった。直した後は止まる（「足した歯止め」の節）。コマンドの組み立て方による回り道は残るので、信用できないissueを読むrunのClaude Codeから、読んで外へ送る道は無くなっていない。
 
 持ち主の環境の本物のログインのファイルも、権限は600だった。どの利用者の持ち物かは見ていない。
 
 ### 足していない歯止め（案）
 
-- `guard.mjs`の読ませない場所に、`~/.codex/auth.json`と`~/.t3/userdata/providers/`を足す。Claude Codeのrunがそのまま読む道は減る。コマンドを見るだけなので、回り道は残る
-- `git push --no-verify`を止めるgitのラッパーを、`gh`と同じ形で置く
-- Codexとagyの設定で、t3のMCPの`pull_request_merge`を外せるか、コマンドの前に検査を挟めるかを調べる。どちらも調べていない
+- Codexの`requirements.toml`のhookの対象を、`exec_command`にも広げる。Claude Codeと同じコマンドの検査で、ログインの読み出しや`t3 auth session issue`も見られる。Claude Code向けの規則がCodexの作業を止めないかは、確かめていない
+- `t3 auth session issue`を、AIの作業から止める。Claude Codeも同じ形で呼べる
 - 確実に止めるのは、GitHubのブランチの保護かrulesetである
 
 ## 規約
@@ -337,7 +367,8 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 - この版をデプロイした直後の最初の起動が、58.2秒と長かった理由
 - `~/.codex/plugins/cache`のremoteの6つを外した後の、退避の大きさと復元の時間。起こした後にpluginを落とし直し終えるまでの時間と、落とす先のホスト（#13）
 - agyの`conversation_summaries.db`（WALのSQLite）は、動いたままの保存で一貫した写しを取っていない。tarがそのまま写す。agyの`log`の大きさも見ていない。どちらも退避に入る
-- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け
+- Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数、full-access以外のCodexのサンドボックスでの見分け、Codexの`requirements.toml`のhookと`git`のラッパー
+- Codexの`requirements.toml`のhookを、本物のモデルで試すこと。試したのは偽のモデルのcode modeの1つの形だけである
 - 本物のGitHubでの`pull_request_merge`
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
 - t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである
