@@ -65,8 +65,6 @@ need() {
     exit 2
   fi
   repo_or_exit
-  . /opt/agent-cloud/agent-context.sh
-  agent_context
   thread=$AGENT_THREAD
   case "$thread" in *[!A-Za-z0-9:._-]*) thread="" ;; esac
   [ "${#thread}" -le 200 ] || thread=""
@@ -87,6 +85,10 @@ need() {
   echo "Reported the missing variables for $repo to Yonabe: $*"
   echo "Ask the user to save them for $repo in the Yonabe web UI. Once saved, they are available from the next Bash command in this same session."
 }
+
+. /opt/agent-cloud/agent-context.sh
+agent_context
+claude_only yonabe-env
 
 case "${1:-list}" in
   list) [ $# -le 1 ] || usage; list ;;

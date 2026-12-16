@@ -50,7 +50,7 @@ Yonabeは、使う人が自分のCloudflareに自分のトークンを置く形�
 
 setup-tokenの値は、Claude Codeが作った要求に、Workerが`Authorization`として付けて送る（「コンテナの外に置く」の節）。要求の中身は変えず、変わるのは値の置き場と経路だけである。これが規約に当たらないというのも、このプロジェクトの判断で、Anthropicには確かめていない。
 
-Claude Codeのバイナリには手を加えず、元からあるログインの方法も塞がない。コンテナの中で自分でログインした情報（`.credentials.json`など）は、退避に入れない。
+Claude Codeのバイナリには手を加えず、元からあるログインの方法も塞がない。コンテナの中で自分でClaude.aiにログインした情報（`.credentials.json`など）は、退避に入れない。CodexとAntigravity CLIのログインは扱いが違い、退避に入れる（「CodexとAntigravity CLIのログイン」の節）。
 
 ## GitHub
 
@@ -260,6 +260,17 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | 変数が足りないrunを頼み、足りないと出た変数を画面で保存する | 93秒後に`needs-env`で止まった。保存すると続きのrunが自動で動き、64秒でPRが出た（本番、2026-12-16） |
 | そのPR、issue、Workers Logsの中で、保存した値を探す | 0件（本番、2026-12-16） |
 
+## CodexとAntigravity CLIのログイン
+
+t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳しい作りと確かめたことは[docs/09](09-codex-agy.md)にある。
+
+- Yonabeは、Codexとagyのログインの情報を預からない。使う人がコンテナの中のt3の画面から、自分のアカウントでログインする。画面とAPIには、ログインの情報を受ける欄が無い
+- ログインの情報は、Codexは`~/.codex/auth.json`、agyは`~/.t3/userdata/providers/antigravity/`の下のファイルに、それぞれのCLIが置く。どちらも平文のファイルで、コンテナの中の利用者（`node`）が読める
+- Claude.aiのログインと違い、止めて起こした後も使えるよう、退避に入れる。退避は退避ごとの鍵で暗号化してR2に置く
+- Workerは、どちらの値も読まず、要求にも付けない。agyのOAuthのトークンを公式の実行環境の外で使うことは、Antigravityの規約が禁じている
+- Codexは、ログインを更新するたびにrefresh tokenを替える。古い世代の退避から戻したときなどに、ログインが切れることがある。そのときは入り直す。切れる条件と入り直す手順は、docs/09の「Codexのrefresh token」にある
+- 手元の機械の`~/.codex/auth.json`やagyのログインを、コンテナに写さない。写しを2台で使うと、どちらかのログインが切れるおそれがある
+
 ## 残らないことの確認
 
 手元のコンテナで、本物のGitHubのトークンとAPIキーを入れ、PRボタンとghの両方でPRを出した後に検索した。探したのは、GitHubのトークン、APIキーの全体、APIキーの末尾20文字、先に入れた偽のsetup-tokenの4つである。
@@ -303,6 +314,9 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - `CLAUDE_ENV_FILE`はClaude Codeが`~/.claude`の下に作るので、Claude Codeは自分で書き換えられる。Bashのたびに実行されるので、歯止め（PreToolUseのhook）が見ないコマンドを走らせる回り道になる。これはrepoの環境変数を足す前から、Claude Codeに元からある回り道である
 - 決まった宛先へのHTTPの認証の値を、ClaudeやGitHubと同じ中継で付ける形は作っていない。理由は4つある。interceptはstartの前に登録するので、宛先を足すたびにコンテナを起こし直すことになる。Workerは、どのrepoの要求かを見分けられない。OSの証明書の置き場を読まないクライアントは通らない見込みである。値を付けられるのはヘッダだけである
 - t3は既定の目印を最長5分覚える。値はWorkerが付けるので、画面で消すとPRボタンもpushもすぐに通らなくなる。この動きは確かめていない
+
+- Codexとagyのログインの情報は、コンテナの中の全部のプロセスと同じ利用者のファイルにある。コンテナの中のClaude Code、Codex、agyのどれからも読める。APIのrunで信用できないissueを読むClaude Codeも含む。読んだものは、コンテナから外へ送れる。CodexとAntigravity CLIを使わない人は、t3の設定で有効にしないでおけば、ファイルはできない
+- Codexとagyの会話に付く歯止めは、gitのhookと`gh`のラッパーだけである。`git push --no-verify`と、t3の道具でPRをマージする操作は止まらない。付くものと付かないもの、残る回り道は、docs/09の「歯止め」にある
 
 ## 未確認
 

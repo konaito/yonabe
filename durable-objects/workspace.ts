@@ -15,6 +15,7 @@ import { defineDurableObject } from "void/durable";
 import { createStorage } from "void/storage";
 import type { ClaudeAuth, ClaudeKind } from "../lib/claude-auth";
 import * as container from "../lib/container";
+import { checkpointDue } from "../lib/checkpoint";
 import { open, seal, toB64 } from "../lib/crypto";
 import {
   commentIssue,
@@ -149,6 +150,8 @@ type Session = {
   apiOnly?: boolean;
   /** 候補の道具が使う repo の一覧を、最後に GitHub から読み始めた時刻 */
   cluesAt?: number;
+  /** 最後に見た Codex のログインのファイルの時刻（lib/checkpoint.ts） */
+  codexAuthAt?: number | null;
 };
 /** kind が無いのは、setup-token を受ける前に保存した API キー */
 type StoredKey = { box: string; savedAt: number; kind?: ClaudeKind };
@@ -165,8 +168,6 @@ type RestoreFallback = { at: number; from: number; skipped: number; error: Text 
 type LogEntry = { at: number; event: string; [k: string]: unknown };
 
 const TICK_MS = 60_000;
-/** ターンが続く間の途中の保存の間隔 */
-const CHECKPOINT_MS = 10 * 60_000;
 const KEEP_BACKUPS = 3;
 const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
 /** ログに出す英語の文 */
@@ -1469,7 +1470,7 @@ class WorkspaceObject extends DurableObject<Env> {
     else await this.kv.put("defaultModel", model);
     await this.note("default-model", { model });
     // 動いていれば、その場で t3 にも入れる。止まっていれば次の起動で入れる
-    if ((await this.session())?.phase === "running") await this.applyT3Model();
+    if ((await this.session())?.phase === "running") await this.applyT3Defaults();
     return { ok: true };
   }
 
@@ -1512,16 +1513,18 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /**
    * t3 のサーバーの設定の既定のモデルを、画面で選んだ既定（無ければ DEFAULT_MODEL）にする。
-   * 書くのは、欄が空のときと、前に Yonabe が入れた値のままのときだけ。書いた値を t3Model に覚え、次に書き換えてよいかの目印にする
+   * 書くのは、欄が空のときと、前に Yonabe が入れた値のままのときだけ。書いた値を t3Model に覚え、次に書き換えてよいかの目印にする。
+   * Codex と Antigravity は、欄が無いときだけ止める（docs/09）
    */
-  private async applyT3Model() {
+  private async applyT3Defaults() {
     const model = modelFor(null, await this.kv.get<string>("defaultModel"));
     try {
       const prev = (await this.kv.get<string>("t3Model")) ?? null;
-      const r = await container.applyT3Model(model, prev);
+      const r = await container.applyT3Defaults(model, prev);
       if (r.written) await this.kv.put("t3Model", model);
       else if (r.current !== prev) await this.kv.delete("t3Model");
       if (r.written || r.current !== model) await this.note("t3-model", { model, written: r.written, current: r.current });
+      if (r.disabled?.length) await this.note("t3-providers-off", { providers: r.disabled });
     } catch (e) {
       await this.note("t3-model-failed", { error: message(e) });
     }
@@ -1913,7 +1916,7 @@ class WorkspaceObject extends DurableObject<Env> {
       envRev = await this.kv.get<number>("envRev");
       await this.writeAllEnv();
       // t3 の画面の新しい会話にも同じ既定のモデルを効かせる。失敗しても起動は止めない
-      await this.applyT3Model();
+      await this.applyT3Defaults();
       const key = await this.kv.get<StoredKey>("apiKey");
       keySavedAt = key?.savedAt;
       const kind = key?.kind ?? "api-key";
@@ -2028,9 +2031,11 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.syncSessions();
     await this.pruneWorktrees();
     let turnActive = false;
+    let codexAuthAt: number | null | undefined;
     try {
       const t = await container.turns(true);
       turnActive = t.active > 0;
+      codexAuthAt = t.codexAuthAt;
       await this.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
       // 画面のスクリプトが動いていないときは、ここで拾って次の alarm で始める
       await this.ingestStarts(t.projectStarts);
@@ -2040,10 +2045,10 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     const now = Date.now();
     const lastTurnAt = turnActive ? now : s.lastTurnAt;
-    // ターンが終わった直後と、長いターンの途中に、動かしたまま保存する
+    // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
     const deferred = defersSave(await this.activeLinks());
-    if (!deferred && ((s.turnActive && !turnActive) || (turnActive && now - s.savedAt >= CHECKPOINT_MS))) {
+    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt })) {
       try {
         await this.saveTo(true);
       } catch (e) {
@@ -2052,8 +2057,10 @@ class WorkspaceObject extends DurableObject<Env> {
       }
       savedAt = now;
     }
-    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う
-    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, tries: 0 });
+    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う。
+    // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
+    const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
+    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, codexAuthAt: seen, tries: 0 });
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: usedMs(await this.kv.get<Usage>("usage"), now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();

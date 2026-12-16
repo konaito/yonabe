@@ -12,6 +12,7 @@ English: [README.md](README.md)
 ## できること
 
 - ブラウザでT3 Codeを開きます。Claude Codeも同じコンテナで動き、ブラウザを閉じても作業が続きます
+- T3 Codeの会話で、CodexとAntigravity CLI（agy）も選べます。既定では止めてあり、T3 Codeの設定のProvidersで有効にして、自分のアカウントでログインします。ログインは止めた後も残ります（[docs/09](docs/09-codex-agy.md)）
 - 書いた文から[対象のrepoを探し](#チャットから始める)、同じ会話をそのrepoで続けます
 - APIに[issueの番号を送ると、そのissueを直してPRを出します](#apiでissueを直す)。[ラベルから頼む](#ラベルからrunを頼む)GitHub Actionsの例もあります
 - [PRへの直し](#prへの直しを頼む)を、そのPRを出したセッションの続きとして頼めます。自分の文、レビューの指摘、落ちたCIを渡せます
@@ -140,7 +141,7 @@ bun run setup --domain yonabe.example.com
 | classic token（スコープ`repo`） | 1本で、自分が入れる全部のリポジトリに使えます。ownerの欄は空けます |
 | fine-grained token | owner（個人かorganization）ごとに1本です。選んだリポジトリだけに絞れます。ContentsとPull requestsの読み書きが要ります。本物では、まだ試していません |
 
-`.github/workflows`の変更をpushするには、workflowの権限も要ります。どちらのトークンでも、`main`へのpushとマージができます。YonabeはClaude Codeが走らせるコマンドを見てそれを止めますが、回り道があるので、GitHubのブランチの保護かrulesetを使ってください。
+`.github/workflows`の変更をpushするには、workflowの権限も要ります。どちらのトークンでも、`main`へのpushとマージができます。Yonabeは、Claude Code、Codex、Antigravity CLI（agy）が走らせるコマンドを見てそれを止めますが、回り道があるので、GitHubのブランチの保護かrulesetを使ってください。
 
 トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。
 
@@ -356,7 +357,10 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 - **既定で閉じています。** Accessの値が無いときと、ログインのトークンが無い、期限切れ、偽物、別のアプリ向けのどれかのときは、Workerが要求を断り、何も渡しません。`bun run check`で、ログインしていない要求が断られることを外から確かめられます
 - **AccessはWorkerではなくホスト名に付けています。** Worker単位のAccessは、T3 Codeが使うWebSocketに対応していません。手で別のルートやドメインを足してもWorkerが断りますが、そこにもAccessを付けてください
 - **Claude Codeは、コンテナの中でどんなコマンドも実行できます。** インターネットのどこへでも通信できます。画面で保存したClaudeの鍵とGitHubのトークンの値は読めませんが、それを使って、Claudeを呼ぶことと、トークンの権限でGitHubを操作することはできます。キーには支出の上限を付け、トークンは要るリポジトリだけに絞ってください
-- **コンテナの中にある値は、Claude Codeから読めます。** repoごとの環境変数の値と、コンテナの中で自分でClaude Codeにログインしたときの情報が、これに当たります
+- **コンテナの中にある値は、中で動くAIから読めます。** repoごとの環境変数の値と、コンテナの中で自分でログインしたときの情報が、これに当たります。CodexとAntigravity CLI（agy）のログインの情報も、コンテナの中のファイルに置かれます。APIのrunで信用できないissueを読むClaude Codeからも、そのファイルを読めます
+- **Codexとagyの会話に付く歯止めは、Claude Codeより少なくなります。** どちらも、Claude Codeと同じく、どんなコマンドも実行できます。付くのはgitのhookと`gh`のラッパーです。既定のブランチへのpush、force push、ブランチの削除と、`gh`でのPRのマージとトークンの表示を止めます。道具を使う前の検査、外部のMCPのサーバ、repoごとの環境変数の読み込み、チャットからのrepoの選択は、Claude Codeだけのものです。確かめたのは、T3 Codeの権限がfull-accessの会話だけです
+- **hookとラッパーには回り道があります。** Codexとagyでは、`git push --no-verify`と、T3 Codeの道具でPRをマージする操作を、Yonabeは止めません。使うリポジトリには、GitHubのブランチの保護かrulesetを付けてください
+- Codexとagyは、T3 Codeの画面の会話だけで使います。API、ラベル、MCPから頼むrunは、Claude Codeで動きます
 - 認証情報とrepoごとの環境変数は、マスター鍵で暗号化してから保存します。退避は、それぞれ別の鍵で暗号化します。あなたのCloudflareアカウントにWorkerをデプロイできる人は、どちらも取り出せます
 - `~/.config/yonabe/`は秘密として扱ってください。マスター鍵とデプロイ用のトークンが入っています
 - 許可したメールの受信箱を読める人は、誰でもログインできます
@@ -396,7 +400,8 @@ Workers Paidのプラン、Zero Trustのチーム、One-time PINのログイン�
 ## 制限
 
 - 1つの導入につき、コンテナは1台、作業場所は1つです
-- 保存するのは`~/work`、T3 Codeのデータとworktree、`~/.claude`、`~/.gitconfig`だけです。ほかの場所に入れた道具は、止めると消えます
+- 保存するのは`~/work`、T3 Codeのデータとworktree、`~/.claude`、`~/.codex`（Codexのバイナリとpluginsの写しを除く）、`~/.gitconfig`だけです。ほかの場所に入れた道具は、止めると消えます
+- Codexのログインは、使ううちに更新されます。古い退避から戻したときなどに切れることがあります。そのときは入り直してください（[docs/09](docs/09-codex-agy.md)）
 - 保存するのは、ターンの終わり、長いターンの10分ごと、止めるときです。コンテナが突然落ちると、最後の保存より後の作業は失われます
 - 保存のたびに作業場所の全部をまとめるので、大きいリポジトリでは起動と停止が遅くなります。どこまで実用になるかは測っていません
 - 古い会話の記録を消さないので、履歴が増えると退避が大きくなり、起動が延びます。1件1MBの合成した会話300件（退避44MB）では、画面が開くまでの中央値が6秒から17秒に延びました（[docs/05-history.md](docs/05-history.md)）

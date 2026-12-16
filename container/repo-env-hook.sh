@@ -24,6 +24,7 @@ repo_here() {
   [ -r /opt/agent-cloud/agent-context.sh ] || return 1
   . /opt/agent-cloud/agent-context.sh
   agent_context
+  case "$AGENT_KIND" in codex|agy) return 1 ;; esac
   _repo=$RUN_REPO
   if [ -z "$_repo" ] || [ "$_repo" = - ]; then
     _repo=$(github_repo_of "$(git -C "$PWD" remote get-url origin 2>/dev/null)")

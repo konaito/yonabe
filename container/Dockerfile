@@ -20,6 +20,21 @@ ARG CLAUDE_CODE_VERSION=2.1.347
 RUN npm install -g "t3@${T3_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
   && npm cache clean --force
 
+# t3 の画面で選べる Codex と Antigravity CLI（agy）。t3 の画面から入れると $HOME の下に入り、退避の外なので止めるたびに消える。
+# 版を固めてイメージに焼き、$HOME の外に置く。restore は退避に入る場所を丸ごと消してから戻すため（docs/09）
+ARG CODEX_VERSION=0.178.0
+RUN npm install -g "@openai/codex@${CODEX_VERSION}" && npm cache clean --force \
+  && codex --version | grep -qxF "codex-cli ${CODEX_VERSION}"
+# agy は、Google の配布の manifest（antigravity-cli-auto-updater の manifests/linux_amd64.json）が示す URL と sha512 で固める
+ARG AGY_VERSION=1.5.32
+ARG AGY_BUILD=1.5.32-6473668667244544
+ARG AGY_SHA512=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545
+RUN curl -fsSL -o /tmp/agy.tgz "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}/linux-x64/cli_linux_x64.tar.gz" \
+  && echo "${AGY_SHA512}  /tmp/agy.tgz" | sha512sum -c - \
+  && mkdir -p /opt/antigravity-cli && tar -xzf /tmp/agy.tgz -C /opt/antigravity-cli && rm /tmp/agy.tgz \
+  && chown -R root:root /opt/antigravity-cli && ln -s /opt/antigravity-cli/antigravity /usr/local/bin/agy \
+  && agy --version | grep -qxF "${AGY_VERSION}"
+
 # Void の sandbox.files が使う補助のバイナリ。版は node_modules/@cloudflare/sandbox に合わせる（test/versions.test.ts が確かめる）
 COPY --from=docker.io/cloudflare/sandbox:1.0.3 /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
 # Void は起動のたびに mkdir -p /workspace を走らせ、exec の既定の cwd にする

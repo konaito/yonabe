@@ -12,6 +12,7 @@ Yonabe is an unofficial tool. It is not affiliated with, endorsed by, or support
 ## What it does
 
 - Opens T3 Code in a browser, with Claude Code running next to it in one container. Work continues after you close the browser
+- Lets you pick Codex and Antigravity CLI (agy) in T3 Code chats too. They are off by default. Turn them on under Providers in T3 Code's settings and sign in with your own account. The sign-in survives a stop ([docs/09](docs/09-codex-agy.md), in Japanese)
 - [Finds the repository from your message](#starting-from-one-chat) and continues the same chat there
 - [Fixes an issue and opens a pull request](#fixing-an-issue-through-the-api) when you send the issue number to its API. A GitHub Actions example [starts it from a label](#starting-a-run-from-a-label)
 - [Continues on a pull request](#following-up-on-a-pull-request) in the session that opened it, from your text, review comments or failed checks
@@ -140,7 +141,7 @@ Use only your own credentials. Anthropic's [Legal and compliance](https://code.c
 | Classic token, scope `repo` | One token for every repository you can access. Leave the owner empty |
 | Fine-grained token | One token for each owner (you or an organization), limited to the repositories you pick. Needs read and write for Contents and Pull requests. We have not tested a real one yet |
 
-Add workflow permission if you want to push changes to `.github/workflows`. Either kind can also push to `main` and merge. Yonabe checks the commands Claude Code runs and blocks those, but the checks can be bypassed, so use branch protection or rulesets on GitHub.
+Add workflow permission if you want to push changes to `.github/workflows`. Either kind can also push to `main` and merge. Yonabe checks the commands that Claude Code, Codex and Antigravity CLI (agy) run and blocks those, but the checks can be bypassed, so use branch protection or rulesets on GitHub.
 
 The token and the Claude key never enter the container. The Worker receives the container's traffic to GitHub and Anthropic and adds the credential there. The Claude key is added only to the requests Claude Code needs for model calls and for your organization's settings, not to other Anthropic APIs. Claude Code inside the container cannot read the values, but it can still act with the token's permissions. If you use runs, use a fine-grained token limited to the repositories you run on, not a classic token.
 
@@ -356,7 +357,10 @@ The limits apply to this app only. Cloudflare has no hard spending cap, so also 
 - **The default is closed.** If the Access values are missing, or a login token is absent, expired, forged or for another application, the Worker refuses the request and passes nothing on. `bun run check` confirms from outside that signed-out requests are refused
 - **Access sits on the hostname, not on the Worker.** Cloudflare's Worker-level Access does not support WebSockets, which T3 Code needs. If you add another route or domain by hand, the Worker still refuses it, but put Access there too
 - **Claude Code can run any command in the container** and can reach the whole internet. It cannot read the Claude key or the GitHub token you saved on the page, but it can use them: to call Claude, and to do on GitHub what the token allows. Give it keys with a spending limit and tokens for only the repositories it needs
-- **Claude Code can read what is inside the container**, including the repository environment variables, and your Claude sign-in if you sign in there yourself
+- **The AI tools in the container can read what is inside it**, including the repository environment variables and any sign-in you do there yourself. The Codex and Antigravity CLI (agy) sign-ins are also kept in files inside the container. Claude Code can read those files too, even in an API run that reads an untrusted issue
+- **Codex and agy chats have fewer guards than Claude Code.** Like Claude Code, both can run any command. The guards they get are the git hooks and the `gh` wrapper. These block pushes to the default branch, force pushes, branch deletion, and merging a pull request or showing the token with `gh`. The check before each tool use, the external MCP servers, loading the repository environment variables, and choosing a repository from a chat are for Claude Code only. We have tested this only in chats with T3 Code's full-access permission
+- **The hooks and the wrapper can be bypassed.** With Codex and agy, Yonabe does not stop `git push --no-verify`, or merging a pull request with T3 Code's own tool. Use branch protection or rulesets on GitHub for the repositories you work on
+- Codex and agy are only for chats in the T3 Code page. Runs started from the API, a label or MCP use Claude Code
 - Saved credentials and repository environment variables are encrypted with your master key before they are stored. Backups are encrypted with a key of their own. Anyone who can deploy Workers in your Cloudflare account can still get at them
 - Treat `~/.config/yonabe/` as secret. It holds the master key and the deploy token
 - Anyone who can read the email inbox you allowed can sign in
@@ -396,7 +400,8 @@ It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login 
 ## Limits
 
 - One container and one workspace per installation
-- Only `~/work`, T3 Code's data and worktrees, `~/.claude` and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
+- Only `~/work`, T3 Code's data and worktrees, `~/.claude`, `~/.codex` (without the Codex binaries and its plugin copies) and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
+- The Codex sign-in is refreshed as you use it. It can stop working, for example after a restore from an older backup. Then sign in again ([docs/09](docs/09-codex-agy.md), in Japanese)
 - The workspace is saved when a turn ends, every 10 minutes during a long turn, and at stop. If the container crashes, work since the last save is lost
 - Each save packs the whole workspace, so large repositories make starting and stopping slower. We have not measured how large is practical
 - Old conversations are kept, so the backup grows with history and starts get slower. With 300 synthetic 1 MB conversations (a 44 MB backup), the page took a median of 17 seconds to open instead of 6 ([docs/05-history.md](docs/05-history.md))

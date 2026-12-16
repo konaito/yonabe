@@ -10,7 +10,7 @@ import { archiveFailure, type Head } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg } from "./messages";
 import { holdingTasks } from "./runs";
-import { T3_MODEL_ARGV, T3_MODEL_SCRIPT, T3_SETTINGS } from "./t3-settings";
+import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_SETTINGS } from "./t3-settings";
 
 /** 動かすコンテナは1台だけなので、ID は固定 */
 const SANDBOX_ID = "main";
@@ -26,9 +26,10 @@ const RESTORE_FILE = `${DIR}/restore.bin`;
 
 /**
  * envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。
- * projectStarts は、yonabe-project start の頼み（container/projects.mjs takeStarts の出力）。どちらも古いイメージには無い
+ * projectStarts は、yonabe-project start の頼み（container/projects.mjs takeStarts の出力）。
+ * codexAuthAt は、Codex のログインのファイルを最後に書いた時刻で、無ければ null。この3つは古いイメージには無い
  */
-export type Turns = { active: number; waiting: number; completed: number; failed: number; envNeed?: unknown; projectStarts?: unknown };
+export type Turns = { active: number; waiting: number; completed: number; failed: number; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
 
 export const openSandbox = () => getSandbox(SANDBOX_ID, { ...OPTIONS });
@@ -109,17 +110,18 @@ export async function putProjectFile(name: "projects.json" | "project-links.json
 export const takeProjectStarts = async (): Promise<unknown> =>
   JSON.parse(await run(["sh", "-c", 'ls /tmp/agent-cloud/project-start/*.json >/dev/null 2>&1 || { echo "[]"; exit 0; }; exec node /opt/agent-cloud/projects.mjs take'], { timeoutMs: 30_000 }));
 
-// ---- t3 の既定のモデル
+// ---- t3 の既定のモデルと、Codex と Antigravity の既定
 //
 // t3 のサーバーの設定（~/.t3/userdata/settings.json）の defaultModelSelection。t3 の画面で新しく始める会話と、モデルを省いた
 // t3 thread start に効く（t3 v0.1.16 で確かめた）。t3 は動いている間もこのファイルを読み直す。プロジェクトの既定を書く
-// MCP の t3_project_update は、外から発行できるトークンでは断られる（docs/04）。t3 の SQLite には触らない
+// MCP の t3_project_update は、外から発行できるトークンでは断られる（docs/04）。t3 の SQLite には触らない。
+// 同じファイルの providerInstances に、Codex と Antigravity を止めておく設定を書く（lib/t3-settings.ts、docs/09）
 /**
  * t3 の既定のモデルを model にする。欄が空のときと、前に Yonabe が入れた値（prev）のままのときだけ書く。
- * 人が t3 の設定で選んだ値は上書きしない。今ある会話のモデルは変わらない
+ * Codex と Antigravity は、欄が無いときだけ止める。人が t3 の設定で選んだ値は、どちらも上書きしない。今ある会話のモデルは変わらない
  */
-export const applyT3Model = async (model: string, prev: string | null): Promise<{ written: boolean; current: string | null }> =>
-  JSON.parse(await run([...T3_MODEL_ARGV, T3_SETTINGS, model, prev ?? ""], { timeoutMs: 30_000, env: { YONABE_T3_MODEL_SCRIPT: T3_MODEL_SCRIPT } }));
+export const applyT3Defaults = async (model: string, prev: string | null): Promise<{ written: boolean; current: string | null; disabled: string[] }> =>
+  JSON.parse(await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? ""], { timeoutMs: 30_000, env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } }));
 
 export async function bearerWorks(bearer: string) {
   const sb = await openSandbox();
