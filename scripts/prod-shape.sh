@@ -18,3 +18,19 @@ prod_exec() {
   docker exec ${opts[@]+"${opts[@]}"} -u root "$c" \
     setpriv --reuid=node --regid=node --init-groups --inh-caps="$caps" --ambient-caps="$caps" env HOME=/home/node "$@"
 }
+# worker_exec <none、values、t3Token> [docker exec の引数...] <コンテナ> <命令...>: lib/container.ts の run() と同じ前置き（lib/exec-caps.ts）を付けて流す
+worker_exec() {
+  local hide=$1 opts=() pre=() x
+  shift
+  while [[ "$1" == -* ]]; do
+    case "$1" in
+      -i|-d) opts+=("$1"); shift ;;
+      *) opts+=("$1" "$2"); shift 2 ;;
+    esac
+  done
+  while IFS= read -r -d '' x; do pre+=("$x"); done < <(bun -e 'import { dropCaps } from "./lib/exec-caps"; process.stdout.write(dropCaps([], process.argv[1] === "none" ? undefined : process.argv[1]).map((x) => `${x}\0`).join(""))' "$hide")
+  [ ${#pre[@]} -gt 0 ] || { echo "lib/exec-caps.ts から前置きを読めない（repo の一番上で流す）" >&2; return 1; }
+  local c=$1
+  shift
+  prod_exec ${opts[@]+"${opts[@]}"} "$c" "${pre[@]}" "$@"
+}
