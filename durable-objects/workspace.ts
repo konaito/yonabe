@@ -66,6 +66,7 @@ import {
   joinSessions,
   KEEP_LINKS,
   lastPosition,
+  lostTargets,
   MAX_TRIES,
   modelOf,
   needsStop,
@@ -78,6 +79,7 @@ import {
   overdue,
   SOURCE_WAIT_MS,
   sourceVerdict,
+  sourceView,
   TARGET_STOP_MS,
   threadPathOf,
   utterances,
@@ -725,7 +727,11 @@ class WorkspaceObject extends DurableObject<Env> {
     const id = ((await this.kv.get<string[]>(`linkBy:${thread}`)) ?? [])[0];
     const link = id ? await this.getLink(id) : undefined;
     if (!link) return { link: null, role: null };
-    if (link.source.threadId === thread) return { link, role: "source" };
+    if (link.source.threadId === thread) {
+      const target = link.target?.threadId;
+      const [source, sess, session] = await Promise.all([this.kv.get<HistoryEntry>(`sess:${thread}`), target ? this.kv.get<HistoryEntry>(`sess:${target}`) : undefined, this.session()]);
+      return sourceView(link, source, sess, session?.startedAt ?? 0);
+    }
     if ((await this.session())?.phase !== "running" || !(await container.running())) return { link, role: "target", after: null };
     try {
       const [from, head, sess] = await Promise.all([
@@ -748,7 +754,25 @@ class WorkspaceObject extends DurableObject<Env> {
     return (await this.getLink(id)) ?? null;
   }
   async hiddenThreads() {
-    return hiddenThreads(await this.sessionList(), await this.allLinks());
+    return hiddenThreads(await this.sessionList(), await this.allLinks(), (await this.session())?.startedAt);
+  }
+
+  /** 退避から戻した直後、画面を開けるようになる前に1回だけ呼ぶ。確かめられなくても起動は止めない。そのときは履歴の控えが、次の見回りで対象を外す */
+  private async dropLostTargets(savedAt: number) {
+    const look = (id: string) =>
+      this.withMcp((t) => container.hasThread(t, id)).then(
+        (there) => (there ? ("there" as const) : ("missing" as const)),
+        (e) => {
+          console.error(`links: ${message(e)}`);
+          return "unknown" as const;
+        },
+      );
+    for (const l of await lostTargets(await this.allLinks(), savedAt, look)) {
+      if (!(await this.patchLink(l.id, { state: "failed", error: msg("link_target_lost", { repo: l.repo }), lostAt: Date.now() }, "ready"))) continue;
+      const sess = await this.kv.get<HistoryEntry>(`sess:${l.target!.threadId}`);
+      if (sess) await this.putSession({ ...sess, gone: true });
+      await this.note("link-target-lost", { link: l.id, repo: l.repo });
+    }
   }
 
   /**
@@ -1923,7 +1947,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await container.boot();
       await container.trustEgressCa();
       await mark("container");
-      await this.restoreLatest();
+      const savedAt = await this.restoreLatest();
       await mark("restored");
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
       await this.rewriteRunFiles();
@@ -1944,6 +1968,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await container.waitForT3();
       await mark("t3");
       await this.ensureBearer();
+      await this.dropLostTargets(savedAt);
       await mark("ready");
     } catch (e) {
       return this.failBoot(e);
@@ -1965,14 +1990,15 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /**
    * 新しい退避から順に戻す。戻せなかったものには印を付け、次に古いものを試す。
-   * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため
+   * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため。
+   * 返すのは、戻した退避を取り始めた時刻。退避が無ければ 0
    */
-  private async restoreLatest() {
+  private async restoreLatest(): Promise<number> {
     const list = (await this.kv.get<Backup[]>("backups")) ?? [];
     const usable = list.filter((b) => !b.broken);
     if (!usable.length) {
       if (list.length) throw new AppError(msg("backups_broken"));
-      return;
+      return 0;
     }
     const errors: Text[] = [];
     for (const b of usable) {
@@ -1991,7 +2017,7 @@ class WorkspaceObject extends DurableObject<Env> {
         await this.kv.put("restoreFallback", { at: Date.now(), from: b.at, skipped: errors.length, error: errors[0] } satisfies RestoreFallback);
         await this.note("restore-fallback", { from: b.object, skipped: errors.length });
       }
-      return;
+      return b.at;
     }
     throw new AppError(msg("backup_restore_failed", { count: errors.length, reason: errors[0] }));
   }
