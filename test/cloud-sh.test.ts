@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { root } from "./files";
+import { root, sourceFiles } from "./files";
 import type { Step } from "./fixtures/fake-agent-browser";
 
 const FAKE = join(root, "test/fixtures/fake-agent-browser.ts");
@@ -62,3 +62,15 @@ test("cloud.sh start は、上限の秒数を過ぎても starting なら、い�
   expect(r.code).toBe(1);
   expect(r.err).toMatch(/^FAIL: 2秒.*starting/);
 }, SLOW);
+
+// macOS の /bin/bash 3.2 は UTF-8 のロケールで、$seen） の「）」の先頭のバイトまで変数の名前に読み、set -u で落ちる
+test("台本は、$ の変数のすぐ後に ASCII でない文字を続けず、${…} で区切る", () => {
+  const shells = sourceFiles("scripts", "container", "deploy", ".claude").filter((f) => f.endsWith(".sh") || /^#!.*\b(ba)?sh\b/.test(readFileSync(join(root, f), "utf8").split("\n", 1)[0]));
+  expect(shells.length).toBeGreaterThan(30);
+  const found = shells.flatMap((f) =>
+    readFileSync(join(root, f), "utf8")
+      .split("\n")
+      .flatMap((line, i) => (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line) ? [`${f}:${i + 1}: ${line.trim()}`] : [])),
+  );
+  expect(found).toEqual([]);
+});

@@ -55,7 +55,7 @@ on_panel() { case "$(ab get url)" in "$URL"/yonabe*) ;; *) ab open "$URL/yonabe"
 wait_phase() {
   local i p=""
   for ((i = 0; i < ${2:-180}; i++)); do p=$(phase); [ "$p" = "$1" ] && return 0; sleep 1; done
-  die "$1 にならない（いまは $p）"
+  die "$1 にならない（いまは ${p}）"
 }
 exists() { [ "$(printf 'document.querySelector(%s)?1:0' "$(printf %s "$1" | jq -Rs .)" | ab eval --stdin)" = 1 ]; }
 appears() { local i; for ((i = 0; i < $2; i++)); do exists "$1" && return 0; sleep 1; done; return 1; }
@@ -181,7 +181,7 @@ case "$cmd" in
       [ "$r" = false ] && [ "$seen" = 1 ] && break
       sleep 0.3
     done
-    [ "$seen" = 1 ] && [ "$r" = false ] || die "ターンが終わらない（seen=$seen）"
+    [ "$seen" = 1 ] && [ "$r" = false ] || die "ターンが終わらない（seen=${seen}）"
     jq -nc --argjson s "$(since "$T")" --arg w "$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .)" '{turnSeconds:$s, shown:$w}' ;;
   history) # [検索の語] 一覧の JSON。止まっていても読める
     on_panel; api "history?q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;
