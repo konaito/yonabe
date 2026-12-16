@@ -21,10 +21,11 @@ until_js() { local i; for ((i = 0; i < ${2:-40}; i++)); do [ "$(js "!!($1)")" = 
 id_of() { python3 -c 'import sys,urllib.parse as u; print(u.unquote(sys.argv[1].rstrip("/").split("/")[-1]))' "$1"; }
 SID=$(id_of "$SRC"); DID=$(id_of "$DST")
 
-link() { # <state>
+link() { # <state>。lost は、1時間前に起きた対象の会話が失われた形
   jq -nc --arg s "$1" --arg sid "$SID" --arg sp "/threads$SRC" --arg did "$DID" --arg dp "/threads$DST" '
-    {id:"l_check",state:$s,repo:"octo/app",reason:null,source:{threadId:$sid,path:$sp},target:(if $s=="starting" or $s=="failed" then null else {threadId:$did,path:$dp} end),
-     createdAt:(now*1000),readyAt:null,error:(if $s=="failed" then {code:"github_not_found",message:"理由 <b>x</b>"} else null end)}'
+    {id:"l_check",state:(if $s=="lost" then "failed" else $s end),repo:"octo/app",reason:null,source:{threadId:$sid,path:$sp},target:(if $s=="starting" or $s=="failed" then null else {threadId:$did,path:$dp} end),
+     createdAt:(if $s=="lost" then (now-3600)*1000 else now*1000 end),readyAt:null,
+     error:(if $s=="failed" then {code:"github_not_found",message:"理由 <b>x</b>"} elif $s=="lost" then {code:"link_target_lost",message:"失われた"} else null end)}'
 }
 PREV='[{"role":"user","text":"続きをやろう <img src=x onerror=document.title=1>"},{"role":"assistant","text":"octo/app と判断しました。**題**が一致しています。\n\n- `bun test` を走らせる\n- [README](https://example.com/) を読む\n\n```sh\nbun test\n```"}]'
 AFTER='{"turns":3,"branch":"yonabe/check","pr":{"number":12,"url":"https://github.com/octo/app/pull/12"},"changes":true}'
@@ -105,6 +106,8 @@ source_says failed; visit "$SRC"
 see "開けなかった理由が文字のまま出る" "(e=>!!e&&e.textContent.includes('理由 <b>x</b>'))(document.querySelector('[data-yonabe=failed]'))"
 see "開いている会話は、隠す一覧にあっても隠さない" "(e=>!!e&&getComputedStyle(e).display!=='none')(document.querySelector('li[data-thread-item\$=\":$SID\"]'))"
 [ -z "$SHOTS" ] || ab screenshot "$SHOTS/failed-1280-light.png" >/dev/null
+source_says lost; visit "$SRC"
+see "対象の会話が失われたら、元の会話に留まり、10分を過ぎても理由だけが出る" "$AT==='source'&&document.querySelector('[data-yonabe=failed]')?.textContent==='失われた'"
 
 echo "== 壊れたとき"
 answer "" '{"hidden":[]}'; answer "?thread=$(jq -rn --arg t "$DID" '$t|@uri')" '{"link":null,"role":null}'; visit "$DST"

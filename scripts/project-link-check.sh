@@ -89,5 +89,6 @@ is "アーカイブの後は archived が true" "$(head_of archived)" true
 has "もう一度送ると「is already archived」で断る（lib/links.ts の archiveFailure が読む文）" "is already archived" "$(ex "node /tmp/ws.mjs '$T' yonabe:check:2")"
 is "アーカイブしたスレッドは一覧に出ない" "$(ex "node /tmp/mcp.mjs t3_thread_list '{\"allProjects\":true,\"limit\":100}' | grep -cF '$T' || true")" 0
 has "スレッドの link の道は /threads/<環境>/<スレッド>" "/threads/" "$(head_of link)"
+has "無いスレッドを読むと thread_not_found で断る（lib/links.ts の saysNoThread が読む code）" '\"code\":\"thread_not_found\"' "$(ex "node /tmp/mcp.mjs t3_thread_read '{\"threadId\":\"mcp:none\",\"limit\":1,\"runLimit\":1}'")"
 
 [ "$bad" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }
