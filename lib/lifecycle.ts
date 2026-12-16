@@ -3,7 +3,7 @@
 //   stopped → starting → running → stopping → stopped
 //
 // 費用の歯止め（数は lib/limits.ts と lib/settings.ts）
-//   - コンテナは1台だけ（durable-objects/workspace.ts が渡す id が固定で、起こすのは start() だけ）
+//   - 同時に動かす台の数と今月の時間は、起こす前に台帳が数える（lib/fleet.ts の admit）。台を起こすのは台帳だけ
 //   - 今月の時間が上限なら start() が断る。動いている途中で届いたら止める
 //   - alarm は running の間だけ1分ごとに続く。ターンが動いていると確かめられたときだけ期限が延びる。
 //     確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
@@ -81,7 +81,32 @@ export type Unit = {
   read<T>(key: LedgerKey): Promise<T | undefined>;
   /** 今月の使った時間。この台の今の起動の分は含めない */
   used(now: number): Promise<number>;
+  /** 見回りの始めに台帳へ知らせる。台帳が止めさせるときは理由を返す。台帳に届かなければ投げる */
+  beat(s: Session): Promise<StopReason | null>;
+  /** t3 が起きた。environmentId を台帳に控える。別の台と重なれば、止める理由を返す */
+  ready(s: Session, environment: string | null): Promise<StopReason | null>;
+  /** stopped を書いた後。使った時間を台帳に知らせる。投げない */
+  closed(s: Session, ranMs: number): Promise<void>;
+  /** 止めた後に1回だけ、すれ違いの中継が起こしたコンテナを消す見回りを予約するか */
+  strayCheck: boolean;
 };
+
+/**
+ * t3 のサーバーの設定の既定のモデルを model にする。書くのは、欄が空のときと、前に Yonabe が入れた値のままのときだけ。
+ * 書いた値をその台の t3Model に覚え、次に書き換えてよいかの目印にする。Codex と Antigravity は、欄が無いときだけ止める（docs/09）。失敗しても投げない
+ */
+export async function applyT3Defaults(kv: Pick<DurableObjectStorage, "get" | "put" | "delete">, container: Pick<Container, "applyT3Defaults">, model: string, note: Ledger["note"]) {
+  try {
+    const prev = (await kv.get<string>("t3Model")) ?? null;
+    const r = await container.applyT3Defaults(model, prev);
+    if (r.written) await kv.put("t3Model", model);
+    else if (r.current !== prev) await kv.delete("t3Model");
+    if (r.written || r.current !== model) await note("t3-model", { model, written: r.written, current: r.current });
+    if (r.disabled?.length) await note("t3-providers-off", { providers: r.disabled });
+  } catch (e) {
+    await note("t3-model-failed", { error: message(e) });
+  }
+}
 
 const TICK_MS = 60_000;
 const MAIN: typeof MAIN_CONTAINER = "main";
@@ -134,7 +159,7 @@ export class Lifecycle {
   }
 
   /** apiOnly は API の run が起こすとき。人が起動したら（動いている途中でも）false に戻す */
-  async start(apiOnly = false): Promise<Result> {
+  async start(apiOnly = false, sessionId?: string): Promise<Result> {
     const s = await this.session();
     if (s && s.phase !== "stopped") {
       if (!apiOnly && s.apiOnly) await this.patch({ apiOnly: false });
@@ -144,7 +169,7 @@ export class Lifecycle {
     const l = await this.limits();
     if (l.disabled) return { ok: false, error: msg("disabled") };
     if ((await this.used(now)) >= l.monthMs) return { ok: false, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
-    const next: Session = { id: crypto.randomUUID(), phase: "starting", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0, apiOnly };
+    const next: Session = { id: sessionId ?? crypto.randomUUID(), phase: "starting", startedAt: now, lastTurnAt: now, turnActive: false, savedAt: now, marks: {}, tries: 0, apiOnly };
     await this.kv.put("session", next);
     await this.kv.delete("lastError");
     await this.kv.setAlarm(now);
@@ -180,8 +205,9 @@ export class Lifecycle {
       if (s?.phase === "starting") await this.boot(s);
       else if (s?.phase === "running") await this.tick(s);
       else if (s?.phase === "stopping") await this.shutdown(s);
-      // 止めた後の1回だけの見回り。すれ違いの中継が空のコンテナを起こしていたら消す。次の alarm は予約しない
-      else if (await this.container.running()) {
+      // 止めた後の1回だけの見回り。すれ違いの中継が空のコンテナを起こしていたら消す。次の alarm は予約しない。
+      // session の無い Durable Object（start を受ける前に alarm だけが来た台）は何にも触らない
+      else if (s?.phase === "stopped" && (this.unit?.strayCheck ?? true) && (await this.container.running())) {
         await this.container.destroy();
         await this.note("stray-container-destroyed");
       }
@@ -212,6 +238,7 @@ export class Lifecycle {
     let githubRev: string | undefined;
     let mcpRev: string | undefined;
     let envRev: number | undefined;
+    let conflict: StopReason | null = null;
     try {
       if (await this.container.running()) await this.container.destroy();
       await this.container.boot();
@@ -238,6 +265,7 @@ export class Lifecycle {
       await this.container.waitForT3();
       await mark("t3");
       await this.ensureBearer();
+      if (this.unit) conflict = await this.unit.ready(s, await this.container.environmentId().catch(() => null));
       await this.ledger.dropLostTargets(savedAt);
       await mark("ready");
     } catch (e) {
@@ -246,6 +274,7 @@ export class Lifecycle {
     const now = Date.now();
     await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });
     await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length) });
+    if (conflict) return this.beginStop(conflict);
     // 起動の途中で鍵を変えたときは、古い鍵のまま動かさない
     if ((await this.read<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");
     if ((await this.read<string>("githubRev")) !== githubRev) await this.ledger.githubChanged();
@@ -286,6 +315,8 @@ export class Lifecycle {
   }
 
   private async tick(s: Session) {
+    const told = await this.unit?.beat(s);
+    if (told) return this.beginStop(told);
     if (!(await this.container.running())) {
       await this.note("lost", { ranMs: Date.now() - s.startedAt });
       await this.kv.put("lastError", msg("container_lost"));
@@ -396,12 +427,15 @@ export class Lifecycle {
     await this.kv.put("usage", { month: monthOf(now), ms: usedMs(await this.kv.get<Usage>("usage"), now) + ranMs } satisfies Usage);
     await this.kv.delete("destroyTries");
     await this.patch({ phase: "stopped", reason, turnActive: false, tries: 0 });
+    await this.unit?.closed(s, ranMs);
     const job = await this.kv.get<RepoJob>("repoJob");
     if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
     await this.ledger.failActiveRuns(reason);
     for (const l of await this.ledger.activeLinks()) await this.ledger.failLink(l.id, msg("link_stopped"));
     await this.note("stopped", { reason, ranMs });
     // 見回りを1回だけ予約する（alarm() の最後の枝。そこでは次を予約しない）
-    await this.kv.setAlarm(now + 2 * TICK_MS);
+    if (!this.unit || this.unit.strayCheck) await this.kv.setAlarm(now + 2 * TICK_MS);
+    // 止めている途中に届いた stop() が予約した分も消す。前の版のコードは、どの名前の Durable Object の alarm でも main のコンテナを扱う（docs/10）
+    else await this.kv.deleteAlarm();
   }
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, usedMs } from "../lib/limits";
 import { codeOf } from "../lib/messages";
+import { containerLimit } from "../lib/limits";
 import { nextStep, pickNext, type Run } from "../lib/runs";
 
 const H = 3_600_000;
@@ -117,4 +118,11 @@ test("run の時間の上限を下げると、それを超えて動いている 
   const view = { status: "running", pendingRequestCount: 0, runCount: 1, failureText: "", lastReply: "" } as const;
   expect(nextStep(running, view, now, readLimits(FILE))).toMatchObject({ do: "wait" });
   expect(nextStep(running, view, now, readLimits(FILE, { runMinutes: 15 }))).toMatchObject({ do: "fail", error: { kind: "timeout" } });
+});
+test("同時に動かすコンテナの数は既定で1。設定ファイルの値だけを使い、画面から変える上限には入れない", () => {
+  expect(containerLimit({})).toBe(1);
+  expect(containerLimit({ MAX_CONTAINERS: "2" })).toBe(2);
+  for (const v of ["0", "-1", "x", "0.5"]) expect(containerLimit({ MAX_CONTAINERS: v })).toBe(1);
+  expect(LIMIT_KEYS as string[]).not.toContain("containers");
+  expect(readLimits({ MAX_CONTAINERS: "3" })).toEqual(readLimits({}));
 });

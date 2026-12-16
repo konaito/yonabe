@@ -59,3 +59,8 @@ test("コード、設定、テスト、画面に、特定の呼び出し元の�
   expect(files.length).toBeGreaterThan(20);
   for (const f of files) expect(`${f}: ${/observation/i.test(read(f)) ? "contains" : "ok"}`).toBe(`${f}: ok`);
 });
+test("同時に動かすコンテナの数は、設定ファイルの limits.containers から Worker に渡す。既定は1", () => {
+  expect(voidConfig({ name: "yonabe", access }).worker?.vars?.MAX_CONTAINERS).toBe("1");
+  expect(voidConfig({ name: "yonabe", access, limits: { containers: 2 } }).worker?.vars?.MAX_CONTAINERS).toBe("2");
+  for (const containers of [0, -1, 1.5]) expect(() => parseSettings({ name: "yonabe", limits: { containers } })).toThrow("limits.containers");
+});

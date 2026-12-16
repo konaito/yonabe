@@ -36,6 +36,8 @@ export class Backups {
     const errors: Text[] = [];
     for (const b of usable) {
       try {
+        // 別の台の退避を戻すと、2台が同じ T3 Code の environmentId を名乗る（#32）。workspaces/ の外の名前は、それより前の main のもの
+        if (b.object.startsWith("workspaces/") && !b.object.startsWith(backupPrefix(this.id))) throw new AppError(msg("backup_other_container", { object: b.object }));
         const obj = await createStorage(this.env.STORAGE).get(b.object);
         if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
         await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));

@@ -155,6 +155,15 @@ export function containerOf(id: string) {
     return ((await r.json()) as { authenticated?: boolean }).authenticated === true;
   }
 
+  /** t3 が初めて起動したときに作り、退避に入る id（#4）。読めなければ null */
+  async function environmentId(): Promise<string | null> {
+    const sb = await openSandbox();
+    const r = await sb.fetch(3780, new Request("http://localhost:3780/.well-known/t3/environment"));
+    if (!r.ok) return null;
+    const id = ((await r.json().catch(() => null)) as { environmentId?: unknown } | null)?.environmentId;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  }
+
   async function readSaved(): Promise<ReadableStream<Uint8Array>> {
     const res = await (await openSandbox()).files.readFile(SAVE_FILE);
     if (!res.body) throw new AppError(msg("backup_unreadable"));
@@ -419,6 +428,7 @@ export function containerOf(id: string) {
     takeProjectStarts,
     applyT3Defaults,
     bearerWorks,
+    environmentId,
     readSaved,
     restore,
     startThread,
