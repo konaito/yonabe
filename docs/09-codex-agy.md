@@ -233,13 +233,14 @@ OpenAIとGoogleへの通信は中継を通らず、コンテナからそのま�
 
 ## 歯止め
 
-Codexとagyの会話に付くのは、gitのhook、`gh`と`git`のラッパー、Codexの管理者の設定のhookである。どれにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
+Codexとagyの会話に付くのは、gitのhook、`gh`と`git`と`t3`のラッパー、Codexの管理者の設定のhookである。どれにも回り道があるので、GitHubのブランチの保護かrulesetを付ける。
 
 | 歯止め | Codexとagyの会話 |
 | --- | --- |
 | gitのhook（pre-push） | 付く。既定のブランチ、`main`、`master`へのpush、force push、ブランチの削除を止める |
 | `gh`のラッパー | 付く。PRのマージ、refの書き換え、repoの設定の変更、`gh auth token`を止める |
 | `git`のラッパー | 付く。pre-pushを通らないpushを止める。`--no-verify`、`core.hooksPath`の上書き、`send-pack`と、それらを包むaliasが当たる |
+| `t3`のラッパー | 付く。T3 CodeのトークンやpairingのURLの作成と、サーバーの起動を止める。1段目は許可リストで、`thread`、`project`、`browser`、`status`、`workflow`（`hooks`を除く）、`auth`の`list`、使い方と版の表示だけ通す。`pair`、`serve`、`up`、`connect`、`auth`の作成・承認・取り消し、命令なしの`t3`と将来の命令は止める |
 | Codexの管理者の設定のhook（`/etc/codex/requirements.toml`） | Codexだけに付く。t3のMCPの道具を、Claude Codeと同じ規則で見る。`pull_request_merge`を止める |
 | 道具を使う前の検査（PreToolUseの`guard.sh`） | 付かない。読むのはClaude Codeだけである |
 | 外部のMCPのサーバ（managed settings） | 付かない |
@@ -270,6 +271,21 @@ Refs #12。直す前の回り道のうち、3つを塞いだ。
 - Codexの管理者の設定`/etc/codex/requirements.toml`に、PreToolUseのhookを置いた。`mcp__`で始まる道具を`node guard.mjs codex`に渡し、t3のMCPの道具だけを、Claude Codeと同じ`checkMcp`で見る。止まるのは`pull_request_merge`、`t3_mcp_server_update`、`t3_environment_preferences_update`、承認のreview、既定のブランチをheadにしたPRの作成である。同じファイルで`[features] hooks = true`を固定する。ファイルはrootの644で、nodeは書き換えられない
 - 人が画面のボタンで行うマージは、t3のサーバーがCodexを通さずに動かすので、Codexのhookには当たらない。構成から読んだことで、画面では試していない
 
+### t3のセッションのトークンの作成を止めた（実際に試した）
+
+Refs #20。コンテナの中のAIは、`t3 auth session issue`でT3 Codeのセッションのトークンを作れた。既定のscopeには`orchestration:operate`、`terminal:operate`、`source-control:write`が入る。手元のDockerで、このトークンを`/ws?orchestrationProtocol=2`に付けると、画面と同じ`orchestration.dispatchCommand`が通った。`thread.archive`は実行の層まで届き、検査落ちではなくスレッドが無いというドメインのエラーになった。これはWorkerが「戻す」で使う経路（`lib/container.ts`の`archiveThread`）と同じである。比べると、Workerの読むだけのトークン（`--subject mcp-client --scope orchestration:read`）は`/ws`で接続ごと断られた。`gh`と`git`のラッパーとpre-pushは、t3のサーバーから動いた操作を見ないので、このトークンはそれらを素通りする。`t3 auth`の下だけでなく、1段目の`t3 pair`でも、動くサーバーを相手にpairingのURLとトークンが出た。`t3 auth pairing list`に、`orchestration:operate`や`terminal:operate`の付いた行が残った。
+
+- `t3`のラッパー（`container/t3-shim.sh`）を`/usr/local/bin/t3`に置いた。npmが置くsymlinkを、`Dockerfile`の`RUN rm -f /usr/local/bin/t3`で消してから、このラッパーを普通のファイルとして置く。消さずに`COPY`すると、`COPY`がsymlinkをたどって本物の起動役を上書きし、起動役が自分自身を無限に`exec`してt3が動かなくなる。本物の起動役は`/usr/local/lib/node_modules/t3/bin/t3.mjs`に残り、rootの持ち物でnodeは書き換えられない。起動役はruntimeを絶対パスで起こすので、ラッパーは1回だけ呼ばれ、再入しない。AIの作業（祖先にclaude、codex、agy、または`CLAUDECODE=1`か`T3CODE_THREAD_ID`）のときだけ、引数を`node guard.mjs t3`に渡す
+- `t3`の1段目は許可リストで見る。通すのは、作業に要る`thread`、`project`、`browser`、`status`、`workflow`（下の`hooks`を除く）と、使い方と版の表示（`help`、`--help`、`--version`）、`auth`の下の秘密を見せない読むだけの`list`（`session`、`pairing`、`connect-device`）だけである。ほかの1段目の命令は止まる。トークンやpairingのURLを作る`pair`（`auth pairing create`と同じく、別のブラウザからつなげるURLを出す）と`auth session issue`、サーバーを起こす`serve`と命令なしの`t3`と`t3 <dir>`、遠隔アクセスの`up`と`connect`、ほかの環境とつなぐ`environment`、hookの秘密付きURLを見せる`workflow hooks`、`app`、`service`、`install`、`update`、`uninstall`、`doctor`、`policy`、`triage`、`feedback`、`theme`、`trace`、知らない命令が当たる。t3が将来足す命令も、既定で止まる。`t3 --help`で1段目のSUBCOMMANDSを全部見て、通すものの下（`thread`、`project`、`workflow`、`browser`、`status`）にトークンを出す・外から届く命令が無いことを確かめた。`workflow`の下で`hooks`だけが外から届く（hookのURLに秘密が入る）ので、そこは止めた
+- `guard.mjs`の`checkT3`は、Claude CodeのBashのコマンドの中の`t3`にも当たる（`guard.sh`経由）。`gh`と同じく、ラッパーとBashのhookの両方で見る。`t3 --log-level info auth session issue`のようにグローバルフラグを前に付けても、`t3 -- auth session issue`や`t3 auth -- session issue`のように`--`を挟んでも、`cd`の後でも、`t3 auth se''ssion issue`のように引用符で割っても止まる。フラグの値の飛ばし方をt3の解釈に合わせたので、途中にフラグが入っても本当のサブコマンドを見つける
+- 本人が画面の端末で使う`t3`と、Workerが`exec`で呼ぶ`t3`（`issueBearer`、`issueMcpToken`）は、祖先がAIでないので通す。`gh`のラッパーがWorkerの`gh auth token`を通すのと同じ見分けである
+
+確かめたこと。
+
+- `scripts/guard-check.sh`に、`t3`のラッパーの試験を足した。手元のDocker（linux/amd64のエミュレート）で、`CLAUDECODE=1`と、祖先のcodex・agy・antigravityの下で、`t3 auth session issue`、`t3 auth pairing create`、`t3 auth connect-device approve`、各`revoke`、1段目の`pair`、`serve`、`up`、`connect`、`environment link`、`workflow hooks`、命令なしの`t3`、`t3 <dir>`、知らない命令、`--`を挟む形が終了コード2で止まった。通すのは、`thread`、`project`、`status`、`workflow list`、`browser setup`、`help`、`--version`、読むだけの3つの`list`、使い方の表示である。本人（`CLAUDECODE`も祖先のAIも無い）の`t3 auth session issue`と`t3 auth pairing create`は通り、トークンとpairingのURLが出た。`start-t3.sh`で`t3 serve`が3780に上がった状態で、本人の`t3 pair`はpairingのトークンを作り、`CLAUDECODE=1`の`t3 pair`は止まった。`t3 --version`は1回で返り、サーバーの起動に再入もハングも無い
+- ラッパーを置く`Dockerfile`は、symlinkを消さずに`COPY`すると起動役を壊すので、`/usr/local/bin/t3`が普通のファイルで、起動役の1行目が`#!/usr/bin/env node`のままかを、`guard-check.sh`と`test/guard.test.ts`で見る。本物の起動行は`timeout`で囲み、壊れてハングしたらFAILにする
+- `test/guard.test.ts`に、`checkT3`とラッパーの入力の試験を足した。`checkT3`の配線を抜くと、足した試験が落ちる。`Dockerfile`のsymlinkを消す行を抜くと、置き場の試験が落ちる。直した後は全部通った
+
 t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場が使えなかったためである（Codexのソースで読んだ）。t3はスレッドを始めるときに`disabled_tools`を渡し、`/etc/codex/config.toml`と`~/.codex/config.toml`の`disabled_tools`を上書きする。`/etc/codex/managed_config.toml`に道具の許可だけを書くと、URLの無いMCPサーバの欄になり、設定として通らない。
 
 確かめたこと。
@@ -287,7 +303,8 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - gitが自分で起こすシェルの中の`git`は、`/usr/lib/git-core`を先に探すので、ラッパーを通らない。祖先がcodexの下で、`git rebase --exec "git push --no-verify …"`と、語を組み立てた`!`のaliasで、`main`に入った。`!`のaliasは、中身に`push`や`no-verify`などの語があれば止める
 - `/usr/bin/gh`を直に呼ぶと、`gh`のラッパーを通らない
 - Codexのhookが見るのは、`mcp__`で始まる道具だけである。`exec_command`から`curl`でGitHubのAPIを呼ぶと、Workerが値を付けるので、トークンの権限でマージできる見込みである。Claude Codeと同じ形の回り道で、この節の試験では流していない
-- コンテナの中のプロセスは、`t3 auth session issue`でt3のセッションのトークンを作れる。祖先がcodexの下で、トークンが出た。どの歯止めも見ていない。そのトークンで画面と同じ操作を送れるかは、確かめていない
+- `t3`のラッパーを通さずにトークンを作る道が残る。本物の起動役（`/usr/local/lib/node_modules/t3/bin/t3.mjs`）と、ビルドのときに焼いた実行環境（`~/.t3/runtime/versions/*/t3`）を直に呼ぶと、ラッパーを通らない。祖先がcodexの下で、`node`で起動役を呼ぶのも同じである。手元のDockerで、直に呼ぶと終了コード0でトークンが出た
+- `t3 auth session issue`はサーバーが止まっていても通る。ローカルの署名鍵（`~/.t3/userdata/secrets/server-signing-key.bin`、`node`の持ち物の600）で署名するためである。鍵を読んで自分で署名すれば、CLIを通さずにトークンを作れる見込みである。コンテナの中のプロセスは全部`node`で動くので、どのAIからも鍵を読める。鍵の読み出しは、この版では止めていない。ファイルの持ち主や権限で止める形は、いまの本番では効かない。本番の`node`は`CAP_DAC_OVERRIDE`を含むcapabilityを持ち、600でもrootの持ち物でも読めるためである（#24）。capabilityを外しても、`t3 serve`とAIは同じ`node`なので、`t3 serve`が読む鍵はAIにも読める
 - agyからの`pull_request_merge`は止まらない。Yonabeの中で止める置き場が無いためである（文書かソースで読んだ）
   - t3はagyに、t3のMCPを道具を探して呼ぶ中継の道具（`tool_search`、`tool_call`）の形で渡す。道具の名前で外す設定が当たらない
   - agyの設定（`antigravity-acp/settings.json`）は、t3が起動のたびに書き直す。agyの`hooks.json`は`node`の持ち物の置き場にしか置けず、失敗すると通す
@@ -318,9 +335,9 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 ### 足していない歯止め（案）
 
-- Codexの`requirements.toml`のhookの対象を、`exec_command`にも広げる。Claude Codeと同じコマンドの検査で、ログインの読み出しや`t3 auth session issue`も見られる。Claude Code向けの規則がCodexの作業を止めないかは、確かめていない
-- `t3 auth session issue`を、AIの作業から止める。Claude Codeも同じ形で呼べる
-- 確実に止めるのは、GitHubのブランチの保護かrulesetである
+- Codexの`requirements.toml`のhookの対象を、`exec_command`にも広げる。Claude Codeと同じコマンドの検査で、ログインの読み出しや`t3 auth`も見られる。いまはCodexの`exec_command`の`t3 auth`は、`t3`のラッパーが止める。hookを広げれば、ラッパーを通さない道（本物の起動役の直呼び）も、コマンドの文字列として見られる見込みである。Claude Code向けの規則がCodexの作業を止めないかは、確かめていない
+- `~/.t3/userdata/secrets/`の署名鍵を、Claude Codeに読ませない。`guard.mjs`の読ませない場所に足せば、ログインと同じ形で、コマンドの文字列としては止まる。ただし確実ではない。コマンドの組み立て方による回り道が残り、CodexとagyのBashのhookは無く、本番の`node`はcapabilityで600やrootの持ち物の鍵も読めるためである（上の「残る回り道」）
+- 確実に止めるのは、GitHubのブランチの保護かrulesetである。T3 Codeのセッションのトークンで動く操作（スレッドの起動やterminal）は、GitHubの外なので、これでは止まらない
 
 ## 規約
 

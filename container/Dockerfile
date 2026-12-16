@@ -65,6 +65,11 @@ COPY yonabe-project.sh /usr/local/bin/yonabe-project
 COPY gh-shim.sh /usr/local/bin/gh
 # git も同じ。コンテナの中の AI が pre-push を通らずに push するのを止める（docs/09）
 COPY git-shim.sh /usr/local/bin/git
+# t3 も同じ。コンテナの中の AI が t3 auth で T3 Code のセッションのトークンを作るのを止める（docs/09）。
+# npm が置く /usr/local/bin/t3 は node_modules の起動役への symlink。先に消す。消さずに COPY すると、
+# COPY が symlink をたどって本物の起動役を上書きし、起動役が自分自身を無限に exec して t3 が動かなくなる。
+RUN rm -f /usr/local/bin/t3
+COPY t3-shim.sh /usr/local/bin/t3
 # 歯止め。PreToolUse の hook（guard.sh → guard.mjs）と git の hook（pre-push、pre-commit、repo の hook への呼び継ぎ）。
 # managed settings に置くので、repo の .claude/settings.json の disableAllHooks では外れない
 COPY hooks/ /opt/agent-cloud/hooks/
@@ -72,11 +77,11 @@ COPY managed-settings.json /etc/claude-code/managed-settings.json
 # Codex の管理者の hook。t3 の MCP の道具での PR のマージを止める（docs/09）
 COPY codex-requirements.toml /etc/codex/requirements.toml
 RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code /etc/codex \
-  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
+  && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/t3 /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
     /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
   && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \
        ln -s _chain "/opt/agent-cloud/hooks/$h"; done \
-  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /etc/codex \
+  && chown -R root:root /opt/agent-cloud /etc/claude-code /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/t3 /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /etc/codex \
   && git config --system credential.https://github.com.helper /opt/agent-cloud/git-credential-agent-cloud.sh \
   && git config --system credential.https://github.com.useHttpPath true \
   && git config --system include.path /tmp/agent-cloud/github/gitconfig \

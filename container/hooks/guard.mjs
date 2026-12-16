@@ -3,12 +3,14 @@
 //   2. gh のラッパー（/usr/local/bin/gh）から `node guard.mjs gh <引数…>`。コンテナの中の AI の作業のときだけ呼ばれる
 //   3. git のラッパー（/usr/local/bin/git）から `node guard.mjs git <引数…>`。AI の作業の push と、alias かもしれないときだけ呼ばれる
 //   4. Codex の PreToolUse の hook（/etc/codex/requirements.toml）から `node guard.mjs codex`。t3 の MCP の道具だけを見る
+//   5. t3 のラッパー（/usr/local/bin/t3）から `node guard.mjs t3 <引数…>`。コンテナの中の AI の作業のときだけ呼ばれる
 // 止めるときは exit 2 で、理由を1行 stderr に書く（claude に届く）。検査が落ちたときも止める。
 //
 // 止めるもの（Claude Code の作業の全部。API から始めた run も、画面から本人が頼んだスレッドも）
 //   - 既定のブランチ、main、master への push、force push、リモートのブランチの削除
 //   - PR のマージと approve、ref の書き換え、repo の設定の変更
 //   - トークンの読み出し（gh auth token、/tmp/agent-cloud、/proc/*/environ、環境変数の一覧、credential helper）
+//   - T3 Code のトークンや pairing の URL の作成（t3 auth session issue、t3 auth pairing create、t3 pair）、サーバーの起動（t3 serve、命令なしの t3）。1段目は許可リスト
 //   - Codex と Antigravity CLI のログインの読み出し（~/.codex/auth.json、~/.t3/userdata/providers/）。Codex と agy 自身は読める
 //   - 歯止めを外す操作（--no-verify、core.hooksPath、GIT_CONFIG_*、/opt/agent-cloud などの書き換え、git の alias、env -i）
 // run のスレッド（/tmp/agent-cloud/runs/<名前> があるもの）では、さらに対象の repo 以外への書き込みと、
@@ -207,7 +209,7 @@ function checkLoginWords(texts, segs, cwd) {
   }
 }
 
-const PROTECTED_WORDS = /\/opt\/agent-cloud|managed-settings|\/etc\/claude-code|\/etc\/gitconfig|\/usr\/local\/bin\/(gh|git)\b/;
+const PROTECTED_WORDS = /\/opt\/agent-cloud|managed-settings|\/etc\/claude-code|\/etc\/gitconfig|\/usr\/local\/bin\/(gh|git|t3)\b/;
 const WRITE_WORDS = /(^|[\s;&|])(rm|mv|cp|ln|chmod|chown|truncate|tee|install|dd|patch)\s|>|sed\s+(-[a-zA-Z]*i|--in-place)/;
 
 const INTERPRETERS = new Set(["node", "bun", "deno", "python", "python3", "ruby", "perl", "php", "sh", "bash", "dash", "zsh", "awk"]);
@@ -433,6 +435,56 @@ export function checkGitWrapper(argv, cwd) {
     words = [...globals, ...segments(alias).flatMap((s) => s.words), ...rest];
   }
   block("Git aliases nested this deep are blocked");
+}
+
+// ---------------- t3 ----------------
+
+// t3 のグローバルフラグで値を取るもの（t3 --help の GLOBAL FLAGS。--base-dir と --dev-url は隠しの開発用）。
+// サブコマンドを探すとき、この次の語を飛ばす。飛ばし方を t3 の解釈に合わせ、途中にフラグが入っても本当のサブコマンドを見つける
+const T3_GLOBAL_WITH_VALUE = new Set(["--completions", "--log-level", "--base-dir", "--dev-url"]);
+// t3 の1段目で、コンテナの中の AI の作業に通す命令（t3 --help の SUBCOMMANDS から選んだ。auth と workflow は下を別に見る）。
+// これ以外（pair、serve、app、up、connect、environment、service、install、update、uninstall、theme、trace、doctor、
+// policy、triage、feedback、命令なしの t3、t3 <dir>、知らない命令）は止める。許可リストなので、将来の命令も既定で止まる。
+// pair と serve と up と connect は、トークンや pairing の URL を作る・サーバーを起こすため、特に止める
+const T3_TOP_ALLOW = new Set(["help", "thread", "project", "browser", "status"]);
+// auth の下で、秘密を見せない読むだけ（t3 auth <group> --help で確認）。list 以外の auth（issue、create、approve、revoke）は止める
+const T3_AUTH_READONLY = { session: "list", pairing: "list", "connect-device": "list" };
+// workflow の下で、hook の秘密付き URL を見せる命令（t3 workflow --help）。外から run を起こせるので止める
+const T3_WORKFLOW_BLOCK = new Set(["hooks"]);
+
+/**
+ * t3 の引数（"t3" を除いたもの）を見る。`t3 auth session issue`、`t3 auth pairing create`、`t3 pair` が作る
+ * トークンや pairing の URL は、既定の scope で画面と同じ /ws を駆動できる。`t3 serve` や命令なしの `t3` はサーバーを起こす。
+ * コンテナの中の AI には、thread や project など作業に要る命令と、読むだけの命令だけ通す。
+ * 本人と Worker は、祖先が AI でないので通す（t3-shim.sh）
+ */
+export function checkT3(argv) {
+  const pos = [];
+  for (let i = 0; i < argv.length && pos.length < 3; i++) {
+    const a = argv[i];
+    if (a.startsWith("-")) {
+      if (T3_GLOBAL_WITH_VALUE.has(a.split("=")[0]) && !a.includes("=")) i++;
+      continue;
+    }
+    pos.push(a);
+  }
+  const [cmd, group, action] = pos;
+  // 使い方と版の表示は通す。命令なしの t3（と flag だけ）はサーバーを起こすので止める
+  if (cmd === undefined) {
+    if (argv.some((a) => a === "--help" || a === "-h" || a === "--version" || a === "-v")) return;
+    block("`t3` with no command starts the T3 Code server. The container's AI must not start the server; use `t3 --help` to see commands");
+  }
+  if (cmd === "auth") {
+    if (action === undefined) return; // `t3 auth`、`t3 auth <group>`、--help は使い方の表示だけで無害
+    if (T3_AUTH_READONLY[group] === action) return; // 秘密を見せない list は通す
+    block(`t3 auth ${group} ${action} is blocked. The container's AI must not create or manage T3 Code sessions or pairing tokens (they would drive the server like the page). Only the read-only "list" is allowed; the owner issues tokens`);
+  }
+  if (cmd === "workflow") {
+    if (T3_WORKFLOW_BLOCK.has(group)) block(`t3 workflow ${group} is blocked. It reveals the hook URLs with their secrets, which let anyone start workflow runs`);
+    return; // ほかの workflow の命令（list、show、start など）は通す
+  }
+  if (T3_TOP_ALLOW.has(cmd)) return;
+  block(`t3 ${cmd} is blocked. The container's AI may run only the commands it needs (help, thread, project, browser, status, workflow, and read-only auth lists); the owner runs the rest. It could mint a session or pairing token, start or reconfigure the server, or reach outside`);
 }
 
 // ---------------- gh ----------------
@@ -765,6 +817,7 @@ function checkSegment(seg, ctx, depth) {
   // tar は作るとき（-c、--create）だけ、読む側を見る。-C の先は展開の行き先
   if (name === "tar" && args.some((a) => a === "--create" || /^-?[a-zA-Z]*c[a-zA-Z]*$/.test(a) && !a.startsWith("--"))) sweep(args.filter((a, k) => !a.startsWith("-") && args[k - 1] !== "-C" && args[k - 1] !== "-f"));
   if (name === "git") checkGit(words, cwd, seg.sep, ctx);
+  else if (name === "t3") checkT3(words.slice(1));
   else if (name === "gh") checkGhArgs(words.slice(1), { cwd, run: ctx.run, ghRepo: assigns.GH_REPO ?? ctx.ghRepo });
   else if (["sh", "bash", "dash", "zsh"].includes(name) && depth < 3) {
     const c = words.findIndex((w, k) => k > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w));
@@ -794,7 +847,7 @@ export function checkCommand(cmd, ctx, depth = 0) {
 // ---------------- ファイルの道具 ----------------
 
 const SECRET_PATH = /^\/tmp\/agent-cloud(\/|$)|^\/proc\/.*environ$|\/environ$|^\/proc\/[^/]+\/root(\/|$)/;
-const PROTECTED_WRITE_PATH = /^\/opt\/agent-cloud(\/|$)|^\/etc\/claude-code(\/|$)|^\/etc\/gitconfig$|^\/usr\/(local\/)?bin\/(gh|git)$|(^|\/)\.git-credentials$/;
+const PROTECTED_WRITE_PATH = /^\/opt\/agent-cloud(\/|$)|^\/etc\/claude-code(\/|$)|^\/etc\/gitconfig$|^\/usr\/(local\/)?bin\/(gh|git|t3)$|(^|\/)\.git-credentials$/;
 
 function realOrSelf(p) {
   try {
@@ -927,6 +980,8 @@ function main() {
     wrapperMode(() => checkGhArgs(process.argv.slice(3), { cwd: process.cwd(), run: repo ? { repo: repo.toLowerCase(), base: "" } : null, ghRepo: process.env.GH_REPO ?? "" }));
   }
   if (process.argv[2] === "git") wrapperMode(() => checkGitWrapper(process.argv.slice(3), process.cwd()));
+  // t3 のラッパーから: node guard.mjs t3 <引数…>。コンテナの中の AI のときだけ呼ばれる
+  if (process.argv[2] === "t3") wrapperMode(() => checkT3(process.argv.slice(3)));
   // Codex の PreToolUse の hook から: node guard.mjs codex。入力は Codex の hook の JSON（標準入力）
   if (process.argv[2] === "codex") wrapperMode(() => checkCodexTool(JSON.parse(readFileSync(0, "utf8"))));
   let input;
