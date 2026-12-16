@@ -58,10 +58,7 @@ export class McpSignIn {
     };
   }
 
-  /**
-   * 登録し直すと前のログインが残るサービスがあるので、つなぎ直しでは、前の client をそのまま使う。
-   * 貼った client は Yonabe が登録し直せないので、戻り先が変わっても使い続ける。戻り先はサービスの側で足してもらう
-   */
+  /** 登録し直すと前のログインが残るサービスがあるので、つなぎ直しでは、前の client をそのまま使う。貼った client は登録し直せない */
   private async clientFor(target: OAuthTarget, redirectUri: string, prev: OAuthServer | null, given: { id: string; secret: string } | null): Promise<OAuthClient> {
     if (given) return pasted(target, given, redirectUri);
     const kept = prev && prev.signIn.target.server.issuer === target.server.issuer ? (await this.secretsOf(prev)).client : null;
@@ -70,7 +67,6 @@ export class McpSignIn {
     return register(target, redirectUri, this.send);
   }
 
-  /** client は、サービスの側で作って画面に貼った ID と secret。無ければ、前の client を使うか、Yonabe を登録する */
   async start(
     p: { name: string; url: string; redirectUri: string; browser: string; client?: { id: string; secret: string } | null },
     prev: McpServer | null,

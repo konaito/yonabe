@@ -38,7 +38,6 @@ export type AuthServer = Pick<
 
 export type OAuthTarget = { server: AuthServer; resource: string; scope: string | null };
 
-/** from は、client id の出どころ。registered は Yonabe が登録したもの、pasted はサービスの側で作って画面に貼ったもの（Gmail など） */
 export type OAuthClient = { from: "registered" | "pasted"; id: string; secret: string | null; method: ClientAuthMethod; redirectUri: string; expiresAt: number | null };
 
 export type Tokens = { access: string; refresh: string | null; renewAt: number | null; expiresAt: number | null };
@@ -108,7 +107,6 @@ function pick(m: AuthorizationServerMetadata): AuthServer {
   };
 }
 
-/** scope を渡すと、401 の応答と保護リソースの文書が挙げる値の代わりに使う */
 export async function discover(url: string, send: typeof fetch, scope: string | null = null): Promise<OAuthTarget> {
   const unsupported = msg("mcp_oauth_unsupported");
   try {
@@ -167,7 +165,7 @@ export async function register({ server, scope }: OAuthTarget, redirectUri: stri
   }
 }
 
-/** secret を貼ったクライアントは、none を選ばない。指定が無いときの既定は client_secret_basic（RFC 8414 の 2） */
+/** 指定が無いときの既定は client_secret_basic（RFC 8414 の 2） */
 export function pasted({ server }: OAuthTarget, c: { id: string; secret: string }, redirectUri: string): OAuthClient {
   const supported = server.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
   const method = supported.includes("client_secret_basic") ? "client_secret_basic" : supported.includes("client_secret_post") ? "client_secret_post" : null;

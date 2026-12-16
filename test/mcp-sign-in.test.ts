@@ -535,7 +535,7 @@ test("サービスの側で貼った client が消されたら、つなぎ直す
   expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
 });
 
-test("Gmail は gmail.readonly だけを求め、offline と同意を付けて refresh token を受け取る。更新で refresh token は替わらない", async () => {
+test("Gmail は gmail.readonly だけを求め、offline と同意を付けて refresh token を受け取る。更新の応答に refresh token が無くても、前のもので更新し続ける", async () => {
   const gmail = PRESETS.find((p) => p.name === "gmail")!;
   fake = new FakeOAuth("https://accounts.google.com", gmail.url).likeGoogle();
   const pasted = fake.makeClient(CALLBACK);

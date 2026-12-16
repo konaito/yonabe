@@ -41,9 +41,8 @@ export type McpCall = { id: string; at: number; server: string; tool: string; ru
 export type McpGrant = { ok: true; url: string; token: string; rev: string | null; allow: string[]; call: string | null } | { ok: false; reason: string };
 
 /**
- * 画面のボタンから始めるサービス。paste は、サービスの側で OAuth のクライアントを作り、ID と secret を貼るもの。
- * scope は、上流の文書の一覧の代わりに求める値。Gmail の文書は送信と削除を含む20個の scope を挙げる。
- * Gmail の /mcp/v1self は、送る道具が無く、確認を求める仕組み（elicitation）が無くても使える道具だけを出す（developers.google.com/workspace/gmail/api/guides/configure-mcp-server）
+ * Gmail の保護リソースの文書は、送信と削除を含む20個の scope を挙げる。
+ * Gmail の /mcp/v1self には送る道具が無く、確認を求める仕組み（elicitation）が無くても使える道具だけがある（developers.google.com/workspace/gmail/api/guides/configure-mcp-server）
  */
 export const PRESETS = [
   { name: "notion", label: "Notion", url: "https://mcp.notion.com/mcp", scope: null, paste: false },
@@ -80,7 +79,6 @@ export function parseUrl(input: unknown): string | { error: Msg } {
 
 const CLIENT_VALUE = /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/;
 
-/** サービスの側で作ったクライアントの ID と secret。両方とも空なら null で、Yonabe が自分を登録する */
 export function parseClient(id: unknown, secret: unknown): { id: string; secret: string } | null | { error: Msg } {
   const [i, s] = [id, secret].map((v) => (typeof v === "string" ? v.trim() : v === undefined || v === null ? "" : null));
   if (i === "" && s === "") return null;

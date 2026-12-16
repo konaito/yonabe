@@ -135,7 +135,7 @@ Google Workspaceのように登録の口（`registration_endpoint`）が無い�
 | scope | 保護リソースの文書は、送信と削除を含む20個を挙げる。読むだけの7個の道具（`search_threads`、`get_thread`、`get_message`、`list_labels`、`list_drafts`、`get_draft`、`list_filters`）は、どれも`gmail.readonly`で足りる（道具ごとの文書） | `gmail.readonly`だけを求める |
 | 読むだけの印 | 25個のうち、上の7個に`readOnlyHint: true`が付いている | はじめに許すのは7個 |
 | refresh token | Web applicationのクライアントは、`access_type=offline`のときだけrefresh tokenを返す。前に許したクライアントでは、`prompt=consent`が無いと返さないことがある。1つのクライアントで100個を超えると、古いものから使えなくなる。6か月使わないか、パスワードを変えると切れる（[OAuthの文書](https://developers.google.com/identity/protocols/oauth2/web-server)） | 同意のURLに2つとも付ける |
-| 更新 | 更新の応答に、新しいrefresh tokenを入れない | 前のrefresh tokenを使い続ける。SDKの`refreshAuthorization`が、応答に無いときは前の値を残す |
+| 更新 | 更新の応答に新しいrefresh tokenが入るかは、文書で確かめていない | 入っていればそれを使い、無ければ前のrefresh tokenを使い続ける。SDKの`refreshAuthorization`が、応答に無いときは前の値を残す |
 | 取り消し | `POST`で`token`を送る | RFC 7009の形で送る。`token_type_hint`とクライアントの認証も付く |
 
 ### 確認を求める仕組み（elicitation）
@@ -287,5 +287,7 @@ Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type
 - Googleが、同意とトークンの要求に付けた`resource`を受けるか。文書には書いていない
 - Googleの戻りに、実際に`iss`が付くか。メタデータは付けると書いている。付かなければ`mcp_oauth_issuer_mismatch`で止まる
 - Googleの取り消しの口が、`token_type_hint`とクライアントの認証を付けた要求を受けるか
+- Googleが`-32021`のエラーを返すときのHTTPの番号。200ならエラーの文がそのままClaude Codeに届く。200でなければ、中継は「returned <番号>」とだけ返す
+- 個人のGmailで、`/mcp/v1self`の`search_threads`が、確認の要らない結果だけに絞ることで、どれだけ減るか
 - 「Use this client for an AI-powered agent」の印が無いクライアントで、Gmailが何を返すか。文書には「invalid token」で断るとだけある
 - Google Cloudのコンソールの画面の名前。英語の文書で読んだだけで、日本語の画面の名前は見ていない
