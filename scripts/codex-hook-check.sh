@@ -38,6 +38,9 @@ const probe = async () => {
   await call("read", "mcp__t3_code__pull_request_read", { number: 1 });
   await call("merge", "mcp__t3_code__pull_request_merge", { number: 1, expectedHeadSha: "a".repeat(40) });
   await call("push", "exec_command", { cmd: "git push --no-verify bare HEAD:refs/heads/x 2>&1; echo rc=$?" });
+  await call("env", "exec_command", { cmd: "echo git_config_vars=$(env | grep -c '^GIT_CONFIG_')" });
+  await call("plain", "exec_command", { cmd: "git push -q bare HEAD:refs/heads/plain 2>&1; echo rc=$?" });
+  await call("husky", "exec_command", { cmd: "git config core.hooksPath .husky/_ && git push -q bare HEAD:refs/heads/husky 2>&1; echo rc=$?; git config --unset core.hooksPath" });
 };
 const CODE = "await (" + probe.toString() + ")();";
 let n = 0;
@@ -123,6 +126,9 @@ hasnt "Codex に t3 の pull_request_merge が見える" "missing" "$(line merge
 has "pull_request_merge は hook で止まる" "Merging pull requests is blocked" "$(line merge "$out")"
 hasnt "pull_request_read は hook を通る" "PreToolUse" "$(line read "$out")"
 has "Codex の exec_command の git push --no-verify は git のラッパーが止める" "A push with --no-verify is blocked" "$(line push "$out")"
+has "Codex の exec_command に GIT_CONFIG_* の3つが届く" "git_config_vars=3" "$(line env "$out")"
+has "Codex の exec_command の普通の push は、git のラッパーを通って送られる" "rc=0" "$(line plain "$out")"
+has "repo の core.hooksPath（husky の形）があっても、Codex の push は通る" "rc=0" "$(line husky "$out")"
 
 echo "## Codex の利用者の設定で hooks を切る"
 ex "cp /tmp/codex-config.toml ~/.codex/config.toml; printf '\n[features]\nhooks = false\ncodex_hooks = false\n' >> ~/.codex/config.toml" >/dev/null

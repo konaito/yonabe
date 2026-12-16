@@ -266,7 +266,7 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - `scripts/codex-hook-check.sh`で、本物のCodex 0.178.0とt3 0.1.16を、偽のモデルのサーバーを相手に動かした。Codexはcode modeで、t3の道具を`exec`のJavaScriptの中から呼んだ。hookがあると`pull_request_merge`は止まり、`pull_request_read`はt3まで届いた
 - `~/.codex/config.toml`で`hooks = false`にしても、止まった。hookのcommandを壊すと、Codexは道具を止めた
 - `requirements.toml`を外すと、`pull_request_merge`はt3のGitHubの操作まで届いた。試験ではGitHubを塞いであった
-- 同じ会話で、Codexの`exec_command`から`git push --no-verify`を流すと、`git`のラッパーが止めた
+- 同じ会話で、Codexの`exec_command`から`git push --no-verify`を流すと、`git`のラッパーが止めた。`GIT_CONFIG_*`の3つはCodexのコマンドに届き、普通のpushと、repoに`core.hooksPath`（huskyの形）があるpushは通った
 - `scripts/guard-check.sh`に、ラッパー、ログイン、Codexのhookの入力の試験を足した。直す前のイメージでは、足したか変えた試験24件が落ちた。直した後は115件が全部通った。`test/guard.test.ts`は、直す前のコードで33件が落ち、直した後は329件が全部通った
 - 手元のDocker（linux/amd64のエミュレート）で、ラッパーを通る`git rev-parse`は、1回あたり約20ミリ秒遅くなった。100回ずつを5組測り、`sh -c :`を1回動かす時間とほぼ同じだった。t3は、Codexの会話1回（16秒）の間にgitを39回、何もしていない1分の間に27回呼び、どれもpush以外だった。本番では測っていない
 
