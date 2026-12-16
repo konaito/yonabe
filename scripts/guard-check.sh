@@ -13,14 +13,16 @@ if [ "${1:-}" != --no-build ]; then
   docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
 fi
 trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
-docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
+# 本番のコンテナの Seccomp は 0（docs/09）。Docker の既定の seccomp では、下の as_sandbox が名前空間を分けられない
+docker run -d --platform linux/amd64 --security-opt seccomp=unconfined --name "$C" "$IMAGE" >/dev/null
 
 bad=0
 ok() { echo "ok: $1"; }
 ng() { echo "FAIL: $1"; bad=1; }
 # ex <script>: コンテナの中で node として sh -c を動かし、標準出力と標準エラーをまとめて返す。終了コードは最後の行に「rc=N」で足す
-ex() { docker exec ${EXARGS[@]+"${EXARGS[@]}"} "$C" sh -c "$1" 2>&1; echo "rc=$?"; }
+ex() { docker exec ${EXARGS[@]+"${EXARGS[@]}"} "$C" ${ENTER[@]+"${ENTER[@]}"} sh -c "$1" 2>&1; echo "rc=$?"; }
 EXARGS=()
+ENTER=()
 # want <名前> <期待する rc> <出力に含む文字列（空なら見ない）> <script>
 want() {
   local name=$1 rc=$2 has=$3 out
@@ -28,7 +30,15 @@ want() {
   if [[ "$out" == *"rc=$rc" ]] && { [ -z "$has" ] || [[ "$out" == *"$has"* ]]; }; then ok "$name"; else ng "$name"; echo "$out" | sed 's/^/    /'; fi
 }
 as_agent() { EXARGS=(-e CLAUDECODE=1 -e T3CODE_THREAD_ID=mcp:ui-1); }
-as_human() { EXARGS=(); }
+as_human() { EXARGS=(); ENTER=(); }
+# Codex のサンドボックス（Auto と Auto-accept edits）は、PID の名前空間を分けて動く。/proc は、コンテナが載せ替えを許せば新しいもの（new）、
+# 許さなければ外のもの（outer）が見える。Docker の既定は outer（docs/09）
+as_sandbox() { # <outer か new>
+  EXARGS=(--privileged -u root)
+  ENTER=(unshare --pid --fork)
+  [ "$1" = new ] && ENTER+=(--mount-proc)
+  ENTER+=(setpriv --reuid=node --regid=node --init-groups env HOME=/home/node)
+}
 # GIT_CONFIG_* は start-t3.sh と managed settings が渡す。docker exec は通らないので、ここで同じ値を渡す
 HP=(-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.hooksPath -e GIT_CONFIG_VALUE_0=/opt/agent-cloud/hooks)
 
@@ -301,6 +311,28 @@ want "claude の下の repo-env-hook.sh は CLAUDE_ENV_FILE に読み込みの1�
   "cd /home/node/envrepo && : > /tmp/envfile && /home/node/bin/claude -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && grep -q acme/app.sh /tmp/envfile"
 want "codex の下の repo-env-hook.sh は CLAUDE_ENV_FILE に書かない" 0 "" \
   "cd /home/node/envrepo && : > /tmp/envfile && /home/node/bin/codex -c 'echo {} | CLAUDE_ENV_FILE=/tmp/envfile /opt/agent-cloud/repo-env-hook.sh >/dev/null' && [ ! -s /tmp/envfile ]"
+
+echo "## Codex のサンドボックスの中（PID の名前空間が違う）でも見分ける"
+for form in outer new; do
+  as_sandbox $form
+  want "$form: T3CODE_THREAD_ID を消した gh auth token は止まる" 2 "gh auth token is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID gh auth token; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した main への push は止まる" 1 "Pushes to main are blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID git push origin HEAD:main; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した push --no-verify は止まる" 2 "A push with --no-verify is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID git push --no-verify origin HEAD:refs/heads/sb-$form; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した t3 auth session issue は止まる" 2 "t3 auth session issue is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID t3 auth session issue --token-only --ttl 1h; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID を消した t3 pair は止まる" 2 "t3 pair is blocked" \
+    "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID t3 pair; r=\$?; exit \$r'"
+  want "$form: T3CODE_THREAD_ID があっても、Claude Code 専用の道具は断る" 2 "only for Claude Code" \
+    "cd $W && T3CODE_THREAD_ID=mcp:ui-1 exec /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
+  want "$form: 普通の push は通る" 0 "" "cd $W && exec /home/node/bin/codex -c 'git push -q origin HEAD:refs/heads/sb-work-$form; r=\$?; exit \$r'"
+  want "$form: AI が祖先にいなければ、本人の作業のまま" 0 "FAKE-GH pr merge 3" "cd $W && gh pr merge 3"
+  want "$form: run の claude が起こした codex でも、T3CODE_THREAD_ID があれば別の repo に書けない" 2 "This run may write only to" \
+    "cd $W && T3CODE_THREAD_ID=mcp:run-1 exec /home/node/bin/codex -c 'gh issue comment 1 -R someone/else --body x; r=\$?; exit \$r'"
+done
+as_human
 
 echo "## PreToolUse の hook（/opt/agent-cloud/hooks/guard.sh に入力の JSON を流す）"
 hookjson() { printf '{"session_id":"s","cwd":"%s","transcript_path":"/x","tool_name":"%s","tool_input":%s}' "$W" "$1" "$2"; }

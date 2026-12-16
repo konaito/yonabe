@@ -76,7 +76,10 @@ COPY hooks/ /opt/agent-cloud/hooks/
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 # Codex の管理者の hook。t3 の MCP の道具での PR のマージを止める（docs/09）
 COPY codex-requirements.toml /etc/codex/requirements.toml
-RUN chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code /etc/codex \
+# t3 の会話と端末は root の持ち物に書けない（start-t3.sh）。npm i -g は、退避に入らない ~/.npm-global に入れる
+COPY npm-global.sh /etc/profile.d/yonabe-npm-global.sh
+RUN printf 'prefix=/home/node/.npm-global\n' > /usr/local/etc/npmrc \
+  && chmod -R u=rwX,go=rX /opt/agent-cloud /etc/claude-code /etc/codex && chmod 644 /etc/profile.d/yonabe-npm-global.sh \
   && chmod 755 /usr/local/bin/agent-cloud-entrypoint /usr/local/bin/gh /usr/local/bin/git /usr/local/bin/t3 /usr/local/bin/yonabe-env /usr/local/bin/yonabe-project /opt/agent-cloud/*.sh \
     /opt/agent-cloud/hooks/guard.sh /opt/agent-cloud/hooks/pre-push /opt/agent-cloud/hooks/pre-commit /opt/agent-cloud/hooks/_chain \
   && for h in applypatch-msg pre-applypatch post-applypatch prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-merge-commit post-rewrite; do \

@@ -193,7 +193,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | `CLAUDE_CODE_OAUTH_SCOPES`に`user:mcp_servers`を足した`claude mcp list` | コネクタの一覧を取りに行き、403で終わった |
 | 預けていない別のトークンで`/v1/mcp_servers` | Workerは断らず、Anthropicが401を返した |
 
-コンテナの中で、利用者を分けて値を守る作りは採らなかった。Voidのコンテナは`scheduling_policy: "durable_object"`で動き、この方式では全プロセスがrootと同じcapabilityを持つ。[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)のexecの`user`の注意に、"File permissions do not stop the process"とある。手元のDockerはcapabilityを落とすので、手元の試験だけが通ってしまう。
+コンテナの中で、利用者を分けて値を守る作りは採らなかった。Voidのコンテナは`scheduling_policy: "durable_object"`で動き、この方式では、execで動かすどのプロセスもrootと同じcapabilityを持つ。[Durable Object Container](https://developers.cloudflare.com/containers/api/durable-object-container/)のexecの`user`の注意に、"File permissions do not stop the process"とある。手元のDockerはcapabilityを落とすので、手元の試験だけが通ってしまう。その後、t3とその子からはcapabilityを外した（「T3 Codeからcapabilityを外す」の節）。Workerのexecは、いまも持ったまま動く。
 
 確かめたことは次のとおりである（手元のviteとDocker、2026-12-16）。
 
@@ -370,9 +370,34 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 
 本番の退避は復号して調べていない。退避の検索は、上の手元のものだけである。
 
+## T3 Codeからcapabilityを外す
+
+Refs #24。Cloudflareは、`node`で動かすexecにも、`CAP_SYS_ADMIN`や`CAP_DAC_OVERRIDE`など20個のcapabilityを持たせる。`container/start-t3.sh`は、`setpriv --inh-caps=-all --ambient-caps=-all --no-new-privs`を通してt3を起こす。t3の子の会話と端末も、capabilityを持たない。
+
+boundingは空にしない。boundingだけを空にした形では、setuidのファイルからuid 0になり、rootの持ち物に書けた。`--no-new-privs`を付けると書けなかった。capabilityの無いプロセスはboundingを変えられないので、空にする形では手元のDockerでt3が起きない。
+
+本番と同じcapabilityを付けた手元のコンテナで、前と後を比べた（`scripts/prod-shape.sh`）。
+
+| 会話と端末からの操作 | 直す前 | 直した後 |
+| --- | --- | --- |
+| rootの持ち物のhookと設定（`/opt/agent-cloud`、`/etc/claude-code`、`/etc/codex`）を直に書き換える | できた | できない |
+| uid 0になる | できた | できない |
+| Workerが流すexecの環境変数を読む | できた | できない |
+| CodexのAutoのサンドボックス | 起動しない | 起動する（docs/09） |
+| `npm install -g` | `/usr/local`に入った | `~/.npm-global`に入る |
+| t3の設定の「Update」でClaude Codeの版を上げる | 上がった | できない |
+| `apt-get install` | uid 0になれば通った | できない |
+| 1024より小さいポートで待つ | できた | できない |
+
+- `npm install -g`の入れ先は、`/usr/local/etc/npmrc`で決める。`~/.npm-global/bin`は、PATHの`/usr/local/bin`と`/usr/bin`より後ろに入るので、同じ名前の道具を入れても、`gh`と`git`のラッパー、`claude`、`codex`、`agy`が先に見つかる。前と同じく、止めると消える
+- t3の「Update」は`npm install --global --prefix /usr/local`を流すので、`npmrc`の入れ先を使わない。rootの持ち物を書き換えられず、`Provider update failed`と出る。`/usr/local`は退避に入らないので、直す前に上げた版も、止めると元に戻る。Claude Codeの版は`container/Dockerfile`で上げる。Codexもnpmで入れてあるので、同じく通らない見込みである。t3の中身を読んだだけで、Codexでは流していない
+- Workerのexecが作るファイルは、どちらの形でも`node`の持ち物になる。保存、復元、停止、起こし直しは通った（`scripts/state-roundtrip.sh`）
+
+残る道がある。Workerのexecはcapabilityを持ったまま動き、会話から書き換えられるファイルを読む。そのため、会話の側から、execを通してrootの持ち物を書き換えられる。手元で1回通った。execの側からも、要らないcapabilityを外す予定である（#29）。
+
 ## 残っている危険
 
-- 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。本番では全プロセスがrootと同じcapabilityを持ち、目印も秘密ではないためである。なので、runのスレッドでも、預けた全部のトークンが届く範囲を使える。Workerが断るのはrepoの設定の変更だけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
+- 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。どの会話も同じ利用者で動き、目印も秘密ではないためである。なので、runのスレッドでも、預けた全部のトークンが届く範囲を使える。Workerが断るのはrepoの設定の変更だけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
 - runを1件ずつ別のコンテナで動かせるようになれば、propsにコンテナのIDを入れ、そのrunのrepoのトークンだけを使わせられる
 - Claudeの値も、許した4つの道ではコンテナのどのコマンドからも使える。推論を呼んで利用枠や料金を使うことと、organizationがClaude Codeに配る設定を読むことはできる
 - `/v1/messages`の本文には、Filesのファイル、コードを実行するコンテナ、会話のスレッドのIDを書ける。同じworkspaceのIDを知っていれば、その中身を推論に使えるおそれがある。一覧を取る道は断っているが、本文は調べていない。確かめてもいない

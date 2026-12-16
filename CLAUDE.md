@@ -36,6 +36,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## コンテナと上限
 
 - `getSandbox`を呼ぶのは`lib/container.ts`だけにする。省いた設定が既定値で上書きされるため
+- 本番では、`node`のexecもrootと同じcapabilityを持つ。t3とその子からは`container/start-t3.sh`が外す（docs/03）。手元のDockerはどのexecにも持たせないので、権限が関わる変更は、`scripts/prod-shape.sh`で本番の形を作って試す
 - repoを開くのはDurable Objectだけで、画面からは`openRepo`（repoJob）、APIのrunからはalarmの中の`deliver`、No projectの会話からはalarmの中の`advanceLink`が開く。どれもalarmの中で順に動き、同時にcloneしない
 - 止める条件（15分、6時間、月40時間、1台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す
 - alarm、タイマー、再試行、ループ、SQLを足すか変えたら、`CONTRIBUTING.ja.md`の「課金が止まらなくなる書き方」を確かめる

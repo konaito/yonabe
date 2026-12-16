@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude の鍵と GitHub のトークンの値が、コンテナの中のどこからも読めないことを確かめる。
 # 手元の vite（DEV_NO_AUTH=1）に画面と同じ API で値を保存し、コンテナを起こし、中を root で探す。
-# 本番では、どの利用者のプロセスも root と同じ capability を持つ（Cloudflare の durable_object の方式）。
+# 本番では、Worker の exec はどれも root と同じ capability を持つ（Cloudflare の durable_object の方式）。会話の側からは外してあるが、回り道が残る（docs/03）。
 # なので node で読めないことではなく、root でも見つからないことを合格にする。
 #
 #   AC_URL=http://localhost:5325 scripts/secret-reach-check.sh
