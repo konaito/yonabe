@@ -53,6 +53,8 @@ import {
   type StopReason,
   type Usage,
 } from "../lib/limits";
+import { McpRegistry } from "../lib/mcp-registry";
+import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
 import { redact } from "../lib/redact";
 import {
@@ -320,6 +322,57 @@ class WorkspaceObject extends DurableObject<Env> {
       await container.applyGitHub({ default: main?.owner ?? null, tokens });
     });
     this.githubQueue = run.catch(() => {});
+    return run;
+  }
+
+  // ---- 外部の MCP。登録と記録は lib/mcp-registry.ts、中継は lib/mcp-gateway.ts
+
+  private readonly mcp = new McpRegistry(this.ctx.storage, this.env.AGENT_CLOUD_SECRET, async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => r.id));
+
+  listMcp() {
+    return this.mcp.view();
+  }
+  async setMcp(s: Parameters<McpRegistry["set"]>[0]) {
+    const r = await this.mcp.set(s);
+    if (r.ok) {
+      await this.note("mcp-saved", { name: s.name });
+      if (r.added) await this.mcpChanged();
+    }
+    return r;
+  }
+  async updateMcp(name: string, p: Parameters<McpRegistry["update"]>[1]) {
+    const r = await this.mcp.update(name, p);
+    if (r.ok) await this.note("mcp-scoped", { name, runs: r.server.runs, tools: r.server.tools.filter((t) => t.allowed).length });
+    return r;
+  }
+  async deleteMcp(name: string): Promise<boolean> {
+    if (!(await this.mcp.remove(name))) return false;
+    await this.note("mcp-deleted", { name });
+    await this.mcpChanged();
+    return true;
+  }
+  /** コンテナからの要求の中継（lib/mcp-gateway.ts）だけが呼ぶ */
+  mcpOpen(name: string, tool: string | null) {
+    return this.mcp.mcpOpen(name, tool);
+  }
+  mcpDone(call: string, outcome: McpCall["outcome"], bytes: number) {
+    return this.mcp.mcpDone(call, outcome, bytes);
+  }
+  private async mcpChanged() {
+    await this.kv.put("mcpRev", crypto.randomUUID());
+    if ((await this.session())?.phase === "running") await this.applyMcp();
+  }
+  private mcpQueue: Promise<unknown> = Promise.resolve();
+  /** 失敗してもコンテナは止めない。消したサーバは中継が断るので、古い設定が残っても上流には届かない */
+  private applyMcp(): Promise<void> {
+    const run = this.mcpQueue.then(async () => {
+      try {
+        await container.applyMcp(await this.mcp.names());
+      } catch (e) {
+        await this.note("mcp-apply-failed", { error: message(e) });
+      }
+    });
+    this.mcpQueue = run;
     return run;
   }
 
@@ -1465,6 +1518,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.patch({ tries: s.tries + 1 });
     let keySavedAt: number | undefined;
     let githubRev: string | undefined;
+    let mcpRev: string | undefined;
     let envRev: number | undefined;
     try {
       if (await container.running()) await container.destroy();
@@ -1478,6 +1532,8 @@ class WorkspaceObject extends DurableObject<Env> {
       // トークンは /tmp にだけ置くので、起こすたびに渡し直す
       githubRev = await this.kv.get<string>("githubRev");
       await this.applyGitHub();
+      mcpRev = await this.kv.get<string>("mcpRev");
+      await this.applyMcp();
       // repo の環境変数も /tmp にだけ置く。書けなくても起動は止めない
       envRev = await this.kv.get<number>("envRev");
       await this.writeAllEnv();
@@ -1500,6 +1556,7 @@ class WorkspaceObject extends DurableObject<Env> {
     // 起動の途中で鍵を変えたときは、古い鍵のまま動かさない
     if ((await this.kv.get<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");
     if ((await this.kv.get<string>("githubRev")) !== githubRev) await this.githubChanged();
+    if ((await this.kv.get<string>("mcpRev")) !== mcpRev) await this.applyMcp();
     if ((await this.kv.get<number>("envRev")) !== envRev) await this.writeAllEnv();
     // 起動を待っていた run があれば、1分待たずに始める（起動ごとに1回だけ）
     this.startedRun = true;

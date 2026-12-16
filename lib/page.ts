@@ -58,6 +58,11 @@ details[open] summary { margin: 0 0 16px; }
 .field { display: grid; gap: 4px; font-size: 14px; }
 .field input { min-width: 0; }
 .field small { font-size: 14px; }
+#mcp-list li { display: block; }
+#mcp-list .row { margin: 8px 0 0; }
+#mcp-tools { margin: 0 0 16px; }
+#mcp-tools ul { max-height: 384px; overflow-y: auto; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; }
+#mcp-tools li:last-child { border-bottom: 0; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -109,6 +114,33 @@ details[open] summary { margin: 0 0 16px; }
     <button type="submit">${h("save")}</button>
   </form>
   <p class="error" id="gh-error" role="alert" hidden></p>
+</section>
+<section id="mcp-section" data-count="0">
+  <h2>${h("mcp_title")}</h2>
+  <p class="sub">${h("mcp_note")}</p>
+  <p class="sub">${h("mcp_write_note")}</p>
+  <ul id="mcp-list" hidden></ul>
+  <form id="mcp-tools" autocomplete="off" hidden>
+    <p id="mcp-tools-title"></p>
+    <ul id="mcp-tools-list"></ul>
+    <p><label class="check"><input type="checkbox" id="mcp-runs"><span>${h("mcp_runs")}</span></label></p>
+    <div class="row">
+      <button type="submit" class="primary">${h("save")}</button>
+      <button type="button" id="mcp-tools-cancel">${h("token_cancel")}</button>
+    </div>
+  </form>
+  <form class="row" id="mcp-form" autocomplete="off">
+    <input id="mcp-name" aria-label="${h("mcp_name")}" placeholder="${h("mcp_name_hint")}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <input id="mcp-url" type="url" aria-label="${h("mcp_url")}" placeholder="https://api.githubcopilot.com/mcp/" autocomplete="off" spellcheck="false" required>
+    <input id="mcp-token" type="password" aria-label="${h("mcp_token")}" placeholder="${h("mcp_token")}" autocomplete="off" spellcheck="false" required>
+    <button type="submit" id="mcp-add">${h("mcp_add")}</button>
+  </form>
+  <p class="sub" id="mcp-state" role="status"></p>
+  <p class="error" id="mcp-error" role="alert" hidden></p>
+  <details id="mcp-calls">
+    <summary>${h("mcp_calls")}</summary>
+    <ul id="mcp-calls-list"></ul>
+  </details>
 </section>
 <section id="repo-section" hidden>
   <h2>${h("repo_title")}</h2>
@@ -408,6 +440,87 @@ async function loadTokens() {
     return li;
   }));
 }
+let mcpEditing = null;
+async function loadMcp() {
+  const r = await api("mcp", { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) { fail("mcp-error", t("mcp_failed")); return; }
+  const { servers, calls } = await r.json();
+  $("mcp-section").dataset.count = String(servers.length);
+  show("mcp-list", servers.length > 0);
+  $("mcp-list").replaceChildren(...servers.map((s) => {
+    const li = document.createElement("li");
+    li.dataset.server = s.name;
+    li.dataset.runs = String(s.runs);
+    const allowed = s.tools.filter((x) => x.allowed).length;
+    li.dataset.allowed = String(allowed);
+    const title = document.createElement("strong");
+    title.textContent = s.name;
+    const url = document.createElement("div");
+    url.className = "sub";
+    url.textContent = s.url;
+    const meta = document.createElement("div");
+    meta.className = "sub";
+    meta.textContent = t("mcp_item", { allowed, total: s.tools.length, time: time(s.savedAt) }) + (s.runs ? t("mcp_item_runs") : "");
+    const row = document.createElement("div");
+    row.className = "row";
+    const edit = document.createElement("button");
+    edit.type = "button"; edit.dataset.action = "tools"; edit.textContent = t("mcp_tools"); edit.setAttribute("aria-label", t("mcp_tools_label", { name: s.name }));
+    edit.onclick = () => editMcp(s);
+    const del = document.createElement("button");
+    del.type = "button"; del.dataset.action = "delete"; del.textContent = t("delete"); del.setAttribute("aria-label", t("mcp_delete_label", { name: s.name }));
+    del.onclick = async () => { del.disabled = true; await act("mcp", json("DELETE", { name: s.name }), "mcp-error"); closeMcp(); loadMcp(); };
+    row.append(edit, del);
+    li.append(title, url, meta, row);
+    return li;
+  }));
+  $("mcp-calls-list").replaceChildren(...(calls.length ? calls : [null]).map((k) => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    if (k) li.dataset.outcome = k.outcome;
+    text.textContent = k ? t("mcp_call", { time: time(k.at), server: k.server, tool: k.tool, outcome: t("outcome_" + k.outcome) }) + (k.bytes ? t("mcp_call_size", { bytes: k.bytes }) : "") + (k.runs.length ? t("mcp_call_runs", { runs: k.runs.join(" ") }) : "") : t("mcp_call_none");
+    li.append(text);
+    return li;
+  }));
+}
+function editMcp(s) {
+  mcpEditing = s.name;
+  $("mcp-tools-title").textContent = t("mcp_tools_label", { name: s.name });
+  $("mcp-tools-list").replaceChildren(...s.tools.map((x) => {
+    const li = document.createElement("li");
+    const label = document.createElement("label");
+    label.className = "check";
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.value = x.name; box.checked = x.allowed;
+    const name = document.createElement("span");
+    name.textContent = x.name;
+    label.append(box, name);
+    if (!x.readOnly) { const w = document.createElement("small"); w.className = "warn"; w.textContent = t("mcp_writes"); label.append(w); }
+    li.append(label);
+    return li;
+  }));
+  $("mcp-runs").checked = s.runs;
+  show("mcp-tools", true);
+  $("mcp-tools").scrollIntoView({ block: "nearest" });
+}
+const closeMcp = () => { mcpEditing = null; show("mcp-tools", false); };
+$("mcp-tools-cancel").onclick = closeMcp;
+$("mcp-tools").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!mcpEditing) return;
+  const tools = [...$("mcp-tools-list").querySelectorAll("input:checked")].map((x) => x.value);
+  if (await act("mcp", json("PATCH", { name: mcpEditing, tools, runs: $("mcp-runs").checked }), "mcp-error")) { closeMcp(); loadMcp(); }
+};
+$("mcp-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const token = $("mcp-token").value;
+  $("mcp-token").value = "";
+  $("mcp-add").disabled = true;
+  $("mcp-state").textContent = t("mcp_adding");
+  if (await act("mcp", json("PUT", { name: $("mcp-name").value, url: $("mcp-url").value, token }), "mcp-error")) { $("mcp-name").value = ""; $("mcp-url").value = ""; closeMcp(); await loadMcp(); }
+  $("mcp-state").textContent = "";
+  $("mcp-add").disabled = false;
+};
+$("mcp-calls").ontoggle = () => { if ($("mcp-calls").open) loadMcp(); };
 let editing = null;
 $("token-edit-cancel").onclick = () => { editing = null; show("token-edit", false); };
 $("token-edit").onsubmit = async (e) => {
@@ -569,6 +682,7 @@ $("history-form").onsubmit = (e) => { e.preventDefault(); loadHistory(); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadHistory(); });
 loadHistory();
 loadTokens();
+loadMcp();
 loadModel();
 loadSettings();
 refresh();

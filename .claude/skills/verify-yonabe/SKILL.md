@@ -48,7 +48,7 @@ bun run check       # 未ログインが全部断られる
 
 | 命令 | すること |
 | --- | --- |
-| `scripts/cloud.sh start` / `stop` | 「起動して開く」「保存して止める」を押して待つ |
+| `scripts/cloud.sh start [待つ秒]` / `stop` | 「起動して開く」「保存して止める」を押して待つ。`start` の FAIL の読み方は `features/lifecycle.md` |
 | `scripts/cloud.sh project` | 起動した直後の t3 に `~/work/demo` を足す。復元した後は要らない |
 | `scripts/cloud.sh new [worktree]` | 新しいスレッドの下書きを開く。プロジェクトは `AC_PROJECT` で選ぶ（既定は demo） |
 | `scripts/cloud.sh claude` / `github [owner]` | 標準入力の値を画面の欄から保存する。`key` は API キー |
@@ -58,6 +58,9 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh status` / `metrics` | 状態、ターンの数、メモリの JSON |
 | `scripts/runs.sh post <owner/repo> <issue>` / `wait <id>` / `cancel <id>` / `raw` | `POST /api/runs` を外から叩く。トークンはファイルで渡す（`features/runs-api.md`） |
 | `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |
+| `scripts/mcp-gateway-check.sh` | 手元だけ。外部の MCP の中継を、登録から消すまで通しで見る（`features/mcp-gateway.md`） |
+| `scripts/cloud.sh mcp` / `mcp-add <名前> <URL>` / `mcp-delete <名前>` | 外部の MCP のサーバと呼び出しの記録の JSON、登録（トークンは標準入力）、削除。本番でも使う |
+| `scripts/cloud.sh term <台本> <png> [引数...]` | t3 のスレッドの端末で台本を流して撮る。本番のコンテナの中を見るときに使う（例 `scripts/mcp-gateway-inside.sh`） |
 | `scripts/cloud.sh env` / `env-set <owner/repo> <名前>` / `env-enter …` / `env-delete …` | repo の環境変数の一覧、保存（値は標準入力）、足りない行から保存、削除（`features/repo-env.md`） |
 | `scripts/cloud.sh history [語]` / `open-session <threadId>` | 履歴の一覧の JSON。一覧の行を押して t3 のそのスレッドに移る（`features/history.md`） |
 | `scripts/measure-prod.sh starts 5` など | 速さの計測。1試行1行の JSON |

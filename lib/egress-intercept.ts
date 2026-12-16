@@ -5,6 +5,7 @@
 // 包めていないと CA が無いので、起動の途中の trustEgressCa が失敗して止まる（test/egress.test.ts も形を見る）
 import { VoidPlatformSandbox } from "void/sandbox";
 import { EGRESS_HOSTS } from "./egress";
+import { MCP_GATEWAY_HOST } from "./mcp-servers";
 
 export const EGRESS_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 /** Worker の入口が中継の要求を見分ける印。外から来た要求には props が無い */
@@ -23,7 +24,7 @@ if (!proto.__yonabeEgress) {
     const container = this.ctx.container;
     if (!container) throw new Error("Sandbox container binding is missing");
     const handler = this.ctx.exports.default({ props: { [EGRESS_PROP]: 1 } });
-    for (const host of EGRESS_HOSTS) await container.interceptOutboundHttps(host, handler);
+    for (const host of [...EGRESS_HOSTS, MCP_GATEWAY_HOST]) await container.interceptOutboundHttps(host, handler);
   };
   proto.__yonabeEgress = true;
 }

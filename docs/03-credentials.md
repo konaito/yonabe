@@ -15,6 +15,8 @@ Yonabeは、使う人が自分のCloudflareに入れて1人で使う。ここで
 | `gh auth token`の値 | `gho_…` | ファイル。classicと同じ扱い |
 | repoごとの環境変数 | 決まりなし | ファイル。値そのものを置く（「repoごとの環境変数」） |
 
+外部のMCPのサーバのトークンも、画面から預かる。扱いは[docs/07](07-mcp-gateway.md)にある。
+
 どれもAES-GCMで暗号化してDurable Objectに置く。鍵の元はVoidのsecret（`AGENT_CLOUD_SECRET`）で、用途ごとに別の鍵を導く。画面とAPIが返すのは、種類、保存した時刻、GitHubのownerと持ち主の名前だけである。
 
 ## Claude
@@ -138,6 +140,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 コンテナからGitHubとAnthropicへ出るHTTPSは、Cloudflare Containersのoutbound intercept（[Handle outbound traffic](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)の「Securely inject credentials」）でWorkerが受ける。Workerは、要求に付いた目印を本物の値に替えて送り直す。
 
 - 受けるホストは`github.com`、`api.github.com`、`uploads.github.com`、`api.anthropic.com`の4つである（`lib/egress.ts`の`EGRESS_HOSTS`）
+- 外部のMCPのために、架空のホスト`mcp-gateway.internal`も同じ仕組みで受ける。目印は使わず、別の中継（`lib/mcp-gateway.ts`）に回す（[docs/07](07-mcp-gateway.md)）
 - コンテナに置く目印は次のとおりである。秘密ではない
   - GitHub: `yonabe-github-placeholder-<owner>`。ownerを決めないものは`_any`
   - Claude: 種類に合わせて`sk-ant-api03-yonabe-placeholder-…`か`sk-ant-oat01-yonabe-placeholder-…`

@@ -11,6 +11,7 @@
 | 無人での完走と自動停止 | [idle-stop.md](idle-stop.md) | 閉じている間にターンが終わり、15分後に `running` が 0 |
 | issue の番号から PR を出す API | [runs-api.md](runs-api.md) | 止まった状態から POST して、Closes #N の PR が run のブランチにできる |
 | MCP から run を使う | [mcp.md](mcp.md) | `discover` と `call list_runs` が終了コード0。値なしは 401 |
+| 外部の MCP の中継 | [mcp-gateway.md](mcp-gateway.md) | `scripts/mcp-gateway-check.sh` が PASS。claude が許した道具を呼べ、許していない道具は断られ、上流のトークンがコンテナに無い。本番は同じファイルの「本番」の表 |
 | 履歴と PR への続き | [history.md](history.md) | 止めた後に一覧から開いて頼むと、同じ PR にコミットが増える |
 | repo ごとの環境変数 | [repo-env.md](repo-env.md) | `scripts/repo-env-check.sh` が全部 ok。needs-env で終えた run が、画面で値を保存した後に同じスレッドで続いて PR を出す |
 | 導入と消し方 | [install.md](install.md) | 導入前と消した後の一覧に、試験の名前も自分のイメージも残らない |

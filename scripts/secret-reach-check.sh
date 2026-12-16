@@ -58,24 +58,11 @@ C="$(docker ps --format '{{.Names}}' | grep -E "^workerd-[0-9a-f]+-${NAME}-[A-Za
 [ -n "$C" ] || { echo "コンテナが見つからない（名前に ${NAME} を含むもの）" >&2; exit 2; }
 echo "コンテナ: $C"
 
-# 値は標準入力で渡し、コマンド行に出さない。見つかった場所の名前だけを返す
-SCAN='set -u
-IFS= read -r v
-for p in /proc/[0-9]*; do
-  [ "$p" = "/proc/$$" ] && continue
-  for f in environ cmdline; do
-    if tr "\0" "\n" < "$p/$f" 2>/dev/null | grep -qF -- "$v"; then
-      echo "$p/$f ($(tr "\0" " " < "$p/cmdline" 2>/dev/null | cut -c1-80))"
-    fi
-  done
-done
-grep -rlsF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -- "$v" / 2>/dev/null || true'
-
 MARK="$(mktemp)"
 bad=0
 check() { # <名前> <値>
   local hits
-  hits="$(printf '%s\n' "$2" | docker exec -i -u 0 "$C" sh -c "$SCAN" | grep -v '^$' || true)"
+  hits="$(printf '%s\n' "$2" | scripts/container-scan.sh "$C")"
   if [ -z "$hits" ]; then
     echo "ok: $1 はコンテナのどこにも無い"
   else

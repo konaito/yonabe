@@ -16,7 +16,8 @@
 #   github [owner]          標準入力の GitHub のトークンを画面の入力欄から保存する（owner を省くと空のまま）
 #   github-default <owner>  既定のトークンを選び直す。github-delete <owner> は消す。owner の無いものは * で指す
 #   repo <owner/repo>       「repo を開く」から開き、t3 の画面に移るまで待つ
-#   start                   「起動して開く」を押し、t3 の画面が出るまでの秒数を出す
+#   start [待つ秒]          「起動して開く」を押し、t3 の画面が出るまでの秒数を出す。待つのは既定で300秒まで
+#                           失敗にするのは、起動の途中で止まったとき、AC_START_GRACE（既定30）秒たっても起動が始まらないとき、待つ秒を過ぎたとき
 #   stop                    「保存して止める」を押し、止まるまで待つ
 #   wait <phase> [秒]       その状態になるまで待つ
 #   project [パス]          t3 の画面でプロジェクトを足す（既定は ~/work/demo）
@@ -27,6 +28,10 @@
 #   env-set <owner/repo> <名前>      標準入力の値を「repo の環境変数」の欄から保存する（値は出さない）
 #   env-enter <owner/repo> <名前>    「足りない」の行の「値を入れる」を押し、欄が埋まったのを見てから、標準入力の値を保存する
 #   env-delete <owner/repo> <名前>   保存した変数を消す
+#   mcp                     外部の MCP のサーバと、呼び出しの記録の JSON。開いている画面は変えない
+#   mcp-add <名前> <URL>    標準入力の上流のトークンで「MCP のサーバ」に足し、道具の数を出す。値が API の応答かページに出ていれば失敗にする
+#   mcp-delete <名前>       足したサーバを消す
+#   term <台本> <png> [引数...]  t3 のスレッドの端末で台本を流し、AC_TERM_WAIT（既定8）秒待って撮る。端末が閉じていれば開く。値の入った台本と引数は渡さない
 #   shot <ファイル>         スクリーンショット
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"
@@ -45,6 +50,7 @@ js() { printf '%s' "$1" | ab eval --stdin; }
 # ブラウザの中から API を呼び、本文の JSON を出す
 api() { js "fetch('/yonabe/api/$1',{method:'${2:-GET}',cache:'no-store'}).then(r=>r.text())" | jq -r . ; }
 phase() { api status | jq -r .phase; }
+why() { local e; e=$(ab get text '#error' 2>/dev/null || true); [ -n "$e" ] || e=$(api status 2>/dev/null | jq -r '.lastError // empty' || true); echo "${e:-理由は出ていない}"; }
 on_panel() { case "$(ab get url)" in "$URL"/yonabe*) ;; *) ab open "$URL/yonabe" >/dev/null; ab wait 'main:not([data-phase=loading])' >/dev/null ;; esac; }
 wait_phase() {
   local i p=""
@@ -109,15 +115,25 @@ case "$cmd" in
     for _ in $(seq 20); do [ "$(api status | jq '.key == null')" = true ] && { echo deleted; exit 0; }; sleep 1; done; die "消せない" ;;
   start)
     on_panel; ab wait '#start:not([hidden])' >/dev/null
-    T=$(now); ab click '#start' >/dev/null
-    for _ in $(seq 400); do
+    limit="${1:-300}"; grace="${AC_START_GRACE:-30}"; left=0; r=""; said=""
+    T=$(now); ab click '#start' >/dev/null; SECONDS=0
+    while [ "$SECONDS" -lt "$limit" ]; do
       # t3 の画面が描かれた印: 自分の画面でなく、ボタンが1つ以上ある
       r=$(js "location.pathname.startsWith('/yonabe') ? document.querySelector('main')?.dataset.phase : (document.querySelectorAll('button').length>0 ? 'open' : 'loading')" 2>/dev/null | jq -r . || true)
-      [ "$r" = open ] && break
-      [ "$r" = stopped ] && [ "$(phase)" = stopped ] && die "起動しない: $(api status | jq -r .lastError)"
+      case "$r" in
+        open) break ;;
+        starting | running | stopping) left=1 ;;
+        # 押した直後は、画面も API も stopped のまま。本番でこれを失敗と読み、起動しているのに FAIL を出した（2026-12-16）
+        stopped) if [ "$(phase 2>/dev/null || true)" = stopped ]; then
+            [ "$left" = 0 ] || die "起動の途中で止まった: $(why)"
+            # 断られた理由の文は、画面の次の読み直し（10秒ごと）で消える
+            e=$(ab get text '#error' 2>/dev/null || true); case "$said" in *"$e"*) ;; *) said="$said${said:+ / }$e" ;; esac
+            [ "$SECONDS" -lt "$grace" ] || die "押してから${grace}秒たっても起動が始まらない: ${said:-$(why)}"
+          fi ;;
+      esac
       sleep 0.3
     done
-    [ "$r" = open ] || die "画面が開かない"
+    [ "$r" = open ] || die "${limit}秒待っても t3 の画面が出ない（いまは $(phase 2>/dev/null || true)）: $(why)"
     S=$(since "$T")
     api status | jq -c --argjson s "$S" '{openSeconds:$s, marks}' ;;
   stop) on_panel; ab wait '#stop:not([hidden])' >/dev/null; T=$(now); ab click '#stop' >/dev/null; wait_phase stopped 300; echo "stopped in $(since "$T")s"; api status | jq -c '{reason,backup,lastError}' ;;
@@ -200,6 +216,38 @@ case "$cmd" in
     appears "$sel" 20 || die "一覧に $1 の $2 が無い"
     ab click "$sel button[data-action=delete]" >/dev/null
     for _ in $(seq 20); do exists "$sel" || { echo deleted; exit 0; }; sleep 1; done; die "消えない" ;;
+  mcp) api mcp | jq . ;;
+  mcp-add)
+    on_panel; value=$(jq -Rs 'rtrimstr("\n")'); [ "$value" != '""' ] || die "標準入力にトークンが無い"
+    saved() { api mcp | jq --arg n "$1" '[.servers[]|select(.name==$n)|.savedAt][0] // 0'; }
+    before=$(saved "$1")
+    printf 'document.getElementById("mcp-name").value=%s; document.getElementById("mcp-url").value=%s; document.getElementById("mcp-token").value=%s; document.getElementById("mcp-form").requestSubmit(); 1' \
+      "$(printf %s "$1" | jq -Rs .)" "$(printf %s "$2" | jq -Rs .)" "$value" | ab eval --stdin >/dev/null
+    for _ in $(seq 30); do
+      if [ "$(saved "$1")" != "$before" ]; then
+        shown="$(api mcp)$(js 'document.documentElement.outerHTML+[...document.querySelectorAll("input")].map(x=>x.value).join(" ")')"
+        grep -qFf <(jq -r . <<<"$value") <<<"$shown" && die "トークンが API の応答かページに出ている"
+        api mcp | jq -c --arg n "$1" '.servers[]|select(.name==$n)|{name,url,runs,tools:(.tools|length),allowed:([.tools[]|select(.allowed)]|length),onlyReadOnlyAllowed:([.tools[]|select(.allowed)]==[.tools[]|select(.readOnly)])}'; exit 0
+      fi
+      exists '#mcp-error:not([hidden])' && die "$(ab get text '#mcp-error')"; sleep 1
+    done; die "保存できない" ;;
+  mcp-delete)
+    on_panel; sel="#mcp-list li[data-server=\"$1\"]"
+    appears "$sel" 20 || die "一覧に $1 が無い"
+    ab click "$sel button[data-action=delete]" >/dev/null
+    for _ in $(seq 20); do exists "$sel" || { echo deleted; exit 0; }; sleep 1; done; die "消えない: $(ab get text '#mcp-error')" ;;
+  term)
+    case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+    script="$1"; png="$2"; shift 2; input='textarea.t3-ghostty-input'
+    ab set viewport 1500 900 >/dev/null
+    if ! exists "$input"; then
+      try 10 role button click --name "Toggle terminal drawer" || die "端末のボタンが無い。スレッドか下書きを開いてから流す"
+      appears "$input" 20 || die "端末が開かない"; sleep 4
+    fi
+    [ "$(js "(()=>{const t=[...document.querySelectorAll('$input')].pop();t.focus();return document.activeElement===t})()" | jq -r .)" = true ] || die "端末に入力できない"
+    ab keyboard inserttext "clear; f=\$(mktemp); echo $(base64 < "$script" | tr -d '\n') | base64 -d > \$f; clear; sh \$f$([ $# = 0 ] || printf ' %q' "$@"); rm -f \$f" >/dev/null
+    ab press Enter >/dev/null; sleep "${AC_TERM_WAIT:-8}"
+    ab screenshot "$png" >/dev/null; echo "$png" ;;
   shot) ab screenshot "$1" >/dev/null; echo "$1" ;;
   *) die "知らない命令: $cmd" ;;
 esac

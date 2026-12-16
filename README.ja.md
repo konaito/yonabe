@@ -17,6 +17,7 @@ English: [README.md](README.md)
 - [過去のセッション](#過去のセッション)を一覧し、開き直せます。一覧はコンテナが止まっていても見られます
 - 手元のClaude Codeなどから、[MCPで頼めます](#claudeからmcpで使う)
 - [repoごとの環境変数](#repoごとの環境変数)を保存できます。足りない変数で止まったrunは、その値を保存すると続きが動きます
+- 画面で足した[外部のMCPのサーバ](#外部のmcpのサーバ)を、コンテナのClaude Codeが使えます。サーバのトークンはコンテナに入れません
 - 作業場所を暗号化して自分のR2に保存し、次の起動で戻します
 - 自動で止まります。既定では、何も動いていない時間が15分続いたとき、続けて6時間動いたとき、月40時間に届いたときに止まります。[上限は画面から変えられます](#画面から上限を変える)
 - Cloudflare Accessで、決めたメールアドレスの人だけを通します
@@ -153,6 +154,17 @@ bun run setup --domain yonabe.example.com
 - `PATH`、`GITHUB_TOKEN`、`GIT_*`、`ANTHROPIC_*`のように、Yonabe、git、Claude Codeの動きを変える名前は断ります。1つのrepoに50個まで、値は1つ32KiBまでです
 
 詳しくは[docs/03-credentials.md](docs/03-credentials.md)と[docs/04-runs-api.md](docs/04-runs-api.md)にあります。
+
+### 外部のMCPのサーバ
+
+`/yonabe`の画面の「MCP のサーバ」で、コンテナのClaude Codeが使うリモートのMCPのサーバを足せます。名前、`https`のURL、トークンを入れます。GitHubのサーバ（`https://api.githubcopilot.com/mcp/`）で試しました。OAuthのログインが要るサーバには、まだ対応していません。
+
+- トークンはコンテナに入れません。Claude CodeはWorkerに送り、Workerがトークンを付けてサーバを呼びます
+- はじめは、サーバが読むだけと示した道具だけを許します。「道具を選ぶ」で変えられます。Claude Codeはissueなど他人の書いた文も読むので、書く道具は要るものだけを許してください
+- APIのrunが動いている間は、どの会話も「API の run にも許す」を選んだサーバだけを使えます。はじめは1つも選ばれていません
+- 「最近の呼び出し」に、直近100件のサーバ、道具、時刻、結果の大きさが出ます。引数と結果の中身は残しません
+
+サーバを足す前に始めた会話からは使えません。新しい会話を始めてください。詳しくは[docs/07-mcp-gateway.md](docs/07-mcp-gateway.md)にあります。
 
 ### APIでissueを直す
 

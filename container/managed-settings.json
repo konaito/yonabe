@@ -1,5 +1,6 @@
 {
   "cleanupPeriodDays": 3650,
+  "disableClaudeAiConnectors": true,
   "env": {
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "core.hooksPath",

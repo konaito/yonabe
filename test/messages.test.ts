@@ -38,7 +38,8 @@ github_forbidden github_not_found github_owner_invalid github_owner_not_found gi
 github_reviews_failed github_reviews_unreadable github_scope_missing github_status github_token_invalid github_token_missing
 github_token_not_found github_token_not_saved github_unauthorized github_unreachable github_user_unreadable id_invalid
 idempotency_key_invalid internal_error invalid_body issue_closed issue_invalid issue_is_pr issue_not_found issue_or_pr mcp_issue_only model_invalid
-limit_out_of_range limit_out_of_range_integer month_limit new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
+limit_out_of_range limit_out_of_range_integer mcp_server_limit mcp_server_name_invalid mcp_server_no_tools mcp_server_not_found mcp_server_runs_invalid mcp_server_status
+mcp_server_token_invalid mcp_server_token_refused mcp_server_too_many_tools mcp_server_tools_invalid mcp_server_unreachable mcp_server_url_invalid month_limit new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
 queue_full repo_archived repo_busy repo_invalid repo_open_interrupted repo_open_stopped repo_required run_cancelled run_ended run_exists
 run_follow_up_failed run_issue_closed run_needs_input run_no_pr run_no_thread run_not_found run_pr_missing run_start_failed
 run_start_interrupted run_thread_stopped run_timeout run_timeout_unreadable run_without_pr run_without_pr_reply save_failed secret_invalid
@@ -103,6 +104,7 @@ test("script が引く文は表にあり、要る値を全部渡している。�
     reason_: Object.keys(reasons),
     kind_: ["api-key", "setup-token", "fine-grained", "classic", "oauth"],
     state_: STATES,
+    outcome_: ["ok", "error", "refused", "started"],
   };
   for (const [head, names] of Object.entries(families)) {
     expect(used.delete(head)).toBe(true);

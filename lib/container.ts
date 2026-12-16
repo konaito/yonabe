@@ -6,6 +6,7 @@ import { getSandbox } from "void/sandbox";
 import type { ClaudeAuth } from "./claude-auth";
 import { claudePlaceholderEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
+import { managedMcp } from "./mcp-servers";
 import { AppError, msg } from "./messages";
 import { holdingTasks } from "./runs";
 import { T3_MODEL_ARGV, T3_MODEL_SCRIPT, T3_SETTINGS } from "./t3-settings";
@@ -70,6 +71,17 @@ const github = async (args: string[], timeoutMs: number, env?: Record<string, st
 export const applyGitHub = (g: GitHubSetup): Promise<{ tokens: number }> => github(["apply"], 30_000, { AGENT_CLOUD_GITHUB: JSON.stringify(g) });
 /** clone か取り込みをして、t3 のプロジェクトに足す。何度呼んでもよい */
 export const openRepo = (repo: string): Promise<{ path: string; cloned: boolean; added: boolean }> => github(["open", repo], 360_000);
+
+/**
+ * 登録した MCP を、managed settings の drop-in で Claude Code に渡す。歯止めの入った managed-settings.json は書き換えない。
+ * 次に始まる claude から効く。/etc は退避に入らないので、起こすたびに置き直す。登録が無ければ、ファイルを置かない
+ */
+export const applyMcp = (names: string[]) =>
+  run(["sh", "-c", 'd=/etc/claude-code/managed-settings.d; f=$d/50-yonabe-mcp.json; if [ -z "$YONABE_MCP" ]; then rm -f "$f"; exit; fi; mkdir -p "$d" && umask 022 && printf "%s\\n" "$YONABE_MCP" > "$f.tmp" && mv "$f.tmp" "$f"'], {
+    timeoutMs: 30_000,
+    user: "root",
+    env: { YONABE_MCP: names.length ? JSON.stringify(managedMcp(names)) : "" },
+  });
 
 // ---- repo ごとの環境変数
 //

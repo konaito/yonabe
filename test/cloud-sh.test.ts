@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { root } from "./files";
+import type { Step } from "./fixtures/fake-agent-browser";
+
+const FAKE = join(root, "test/fixtures/fake-agent-browser.ts");
+const SLOW = 30_000;
+
+function start(steps: Step[], { seconds, env }: { seconds?: string; env?: Record<string, string> } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "yonabe-cloud-sh-"));
+  const bin = join(dir, "agent-browser");
+  writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+  chmodSync(bin, 0o755);
+  writeFileSync(join(dir, "steps.json"), JSON.stringify(steps));
+  const opts = {
+    cwd: dir,
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir, AC_URL: "http://yonabe.invalid", AC_SESSION: "yonabe-fake", AC_PROFILE: dir, ...env },
+  };
+  const found = Bun.spawnSync(["bash", "-c", "command -v agent-browser"], opts).stdout.toString().trim();
+  if (found !== bin) throw new Error(`偽の agent-browser が先頭に無い: ${found}`);
+  const r = Bun.spawnSync(["bash", join(root, "scripts/cloud.sh"), "start", ...(seconds ? [seconds] : [])], opts);
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), calls: readFileSync(join(dir, "calls.log"), "utf8") };
+}
+
+const stopped: Step = { dom: "stopped", api: "stopped" };
+const starting: Step = { dom: "starting", api: "starting" };
+const opened: Step = { dom: "", api: "running", path: "/" };
+
+test("cloud.sh start は、押した直後の stopped を失敗と読まず、t3 の画面が出るまで待つ", () => {
+  const r = start([stopped, stopped, starting, starting, opened]);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.out.trim().split("\n")).toHaveLength(1);
+  expect(JSON.parse(r.out)).toEqual({ openSeconds: expect.any(Number), marks: { ready: 1 } });
+  expect(r.calls).toContain("click #start");
+}, SLOW);
+
+test("cloud.sh start は、前の失敗の文が残っていても、起動を待つ", () => {
+  const old = { error: "前の起動の失敗", lastError: "前の起動の失敗" };
+  const r = start([{ ...stopped, ...old }, { ...stopped, ...old }, starting, opened]);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+}, SLOW);
+
+test("cloud.sh start は、起動の途中で止まったら、待ち続けずに理由を付けて失敗にする", () => {
+  const r = start([stopped, starting, { dom: "stopping", api: "stopping" }, { ...stopped, error: "起動に失敗", lastError: "起動に失敗" }]);
+  expect(r.code).toBe(1);
+  expect(r.out).toBe("");
+  expect(r.err).toMatch(/^FAIL: .*起動に失敗/);
+}, SLOW);
+
+test("cloud.sh start は、押しても stopped のままなら、画面に一度出て消えた理由も付けて失敗にする", () => {
+  const r = start([stopped, { ...stopped, error: "今月の上限" }, stopped], { env: { AC_START_GRACE: "3" } });
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/^FAIL: .*今月の上限/);
+}, SLOW);
+
+test("cloud.sh start は、上限の秒数を過ぎても starting なら、いまの状態を付けて失敗にする", () => {
+  const r = start([stopped, starting], { seconds: "2" });
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/^FAIL: 2秒.*starting/);
+}, SLOW);
