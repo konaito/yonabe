@@ -31,7 +31,7 @@ test("言語は Accept-Language で一番に望まれているもの。日本語
 
 // 呼ぶ側が読む名前。消す、改名するとここで落ちる。足したときは、この一覧にも足す
 const CODES = `link_not_found link_source_running link_source_stopped link_start_interrupted link_stopped link_target_lost link_target_running t3_archive_failed env_name_invalid env_name_reserved env_repo_too_large env_repo_too_many env_repos_too_many env_value_invalid env_value_too_long run_needs_env about_repo api_token_allow_empty api_token_allow_entry api_token_allow_invalid api_token_allow_too_many api_token_default_outside api_token_limit api_token_no_text api_token_out_of_scope api_token_text_flag_invalid api_token_malformed api_token_missing api_token_name_invalid api_token_not_found api_token_rejected
-api_token_repo_invalid backup_missing backup_restore_failed backup_size_mismatch backup_unreadable backups_broken boot_failed
+api_token_repo_invalid backup_other_container backup_missing backup_restore_failed backup_size_mismatch backup_unreadable backups_broken boot_failed
 boot_interrupted ciphertext_short claude_auth claude_auth_invalid claude_error claude_key_rejected claude_key_unchecked claude_limit
 claude_limit_hold claude_limit_previous claude_unreachable container_lost container_stopping container_unreachable destroy_failed disabled
 github_forbidden github_not_found github_owner_invalid github_owner_not_found github_owner_unreadable github_repo_unreadable
@@ -40,12 +40,12 @@ github_token_not_found github_token_not_saved github_unauthorized github_unreach
 idempotency_key_invalid internal_error invalid_body issue_closed issue_invalid issue_is_pr issue_not_found issue_or_pr mcp_issue_only model_invalid
 limit_out_of_range limit_out_of_range_integer mcp_oauth_client_invalid mcp_oauth_client_refused mcp_oauth_denied mcp_oauth_exchange_refused mcp_oauth_issuer_mismatch mcp_oauth_no_registration mcp_oauth_refused mcp_oauth_registration_refused mcp_oauth_state_invalid
 mcp_oauth_unreachable mcp_oauth_unreadable mcp_oauth_unsupported mcp_oauth_url_refused mcp_server_limit mcp_server_name_invalid mcp_server_no_tools mcp_server_not_found mcp_server_runs_invalid mcp_server_status
-mcp_server_token_invalid mcp_server_token_refused mcp_server_too_many_tools mcp_server_tools_invalid mcp_server_unreachable mcp_server_url_invalid month_limit new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
+mcp_server_token_invalid mcp_server_token_refused mcp_server_too_many_tools mcp_server_tools_invalid mcp_server_unreachable mcp_server_url_invalid month_limit container_limit container_id_invalid environment_conflict new_invalid no_route not_running pr_from_fork pr_invalid pr_not_found pr_nothing_to_fix pr_only_fields pr_session_not_found
 queue_full repo_archived repo_busy repo_invalid repo_open_interrupted repo_open_stopped repo_required run_cancelled run_ended run_exists
 run_follow_up_failed run_issue_closed run_needs_input run_no_pr run_no_thread run_not_found run_pr_missing run_start_failed
 run_start_interrupted run_thread_stopped run_timeout run_timeout_unreadable run_without_pr run_without_pr_reply save_failed secret_invalid
 session_gone session_not_found source_invalid state_invalid stopped stopped_boot_failed stopped_by_user stopped_disabled stopped_idle
-stopped_key_changed stopped_lost stopped_month_limit stopped_session_limit stopping t3_mcp_error t3_mcp_failed t3_mcp_status
+stopped_env_conflict stopped_key_changed stopped_lost stopped_month_limit stopped_session_limit stopping t3_mcp_error t3_mcp_failed t3_mcp_status
 t3_mcp_unauthorized t3_thread_id_missing t3_token_rejected text_invalid thread_id_invalid unknown_field unknown_reason url_invalid`;
 test("API の code は変わらない", () => {
   expect(Object.keys(TABLES.ERRORS).sort()).toEqual(CODES.split(/\s+/).sort());
@@ -99,7 +99,7 @@ test("script が引く文は表にあり、要る値を全部渡している。�
   expect(() => new Function(script.replace(/<\/script>[\s\S]*/, ""))).not.toThrow();
   const keys = Object.keys(scriptText("en"));
   const used = new Set([...script.matchAll(/\bt\(([^()]*?)(?:,\s*\{|\))/g)].flatMap((m) => [...m[1].matchAll(/(?<!=== )"([\w-]+)"/g)].map((x) => x[1])));
-  const reasons: Record<StopReason, true> = { idle: true, "max-session": true, "month-limit": true, disabled: true, user: true, "key-changed": true, lost: true, "boot-failed": true };
+  const reasons: Record<StopReason, true> = { idle: true, "max-session": true, "month-limit": true, disabled: true, user: true, "key-changed": true, lost: true, "boot-failed": true, "env-conflict": true };
   const families: Record<string, string[]> = {
     phase_: ["stopped", "starting", "running", "stopping"],
     reason_: Object.keys(reasons),

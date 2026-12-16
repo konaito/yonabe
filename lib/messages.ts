@@ -147,6 +147,9 @@ const ERRORS = {
   // 起動、停止、repo を開く
   disabled: ["Starting is turned off (disabled in yonabe.config.json)", "起動は止めてあります（yonabe.config.json の disabled）"],
   month_limit: ["This month's container hours have reached the limit ({hours} hours)", "今月のコンテナの時間が上限（{hours}時間）に届いています"],
+  container_limit: ["The limit of {max} running containers is reached. Stop one and try again", "同時に動かせるコンテナの上限（{max}台）まで動いています。どれかを止めてからもう一度押してください"],
+  container_id_invalid: ["The container id is not valid", "コンテナの id の形が違います"],
+  environment_conflict: ["Container {other} already uses the same T3 Code environment id", "同じ T3 Code の environment id を、コンテナ {other} がすでに使っています"],
   not_running: ["Not running", "動いていません"],
   stopping: ["Yonabe is stopping. Try again once it has stopped", "止めているところです。止まってからもう一度押してください"],
   stopped: ["Yonabe is stopped", "Yonabe: 止まっています"],
@@ -160,6 +163,7 @@ const ERRORS = {
   save_failed: ["Could not save before stopping (attempt {tries}): {reason}", "止める前の保存に失敗しました（{tries}回目）: {reason}"],
   destroy_failed: ["Could not remove the container: {reason}", "コンテナを消せませんでした: {reason}"],
   backups_broken: ["No backup can be restored. All of them are damaged", "戻せる退避がありません。どれも壊れていました"],
+  backup_other_container: ["Backup {object} belongs to another container", "退避 {object} は別のコンテナのものです"],
   backup_missing: ["Backup {object} is not in R2", "退避 {object} が R2 にありません"],
   backup_restore_failed: ["Could not restore any backup (tried {count}): {reason}", "退避を戻せませんでした（{count}つ）: {reason}"],
   backup_unreadable: ["Could not read the backup file", "退避のファイルが読めません"],
@@ -251,6 +255,7 @@ const ERRORS = {
   stopped_by_user: ["Stopped from the page", "画面から止めました"],
   stopped_key_changed: ["Stopped because the credentials changed", "認証の情報が変わったので止めました"],
   stopped_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
+  stopped_env_conflict: ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
   stopped_boot_failed: ["The container could not start", "コンテナの起動に失敗しました"],
 
   // repo の環境変数
@@ -457,6 +462,7 @@ const SCRIPT = {
   "reason_key-changed": ["Stopped because the credentials changed", "認証の情報を変えたので止めました"],
   reason_lost: ["The container stopped unexpectedly", "コンテナが途中で止まりました"],
   "reason_boot-failed": ["Could not start", "起動に失敗しました"],
+  "reason_env-conflict": ["Stopped because another container uses the same T3 Code environment id", "同じ T3 Code の environment id を別のコンテナが使っているので止めました"],
   "kind_api-key": ["API key", "API キー"],
   "kind_setup-token": ["Setup token", "setup-token"],
   "kind_fine-grained": ["fine-grained", "fine-grained"],

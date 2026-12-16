@@ -3,6 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { defineDurableObject } from "void/durable";
 import type { Backup, RestoreFallback } from "../lib/backup";
+import { Box, LEDGER_KEYS, UnitHost, type Payload, type Pushed, type UnitApi, type UnitStart } from "../lib/box";
 import { CLAUDE_PURPOSE, type ClaudeAuth, type ClaudeKind, type StoredKey } from "../lib/claude-auth";
 import { containerOf, MAIN_CONTAINER, McpAuthError } from "../lib/container";
 import { open, seal } from "../lib/crypto";
@@ -28,10 +29,12 @@ import {
 } from "../lib/github";
 import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
 import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
+import { Fleet, unitName, usedBy } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
-import { Lifecycle, pending, type Env, type Phase, type RepoJob, type Result, type Session } from "../lib/lifecycle";
+import { applyT3Defaults, Lifecycle, pending, type Env, type LedgerKey, type Phase, type RepoJob, type Result, type Session, type Unit } from "../lib/lifecycle";
 import {
   checkOverrides,
+  containerLimit,
   costRates,
   effectiveLimits,
   fileLimits,
@@ -92,6 +95,7 @@ import {
   newRunId,
   nextStep,
   pickNext,
+  retryAfterSeconds,
   retryDelay,
   runFileBody,
   runFileName,
@@ -120,6 +124,7 @@ import {
   type RepoEnv,
 } from "../lib/repo-env";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
+import { unitContainer } from "../lib/units";
 
 const container = containerOf(MAIN_CONTAINER);
 
@@ -136,7 +141,7 @@ const PR_REFRESH_MAX = 20;
 const SYNC_READS = 30;
 const PRUNE_PER_TICK = 3;
 type ClaudeHold = { until: number; message: Text };
-export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text };
+export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
 class WorkspaceObject extends DurableObject<Env> {
   private readonly life = new Lifecycle(this.ctx, this.env, container, {
@@ -162,7 +167,7 @@ class WorkspaceObject extends DurableObject<Env> {
     failActiveRuns: (reason) => this.failActiveRuns(reason),
     syncSessions: () => this.syncSessions(),
     pruneWorktrees: () => this.pruneWorktrees(),
-  });
+  }, this.mainUnit());
 
   private get kv() {
     return this.ctx.storage;
@@ -186,6 +191,108 @@ class WorkspaceObject extends DurableObject<Env> {
     console.log(JSON.stringify({ workspace: event, ...data }));
   }
 
+  // ---- 台帳と台（lib/box.ts、lib/fleet.ts、docs/10-containers.md）。この段では、main 以外の台を起こす入口は無い
+
+  private readonly host = new UnitHost(this.ctx.storage, this.ctx.id?.name, (id) => new Box(this.ctx, this.env, id, unitContainer(id), Workspace.get(MAIN_CONTAINER)));
+  private ledgerOnly() {
+    return this.host.ledgerOnly();
+  }
+  private unit(id: string): UnitApi {
+    return Workspace.get(unitName(id));
+  }
+  private readonly fleet = new Fleet({
+    kv: this.ctx.storage,
+    limits: () => this.limits(),
+    main: () => this.session(),
+    max: containerLimit(this.env),
+    unit: (id) => this.unit(id),
+    note: (event, data) => this.note(event, data),
+    waitUntil: (p) => this.ctx.waitUntil(p),
+  });
+
+  private mainUnit(): Unit {
+    return {
+      id: MAIN_CONTAINER,
+      read: (key) => this.kv.get(key),
+      used: async (now) => usedBy({ now, usage: await this.kv.get<Usage>("usage"), main: undefined, units: await this.fleet.units() }),
+      beat: async () => {
+        this.fleet.check(await this.fleet.units(), Date.now());
+        return null;
+      },
+      ready: async (_s, environment) => {
+        const other = await this.fleet.environment(MAIN_CONTAINER, environment);
+        if (!other) return null;
+        await this.kv.put("lastError", msg("environment_conflict", { other }));
+        return "env-conflict";
+      },
+      closed: async () => {},
+      strayCheck: true,
+    };
+  }
+
+  /** main 以外の台を起こす。この段では、画面と API からは呼ばない */
+  async startUnit(id: string): Promise<Result> {
+    await this.ledgerOnly();
+    return this.fleet.start(id);
+  }
+  async stopUnit(id: string, reason: StopReason = "user"): Promise<boolean> {
+    await this.ledgerOnly();
+    return this.fleet.stop(id, reason);
+  }
+
+  // 台から台帳へ（LedgerApi）。台の alarm の中からだけ呼ばれる
+
+  async unitRead(id: string, key: LedgerKey) {
+    await this.ledgerOnly();
+    if (!LEDGER_KEYS.includes(key)) throw new Error(`not a ledger key: ${key}`);
+    await this.fleet.known(id);
+    return this.kv.get(key);
+  }
+  async unitPayload(id: string, what: Pushed): Promise<Payload> {
+    await this.ledgerOnly();
+    await this.fleet.known(id);
+    if (what === "github") return this.githubPayload();
+    if (what === "mcp") return { what, names: await this.mcp.names() };
+    const repos: { repo: string; vars: Record<string, string> }[] = [];
+    for (const e of await this.allEnvs()) if (Object.keys(e.vars).length) repos.push({ repo: e.repo, vars: await this.plainEnv(e) });
+    return { what: "env", repos, clear: true, strict: false };
+  }
+  async unitBeat(id: string, session: string) {
+    await this.ledgerOnly();
+    return this.fleet.beat(id, session);
+  }
+  async unitReady(id: string, session: string, environment: string | null) {
+    await this.ledgerOnly();
+    return this.fleet.ready(id, session, environment);
+  }
+  async unitClosed(id: string, session: string, ranMs: number) {
+    await this.ledgerOnly();
+    await this.fleet.closed(id, session, ranMs);
+  }
+  async unitNote(id: string, event: string, data: Record<string, unknown> = {}) {
+    await this.ledgerOnly();
+    await this.note(event, { container: id, ...data });
+  }
+  async unitModel() {
+    await this.ledgerOnly();
+    return modelFor(null, await this.kv.get<string>("defaultModel"));
+  }
+
+  // 台帳から台へ（UnitApi）。台の保存と台のコンテナだけを触り、台帳を呼ばない
+
+  unitStart(a: UnitStart) {
+    return this.host.start(a);
+  }
+  unitStop(reason: StopReason) {
+    return this.host.stop(reason);
+  }
+  unitCheck() {
+    return this.host.check();
+  }
+  unitApply(p: Payload) {
+    return this.host.apply(p);
+  }
+
   // ---- 画面と中継から呼ぶ
 
   async status() {
@@ -206,6 +313,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const main = defaultOf(tokens, chosen);
     const l = await this.limits();
     const up = s && s.phase !== "stopped";
+    const units = await this.fleet.units();
+    this.fleet.check(units, now);
     return {
       now,
       phase: s?.phase ?? ("stopped" as Phase),
@@ -220,7 +329,7 @@ class WorkspaceObject extends DurableObject<Env> {
       repo: repo ? { name: repo.name, state: repo.state, at: repo.at, error: repo.error ?? null } : null,
       backup: backups?.[0] ? { at: backups[0].at, size: backups[0].size, live: backups[0].live } : null,
       restoreFallback: fallback ?? null,
-      usage: { month: monthOf(now), usedMs: usedMs(usage, now) + (up ? now - s.startedAt : 0), limitMs: l.monthMs },
+      usage: { month: monthOf(now), usedMs: usedBy({ now, usage, main: s, units }), limitMs: l.monthMs },
       limits: { sessionMs: l.sessionMs, idleMs: l.idleMs, disabled: l.disabled },
       log: log ?? [],
       runs: await this.runSummary(now),
@@ -229,21 +338,31 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /** 中継に要るものだけ。動いていなければ null */
-  access() {
+  async access() {
+    await this.ledgerOnly();
     return this.life.access();
   }
 
   /** apiOnly は API の run が起こすとき */
-  start(apiOnly = false) {
-    return this.life.start(apiOnly);
+  async start(apiOnly = false): Promise<Result> {
+    await this.ledgerOnly();
+    await this.fleet.check(await this.fleet.units(), Date.now());
+    return this.fleet.serial(async () => {
+      const a = await this.fleet.admission(MAIN_CONTAINER);
+      return a.ok ? this.life.start(apiOnly) : { ok: false as const, error: a.error };
+    });
   }
 
-  stop(reason: StopReason = "user") {
-    return this.life.stop(reason);
+  async stop(reason: StopReason = "user") {
+    await this.ledgerOnly();
+    const r = await this.life.stop(reason);
+    let stoppedUnit = false;
+    for (const id of Object.keys(await this.fleet.units())) if (await this.fleet.stop(id, reason)) stoppedUnit = true;
+    return r.ok || !stoppedUnit ? r : { ok: true as const };
   }
 
   alarm() {
-    return this.life.alarm();
+    return this.host.alarm(() => this.life.alarm());
   }
 
   /** 認証の情報は動いている t3 の環境変数に残るので、変えたら止める。新しいものは次の起動から使う */
@@ -298,27 +417,33 @@ class WorkspaceObject extends DurableObject<Env> {
   /** 動いているコンテナのトークンを入れ替える。入れ替えられなければ、古いものを残さないように止める */
   private async githubChanged() {
     await this.kv.put("githubRev", crypto.randomUUID());
+    await this.fleet.push(() => this.githubPayload());
     if ((await this.session())?.phase !== "running") return;
     this.ctx.waitUntil(this.writeClues());
     try {
       await this.applyGitHub();
     } catch (e) {
       console.error(`github: ${message(e)}`);
-      await this.stop("key-changed");
+      await this.life.stop("key-changed");
     }
   }
   /** コンテナの中の置き場は1つなので、入れ替えは1つずつ順に行う。待っている間に変わった分は、後のものがまとめて置く */
   private githubQueue: Promise<unknown> = Promise.resolve();
   private applyGitHub(): Promise<void> {
     const run = this.githubQueue.then(async () => {
-      const list = await this.tokens();
-      const main = defaultOf(list, await this.kv.get<Chosen>("githubDefault"));
-      // コンテナには値でなく目印を置く。Worker の中継が目印を本物に替える
-      const tokens = list.map((t) => ({ owner: t.owner, token: githubPlaceholder(t.owner), ...commitIdentity(t.user) }));
-      await container.applyGitHub({ default: main?.owner ?? null, tokens });
+      const p = await this.githubPayload();
+      if (p.what === "github") await container.applyGitHub(p.github);
     });
     this.githubQueue = run.catch(() => {});
     return run;
+  }
+  /** main と全部の台に置く GitHub の値 */
+  private async githubPayload(): Promise<Payload> {
+    const list = await this.tokens();
+    const main = defaultOf(list, await this.kv.get<Chosen>("githubDefault"));
+    // コンテナには値でなく目印を置く。Worker の中継が目印を本物に替える
+    const tokens = list.map((t) => ({ owner: t.owner, token: githubPlaceholder(t.owner), ...commitIdentity(t.user) }));
+    return { what: "github", github: { default: main?.owner ?? null, tokens } };
   }
 
   // ---- 外部の MCP。登録と記録は lib/mcp-registry.ts、中継は lib/mcp-gateway.ts
@@ -376,6 +501,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   private async mcpChanged() {
     await this.kv.put("mcpRev", crypto.randomUUID());
+    await this.fleet.push(async () => ({ what: "mcp", names: await this.mcp.names() }));
     if ((await this.session())?.phase === "running") await this.applyMcp();
   }
   private mcpQueue: Promise<unknown> = Promise.resolve();
@@ -880,6 +1006,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const after: RepoEnv = { ...before, vars: { ...before.vars, [name]: { box: await seal(value, this.env.AGENT_CLOUD_SECRET, "repo-env"), savedAt: Date.now() } }, need };
     await this.storeEnv(after);
     await this.note("env-saved", { repo: after.repo, name });
+    await this.fleet.push(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: false }));
     const applied = await this.writeEnv(after.repo, plain);
     return { ok: true, applied, continued: await this.continueAfterEnv(before, after, name) };
   }
@@ -898,7 +1025,9 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.storeEnv(after);
     await this.note("env-deleted", { repo: after.repo, name });
     // 消した値を動いているコンテナに残さない。書き直せなければ止める（GitHub のトークンを消したときと同じ）
-    if (!(await this.writeEnv(after.repo, await this.plainEnv(after)))) await this.stop("key-changed");
+    const plain = await this.plainEnv(after);
+    await this.fleet.push(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: true }));
+    if (!(await this.writeEnv(after.repo, plain))) await this.life.stop("key-changed");
     return { ok: true };
   }
 
@@ -1104,7 +1233,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { status: 429, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
     if ((await this.session())?.phase === "stopping") return { status: 503, error: msg("container_stopping") };
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
-    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }) };
+    if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }), retryAfter: retryAfterSeconds(hold.until, now) };
     return null;
   }
 
@@ -1222,6 +1351,15 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.delete(`run:${id}`);
   }
 
+  /** 続きが届いたスレッドの、前の run に残した質問を消す。終わった run は putRun が書かないので直接置く */
+  private async dropQuestions(threadId: string) {
+    const ids = (await this.kv.get<string[]>("runIds")) ?? [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
+      for (const { questions, ...r } of m.values()) if (questions && r.threadId === threadId) await this.kv.put(`run:${r.id}`, r);
+    }
+  }
+
   /** threadId のある run の分だけ、新しい run を優先して書く */
   private async rewriteRunFiles() {
     const files: Record<string, string> = {};
@@ -1334,6 +1472,7 @@ class WorkspaceObject extends DurableObject<Env> {
       "key-changed": "stopped_key_changed",
       lost: "stopped_lost",
       "boot-failed": "stopped_boot_failed",
+      "env-conflict": "stopped_env_conflict",
     };
     for (const r of await this.activeRuns()) {
       const e: RunError = { kind: "stopped", message: { code: why[reason] } };
@@ -1518,23 +1657,9 @@ class WorkspaceObject extends DurableObject<Env> {
     return { ok: true, stops };
   }
 
-  /**
-   * t3 のサーバーの設定の既定のモデルを、画面で選んだ既定（無ければ DEFAULT_MODEL）にする。
-   * 書くのは、欄が空のときと、前に Yonabe が入れた値のままのときだけ。書いた値を t3Model に覚え、次に書き換えてよいかの目印にする。
-   * Codex と Antigravity は、欄が無いときだけ止める（docs/09）
-   */
+  /** main の t3 の既定のモデルを、画面で選んだ既定（無ければ DEFAULT_MODEL）にする */
   private async applyT3Defaults() {
-    const model = modelFor(null, await this.kv.get<string>("defaultModel"));
-    try {
-      const prev = (await this.kv.get<string>("t3Model")) ?? null;
-      const r = await container.applyT3Defaults(model, prev);
-      if (r.written) await this.kv.put("t3Model", model);
-      else if (r.current !== prev) await this.kv.delete("t3Model");
-      if (r.written || r.current !== model) await this.note("t3-model", { model, written: r.written, current: r.current });
-      if (r.disabled?.length) await this.note("t3-providers-off", { providers: r.disabled });
-    } catch (e) {
-      await this.note("t3-model-failed", { error: message(e) });
-    }
+    await applyT3Defaults(this.kv, container, modelFor(null, await this.kv.get<string>("defaultModel")), (event, data) => this.note(event, data));
   }
 
   /**
@@ -1568,6 +1693,7 @@ class WorkspaceObject extends DurableObject<Env> {
         await container.writeRunFile(runFileName(r.threadId!), runFileBody(r));
         const view = await container.readThread(await this.mcpToken(), r.threadId!);
         await container.sendTurn(r.threadId!, text, `${r.id}-0`);
+        await this.dropQuestions(r.threadId!);
         sentRunCount = view.runCount + 1;
       }
       const latest = await this.getRun(r.id);
@@ -1645,6 +1771,7 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     if (step.do !== "fail") return void (await this.putRun(r));
     if (step.stop) await container.stopThread(r.threadId).catch(() => {});
+    if (step.questions) r.questions = step.questions;
     await this.endRun(r, "failed", step.error);
     if (step.error.kind === "limit") {
       const until = step.error.resetAt && step.error.resetAt > now ? step.error.resetAt : now + 3_600_000;

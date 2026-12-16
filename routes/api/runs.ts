@@ -21,6 +21,7 @@ export const POST = defineHandler(async (c) => {
   const origin = new URL(c.req.url).origin;
   const run = r.run ? publicRun(r.run, origin, lang) : undefined;
   if (r.status === 202) c.header("location", `/api/runs/${r.run!.id}`);
+  if (r.retryAfter !== undefined) c.header("retry-after", String(r.retryAfter));
   return c.json(r.error ? { ...errorBody(r.error, lang), ...(run ? { run } : {}) } : { run }, r.status);
 });
 

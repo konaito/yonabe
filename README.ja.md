@@ -215,7 +215,7 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 
 本文は`{"repo","issue"}`か`{"url":"https://github.com/owner/repo/issues/12"}`です。`source`（絞り込みに使う短い名前）と`model`も書けます。`model`を省くと、`/yonabe`の「既定のモデル」で選んだモデルを使います。選んでいなければClaude Opus 5.5（`claude-opus-5-5`）です。同じ既定は、T3 Codeの画面で新しく始める会話にも使います。T3 Codeの設定で既定のモデルを自分で選んでいれば、そちらが優先です。選び直してもコンテナは止まらず、次に始める会話から使います。同じ`Idempotency-Key`を送り直すと、同じrunが返ります。動いているrunがあるissueをもう一度送ると409です。
 
-エラーは`{"error":"…","code":"run_exists"}`の形で返ります。プログラムでは、変わらない`code`を見てください。`error`は人が読む文で、`Accept-Language`の一番の言語が日本語のときは日本語になります。失敗したrunの`error`にも、`kind`と`message`と一緒に`code`が入ります。
+エラーは`{"error":"…","code":"run_exists"}`の形で返ります。プログラムでは、変わらない`code`を見てください。`error`は人が読む文で、`Accept-Language`の一番の言語が日本語のときは日本語になります。失敗したrunの`error`にも、`kind`と`message`と一緒に`code`が入ります。Claudeが質問したまま止まったrun（`needs-input`）では、聞かれていたことが`error.questions`に入ります。答えは`POST /api/runs/:id/messages`で返せます。
 
 止まっているコンテナは起動します。APIだけで起動したコンテナは、runが終わって3分で止まります。1件は30分までで、送るターンは3回までです。最初の依頼、Claudeが質問したときの答え1回、PRが出ないときの催促1回です。runが失敗したときは、Yonabeがissueに失敗の種類を1回書きます。人が止めたものと中止したものには書きません。同時に動くのは2件で、残りは20件まで順番を待ちます。
 
@@ -226,7 +226,7 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 | `limits.parallelRuns` | `2` | 同時に動かすrunの数。1〜4 |
 | `limits.runMinutes` | `30` | 1件の上限 |
 
-Claudeの利用上限（429、overloaded、hit your limit）に当たったら、やり直しません。runにリセットの時刻を書き、その時刻まで新しいrunを断ります。認証と権限のエラーは1回で止めます。ほかのエラーは、1分、2分、4分の間をあけて3回までやり直します。
+Claudeの利用上限（429、overloaded、hit your limit）に当たったら、やり直しません。runにリセットの時刻を書き、その時刻まで新しいrunを断ります。断るときの429には、送り直せるまでの秒数が`Retry-After`に入ります。認証と権限のエラーは1回で止めます。ほかのエラーは、1分、2分、4分の間をあけて3回までやり直します。
 
 issueの本文とコメントは、そのissueに書ける人なら誰でも書けます。Claudeに渡すのは、持ち主、組織のメンバー、協力者（OWNER、MEMBER、COLLABORATOR）が書いた文だけで、ほかの人が立てたissueは題だけを渡します。渡す文にも、信用できない入力として印を付けます。Claude Codeは、既定のブランチへのpush、force push、ブランチの削除、PRのマージ、トークンの表示も止められます。この確かめはClaudeが走らせるコマンドを見るだけで、回り道があります。GitHubのブランチの保護かrulesetも使ってください。
 
@@ -315,6 +315,7 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 | `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
+| `limits.containers` | `1` | 同時に動かすコンテナの数。画面からは変えません |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |
@@ -388,6 +389,8 @@ bun run setup
 ```
 
 動いているコンテナは、止まるまで前のイメージのままです。Durable Objectも、5分ほど前の版のまま動くことがあります。
+
+前の版に戻すときも、先に「保存して止める」を押し、止まってから戻してください。理由は[docs/10](docs/10-containers.md)にあります。
 
 別のコンピューターから更新するときは、`~/.config/yonabe/<名前>/`を写してから、`bun run setup --name <名前>`を流してください。設定の写しもこのディレクトリにあります。
 

@@ -1,0 +1,262 @@
+{
+ "questions": {
+  "head": {
+   "status": "running",
+   "latestRunId": "run:thread:mcp%3Aid-1:ordinal:1",
+   "activeRunId": "run:thread:mcp%3Aid-1:ordinal:1",
+   "runCount": 1,
+   "itemCount": 5,
+   "pendingRequestCount": 1,
+   "pendingQuestionRequestIds": [
+    "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253Aid-1%25253Aordinal%25253A1%253Aattempt%253A1:native-request:toolu_2:id-4"
+   ],
+   "worktreePath": "/home/node/.t3/worktrees/app/b-CASE_MANY-12072-6104fb62b3f16d7a",
+   "branch": "b-CASE_MANY-12072",
+   "link": "https://app.t3.codes/threads/id-3/mcp%3Aid-1"
+  },
+  "items": [
+   {
+    "position": 0,
+    "runId": "run:thread:mcp%3Aid-1:ordinal:1",
+    "type": "user_message",
+    "status": "completed",
+    "text": "CASE_MANY\n",
+    "textTruncated": false
+   },
+   {
+    "position": 1,
+    "runId": "run:thread:mcp%3Aid-1:ordinal:1",
+    "type": "command_execution",
+    "status": "completed",
+    "text": "$ Preparing workspace\nWorkspace preparation completed.",
+    "textTruncated": false
+   },
+   {
+    "position": 2,
+    "runId": "run:thread:mcp%3Aid-1:ordinal:1",
+    "type": "assistant_message",
+    "status": "completed",
+    "text": "I need to check one thing first.",
+    "textTruncated": false
+   },
+   {
+    "position": 3,
+    "runId": "run:thread:mcp%3Aid-1:ordinal:1",
+    "type": "dynamic_tool",
+    "status": "running",
+    "text": "{\"toolName\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"question\":\"Which database should the new table go in?\",\"header\":\"Database\",\"multiSelect\":false,\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}]},{\"question\":\"Which features do you want to enable?\",\"header\":\"Features\",\"multiSelect\":true,\"options\":[{\"label\":\"Search\",\"description\":\"Full text search\"},{\"label\":\"Export\",\"description\":\"CSV export\"}]}]}}",
+    "textTruncated": false
+   },
+   {
+    "position": 4,
+    "runId": "run:thread:mcp%3Aid-1:ordinal:1",
+    "type": "user_input_request",
+    "status": "waiting",
+    "text": "[{\"id\":\"Which database should the new table go in?\",\"header\":\"Database\",\"question\":\"Which database should the new table go in?\",\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}],\"multiSelect\":false},{\"id\":\"Which features do you want to enable?\",\"header\":\"Features\",\"question\":\"Which features do you want to enable?\",\"options\":[{\"label\":\"Search\",\"description\":\"Full text search\"},{\"label\":\"Export\",\"description\":\"CSV export\"}],\"multiSelect\":true}]",
+    "textTruncated": false
+   }
+  ],
+  "requests": {
+   "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253Aid-1%25253Aordinal%25253A1%253Aattempt%253A1:native-request:toolu_2:id-4": [
+    {
+     "id": "Which database should the new table go in?",
+     "header": "Database",
+     "question": "Which database should the new table go in?",
+     "options": [
+      {
+       "label": "Postgres",
+       "description": "The main database"
+      },
+      {
+       "label": "SQLite",
+       "description": "The local cache"
+      }
+     ],
+     "multiSelect": false
+    },
+    {
+     "id": "Which features do you want to enable?",
+     "header": "Features",
+     "question": "Which features do you want to enable?",
+     "options": [
+      {
+       "label": "Search",
+       "description": "Full text search"
+      },
+      {
+       "label": "Export",
+       "description": "CSV export"
+      }
+     ],
+     "multiSelect": true
+    }
+   ]
+  }
+ },
+ "secondQuestion": {
+  "head": {
+   "status": "running",
+   "latestRunId": "run:thread:mcp%3Aid-5:ordinal:1",
+   "activeRunId": "run:thread:mcp%3Aid-5:ordinal:1",
+   "runCount": 1,
+   "itemCount": 9,
+   "pendingRequestCount": 1,
+   "pendingQuestionRequestIds": [
+    "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253Aid-5%25253Aordinal%25253A1%253Aattempt%253A1:native-request:toolu_194:id-6"
+   ],
+   "worktreePath": "/home/node/.t3/worktrees/app/b-CASE_ONE-21485-577e4a7bd7d880d5",
+   "branch": "b-CASE_ONE-21485",
+   "link": "https://app.t3.codes/threads/id-3/mcp%3Aid-5"
+  },
+  "items": [
+   {
+    "position": 0,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "user_message",
+    "status": "completed",
+    "text": "CASE_ONE\n",
+    "textTruncated": false
+   },
+   {
+    "position": 1,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "command_execution",
+    "status": "completed",
+    "text": "$ Preparing workspace\nWorkspace preparation completed.",
+    "textTruncated": false
+   },
+   {
+    "position": 2,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "assistant_message",
+    "status": "completed",
+    "text": "I need to check one thing first.",
+    "textTruncated": false
+   },
+   {
+    "position": 3,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "dynamic_tool",
+    "status": "completed",
+    "text": "{\"toolName\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"question\":\"Which database should the new table go in?\",\"header\":\"Database\",\"multiSelect\":false,\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}]}]},\"output\":{\"questions\":[{\"question\":\"Which database should the new table go in?\",\"header\":\"Database\",\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}],\"multiSelect\":false}],\"answers\":{\"Which database should the new table go in?\":\"Nobody is here to answer. Decide for yourself.\\n\"}}}",
+    "textTruncated": false
+   },
+   {
+    "position": 4,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "user_input_request",
+    "status": "completed",
+    "text": "{\"answers\":{\"Which database should the new table go in?\":\"Nobody is here to answer. Decide for yourself.\\n\"},\"questions\":[{\"id\":\"Which database should the new table go in?\",\"header\":\"Database\",\"question\":\"Which database should the new table go in?\",\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}],\"multiSelect\":false}]}",
+    "textTruncated": false
+   },
+   {
+    "position": 5,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "user_message",
+    "status": "completed",
+    "text": "Which database should the new table go in?\nNobody is here to answer. Decide for yourself.",
+    "textTruncated": false
+   },
+   {
+    "position": 6,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "assistant_message",
+    "status": "completed",
+    "text": "I need to check one thing first.",
+    "textTruncated": false
+   },
+   {
+    "position": 7,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "dynamic_tool",
+    "status": "running",
+    "text": "{\"toolName\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"question\":\"Which database should the new table go in?\",\"header\":\"Database\",\"multiSelect\":false,\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}]}]}}",
+    "textTruncated": false
+   },
+   {
+    "position": 8,
+    "runId": "run:thread:mcp%3Aid-5:ordinal:1",
+    "type": "user_input_request",
+    "status": "waiting",
+    "text": "[{\"id\":\"Which database should the new table go in?\",\"header\":\"Database\",\"question\":\"Which database should the new table go in?\",\"options\":[{\"label\":\"Postgres\",\"description\":\"The main database\"},{\"label\":\"SQLite\",\"description\":\"The local cache\"}],\"multiSelect\":false}]",
+    "textTruncated": false
+   }
+  ],
+  "requests": {
+   "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253Aid-5%25253Aordinal%25253A1%253Aattempt%253A1:native-request:toolu_194:id-6": [
+    {
+     "id": "Which database should the new table go in?",
+     "header": "Database",
+     "question": "Which database should the new table go in?",
+     "options": [
+      {
+       "label": "Postgres",
+       "description": "The main database"
+      },
+      {
+       "label": "SQLite",
+       "description": "The local cache"
+      }
+     ],
+     "multiSelect": false
+    }
+   ]
+  }
+ },
+ "approvalAfterAnswer": {
+  "head": {
+   "status": "running",
+   "latestRunId": "run:thread:mcp%3Aid-8:ordinal:2",
+   "activeRunId": "run:thread:mcp%3Aid-8:ordinal:1",
+   "runCount": 2,
+   "itemCount": 5,
+   "pendingRequestCount": 1,
+   "worktreePath": "/home/node/.t3/worktrees/app/b-CASE_PERMISSION-17371-2a5b8ce60ef5d456",
+   "branch": "b-CASE_PERMISSION-17371",
+   "link": "https://app.t3.codes/threads/id-3/mcp%3Aid-8"
+  },
+  "items": [
+   {
+    "position": 0,
+    "runId": "run:thread:mcp%3Aid-8:ordinal:1",
+    "type": "user_message",
+    "status": "completed",
+    "text": "CASE_PERMISSION\n",
+    "textTruncated": false
+   },
+   {
+    "position": 1,
+    "runId": "run:thread:mcp%3Aid-8:ordinal:1",
+    "type": "command_execution",
+    "status": "completed",
+    "text": "$ Preparing workspace\nWorkspace preparation completed.",
+    "textTruncated": false
+   },
+   {
+    "position": 2,
+    "runId": "run:thread:mcp%3Aid-8:ordinal:1",
+    "type": "assistant_message",
+    "status": "completed",
+    "text": "I need to check one thing first.",
+    "textTruncated": false
+   },
+   {
+    "position": 3,
+    "runId": "run:thread:mcp%3Aid-8:ordinal:1",
+    "type": "command_execution",
+    "status": "running",
+    "text": "$ npm publish --dry-run",
+    "textTruncated": false
+   },
+   {
+    "position": 4,
+    "runId": "run:thread:mcp%3Aid-8:ordinal:1",
+    "type": "approval_request",
+    "status": "waiting",
+    "text": "npm publish --dry-run",
+    "textTruncated": false
+   }
+  ],
+  "requests": {}
+ }
+}

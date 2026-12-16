@@ -10,7 +10,7 @@ import { dropCaps, type Hide } from "./exec-caps";
 import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg, textOf } from "./messages";
-import { holdingTasks } from "./runs";
+import { askedOf, holdingTasks, type Asked } from "./runs";
 import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_SETTINGS } from "./t3-settings";
 
 /** 動かすコンテナは、いまはこの1台だけ（#4） */
@@ -52,6 +52,7 @@ export type ThreadRead = {
   /** 最新のターンの error の項目と、最後の返事 */
   failureText: string;
   lastReply: string;
+  asked: Asked[];
 };
 type Message = { type: string; text?: string | null; position: number };
 /**
@@ -161,6 +162,15 @@ export function containerOf(id: string) {
     const r = await sb.fetch(3780, new Request("http://localhost:3780/api/auth/session", { headers: { authorization: `Bearer ${bearer}` } }));
     if (!r.ok) return false;
     return ((await r.json()) as { authenticated?: boolean }).authenticated === true;
+  }
+
+  /** t3 が初めて起動したときに作り、退避に入る id（#4）。読めなければ null */
+  async function environmentId(): Promise<string | null> {
+    const sb = await openSandbox();
+    const r = await sb.fetch(3780, new Request("http://localhost:3780/.well-known/t3/environment"));
+    if (!r.ok) return null;
+    const id = ((await r.json().catch(() => null)) as { environmentId?: unknown } | null)?.environmentId;
+    return typeof id === "string" && id.length > 0 ? id : null;
   }
 
   async function readSaved(): Promise<ReadableStream<Uint8Array>> {
@@ -293,18 +303,31 @@ export function containerOf(id: string) {
     return res.structuredContent;
   }
 
-  /** スレッドの状態と、最新のターンの失敗の文と最後の返事 */
+  /** t3_thread_read は質問を JSON の文字列にして途中で切るので、質問だけを返す道具で読む。読めなくても run の終わりは決められるので投げない */
+  const readQuestions = async (token: string, threadId: string, ids: unknown): Promise<unknown[]> =>
+    (
+      await Promise.all(
+        (Array.isArray(ids) ? ids : []).map((requestId) => mcpTool(token, "t3_pending_request", { action: "read", threadId, requestId }).then((r) => (Array.isArray(r.questions) ? r.questions : []), () => [])),
+      )
+    ).flat();
+
+  /** スレッドの状態と、最新のターンの失敗の文と最後の返事と、答えを待っている質問 */
   async function readThread(token: string, threadId: string): Promise<ThreadRead> {
     const head = (await mcpTool(token, "t3_thread_read", { threadId, limit: 1, runLimit: 1 })) as { thread: Record<string, unknown> };
     const t = head.thread;
     const latest = typeof t.latestRunId === "string" ? t.latestRunId : null;
     const count = typeof t.itemCount === "number" ? t.itemCount : 0;
+    const pending = typeof t.pendingRequestCount === "number" ? t.pendingRequestCount : 0;
+    const tail = pending > 0 ? 100 : 30;
     let failureText = "";
     let lastReply = "";
+    let approvals: unknown[] = [];
     if (latest && count > 0) {
-      const page = (await mcpTool(token, "t3_thread_read", { threadId, view: "activity", afterPosition: Math.max(-1, count - 31), limit: 30, runLimit: 1, maxCharsPerItem: 2_000 })) as {
-        items: { type: string; runId?: string | null; text?: string | null; position: number }[];
+      const page = (await mcpTool(token, "t3_thread_read", { threadId, view: "activity", afterPosition: Math.max(-1, count - 1 - tail), limit: tail, runLimit: 1, maxCharsPerItem: 2_000 })) as {
+        items: { type: string; status?: string; runId?: string | null; text?: string | null; position: number }[];
       };
+      // 自動で送った答えは次のターンに並び、latestRunId がそちらへ移る。許可の待ちは前のターンに残る
+      approvals = page.items.filter((i) => i.type === "approval_request" && i.status === "waiting");
       const mine = page.items.filter((i) => i.runId === latest).sort((a, b) => a.position - b.position);
       failureText = mine.filter((i) => i.type === "error").map((i) => i.text ?? "").join("\n");
       lastReply = mine.filter((i) => i.type === "assistant_message").pop()?.text ?? "";
@@ -313,7 +336,7 @@ export function containerOf(id: string) {
     const str = (v: unknown) => (typeof v === "string" ? v : null);
     return {
       status: String(t.status ?? "unknown"),
-      pendingRequestCount: typeof t.pendingRequestCount === "number" ? t.pendingRequestCount : 0,
+      pendingRequestCount: pending,
       runCount: typeof t.runCount === "number" ? t.runCount : 0,
       background: holdingTasks(t.pendingBackgroundTasks),
       worktreePath: str(t.worktreePath),
@@ -322,6 +345,7 @@ export function containerOf(id: string) {
       latestRunId: latest,
       failureText,
       lastReply,
+      asked: pending > 0 ? askedOf(await readQuestions(token, threadId, t.pendingQuestionRequestIds), approvals) : [],
     };
   }
 
@@ -412,6 +436,7 @@ export function containerOf(id: string) {
     takeProjectStarts,
     applyT3Defaults,
     bearerWorks,
+    environmentId,
     readSaved,
     restore,
     startThread,
