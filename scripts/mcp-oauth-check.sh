@@ -129,7 +129,7 @@ check "消すと、すぐ断る" "$(tool fake-search | grep -c 'no such MCP serv
 in_settings() { docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null || echo {}' | jq '.managedMcpServers // {} | has("oauth-check")'; }
 for _ in $(seq 10); do [ "$(in_settings)" = false ] && break; sleep 1; done
 check "コンテナの設定からも消える" "$(in_settings)" false
-check "Worker のログに、トークンが無い" "$(grep -cF -f <(printf '%s\n' "$values") "$WORK/vite.log" || true)" 0
-check "Worker のログに、code の付いた URL が無い" "$(grep -cE '[?&]code=' "$WORK/vite.log" || true)" 0
+check "Worker が vite に出したログに、トークンが無い" "$(grep -cF -f <(printf '%s\n' "$values") "$WORK/vite.log" || true)" 0
+check "Worker が vite に出したログに、code の付いた URL が無い" "$(grep -cE '[?&]code=' "$WORK/vite.log" || true)" 0
 [ -z "$OUT" ] || fake > "$OUT/fake-service.json"
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; exit 1; fi
