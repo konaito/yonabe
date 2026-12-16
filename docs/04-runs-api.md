@@ -198,7 +198,7 @@ run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英�
 - `--no-verify` と `git -c core.hooksPath=…` は git の hook では止まらず、hook の文字列の検査だけで止めている
 - `t3` のラッパーも、本物の起動役（`/usr/local/lib/node_modules/t3/bin/t3.mjs`）や焼いた実行環境を直に呼ぶと通らない。`t3 auth session issue` はサーバーが止まっていても、ローカルの署名鍵（`~/.t3/userdata/secrets/`、`node` の持ち物）で署名する。鍵を読めば CLI を通さずにトークンを作れる。鍵の読み出しは、この版では止めていない（docs/09）
 - 祖先の claude から切り離して環境変数も消した push は、Claude Code の作業と見分けられない
-- root の持ち物の hook と managed settings は、会話のコマンドから直には書き換えられない。Worker の exec を通す道は残る（docs/03 の「T3 Codeからcapabilityを外す」）
+- root の持ち物の hook と managed settings は、会話のコマンドから書き換えられない。Worker の exec を通す道も塞いだ（docs/03 の「Workerのコマンドからcapabilityを外す」）
 - run のファイルを置く前の最初の道具の呼び出しは、画面のスレッドとして扱う。ファイルは `t3 thread start` が返った直後に置く
 - `/tmp` は退避しないので、コンテナを起こし直すと run のファイルが無くなる。そこで、起動のたびに t3 を立てる前に、スレッドのある run の分を全部書き直す。人が t3 の画面から古いスレッドを再開しても、歯止めはその run の repo とブランチを使う（手元の Docker で、起こし直した後に別の repo への push が終了コード2で止まるのを確かめた）
 

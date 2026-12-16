@@ -24,7 +24,10 @@ If you changed `container/`, run these too. They need Docker and do not touch Cl
 docker build --platform linux/amd64 -t yonabe:ci container
 ./scripts/state-roundtrip.sh yonabe:ci
 ./scripts/github-routing.sh yonabe:ci
+bun scripts/exec-caps-check.ts yonabe:ci
 ```
+
+The last script checks the permissions of the commands that the Worker runs in the container. Run it when you change `lib/container.ts` or `lib/exec-caps.ts` too. It clones a public GitHub repository (`octocat/Hello-World`) without a token.
 
 CI runs all of them on every pull request and on every push to `main`. To run the app on your computer, see [Development](README.md#development) in the README.
 

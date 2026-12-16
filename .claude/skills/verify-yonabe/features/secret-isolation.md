@@ -18,6 +18,6 @@
 - 本物の Claude の経路は、テスト用の API キーを保存して、画面のターン（`scripts/cloud.sh turn`）が答えを返すことで見る
 
 ## Gotchas
-- 手元の Docker はほかの利用者の capability を落とすが、本番の Worker の exec は root と同じ capability を持つ。会話と端末からは外してあるが、回り道が残る（docs/03）。なので台本は node でなく root で探す
+- 手元の Docker はほかの利用者の capability を落とすが、本番の exec は root と同じ capability を持って始まる。会話と Worker の命令からは外してある（docs/03）が、台本は node でなく root で探す
 - 起動の途中の `trustEgressCa` が失敗したら、intercept が登録されていない。Void を上げて `VoidPlatformSandbox` の形が変わった可能性がある（`test/egress.test.ts`）
 - 動いているコンテナに鍵を保存すると止まる。台本は止まりきるのを待ってから起こす
