@@ -29,7 +29,10 @@ test("どの id でも、外への通信と止め忘れの保険の設定を渡�
   for (const id of [MAIN_CONTAINER, "other"]) await containerOf(id).stopT3();
   expect(calls.map((c) => [c.id, c.options])).toEqual(["main", "other"].map((id) => [id, { enableInternet: true, inactivityTimeoutMs: 300_000 }]));
 });
-test("いま動かすのは main の1台だけ", () => {
+test("main 以外の id でコンテナを開くのは、台帳が許した id を通す lib/units.ts の1か所だけ", () => {
   const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/(?<!function )\bcontainerOf\((.*?)\)/g)].map((m) => `${f}: ${m[1]}`));
-  expect(uses.sort()).toEqual(["durable-objects/workspace.ts: MAIN_CONTAINER", "routes/[...path].ts: MAIN_CONTAINER"]);
+  expect(uses.filter((u) => u.endsWith(": MAIN_CONTAINER")).sort()).toEqual(["durable-objects/workspace.ts: MAIN_CONTAINER", "routes/[...path].ts: MAIN_CONTAINER"]);
+  const others = uses.filter((u) => !u.endsWith(": MAIN_CONTAINER"));
+  expect(others.length).toBeLessThanOrEqual(1);
+  expect(others.filter((u) => u !== "lib/units.ts: id")).toEqual([]);
 });

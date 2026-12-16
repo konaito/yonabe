@@ -14,7 +14,7 @@ export type Settings = {
   /** runsAud は、/api/runs だけを守る Access アプリ（サービストークン用）の AUD。無ければ /api/runs は人のログインでだけ届く */
   /** mcpAud は、/api/mcp だけを守る Access アプリ（Managed OAuth）の AUD。無ければ /api/mcp は閉じている */
   access?: { teamDomain: string; aud: string; runsAud?: string; mcpAud?: string };
-  limits?: { monthlyHours?: number; sessionHours?: number; idleMinutes?: number; parallelRuns?: number; runMinutes?: number };
+  limits?: { monthlyHours?: number; sessionHours?: number; idleMinutes?: number; parallelRuns?: number; runMinutes?: number; containers?: number };
   instanceType?: string;
   /** true にして出すと、起動を断り、動いているコンテナも止める */
   disabled?: boolean;
@@ -48,9 +48,10 @@ export function parseSettings(input: unknown): Settings {
     if (s.access.mcpAud !== undefined && (!AUD.test(s.access.mcpAud) || s.access.mcpAud === s.access.aud || s.access.mcpAud === s.access.runsAud)) fail("access.mcpAud must be 64 hex characters and differ from access.aud and access.runsAud");
   }
   for (const [k, v] of Object.entries(s.limits ?? {})) {
-    if (!["monthlyHours", "sessionHours", "idleMinutes", "parallelRuns", "runMinutes"].includes(k)) fail(`unknown key "limits.${k}"`);
+    if (!["monthlyHours", "sessionHours", "idleMinutes", "parallelRuns", "runMinutes", "containers"].includes(k)) fail(`unknown key "limits.${k}"`);
     if (typeof v !== "number" || !(v > 0)) fail(`limits.${k} must be a number above 0`);
     if (k === "parallelRuns" && (!Number.isInteger(v) || v > 4)) fail("limits.parallelRuns must be an integer from 1 to 4");
+    if (k === "containers" && !Number.isInteger(v)) fail("limits.containers must be an integer of 1 or more");
   }
   if (s.instanceType !== undefined && !INSTANCE_TYPES.includes(s.instanceType)) fail(`instanceType must be one of ${INSTANCE_TYPES.join(", ")}`);
   if (s.disabled !== undefined && typeof s.disabled !== "boolean") fail("disabled must be true or false");
@@ -97,6 +98,7 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
         IDLE_MINUTES: String(s.limits?.idleMinutes ?? 15),
         MAX_PARALLEL_RUNS: String(s.limits?.parallelRuns ?? 2),
         MAX_RUN_MINUTES: String(s.limits?.runMinutes ?? 30),
+        MAX_CONTAINERS: String(s.limits?.containers ?? 1),
         // 画面に出す大きさ。起動のときには選べない（Void の生成するクラスに固定される）
         INSTANCE_TYPE: s.instanceType ?? "standard-1",
         // "1" なら、起動を断り、動いているコンテナも次の alarm で止める

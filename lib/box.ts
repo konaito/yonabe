@@ -1,0 +1,239 @@
+// main 以外の台（同じ Workspace のクラスの、container:<id> という名前の Durable Object）と、台帳との呼び合い（#32、docs/10-containers.md）。
+// 台帳から台へ（UnitApi）の中で台は台帳を呼ばず、台から台帳へ（LedgerApi）は台の alarm の中からだけ呼ぶ。呼び合いを輪にせず、互いに待たないため。
+// 台のコンテナを触るのは台だけにする。台帳が値を置くときに、止めた台のコンテナを起こさないため。
+// run、つなぎ、履歴、repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main の run とつなぎが失敗になる（#4 の案5）
+import type { Container } from "./container";
+import { isUnitId, unitName, type UnitState } from "./fleet";
+import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
+import { readLimits, type Limits, type StopReason } from "./limits";
+import { msg } from "./messages";
+import { message } from "./redact";
+
+const MAIN = "main";
+export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev"];
+
+/** 台帳が台に置かせる値。トークンは目印だけで、値は入らない（lib/egress.ts） */
+export type Payload =
+  | { what: "github"; github: Parameters<Container["applyGitHub"]>[0] }
+  | { what: "mcp"; names: string[] }
+  | { what: "env"; repos: { repo: string; vars: Record<string, string> }[]; clear: boolean; strict: boolean };
+export type Pushed = Payload["what"];
+
+export type LedgerApi = {
+  unitRead(id: string, key: LedgerKey): Promise<unknown>;
+  unitPayload(id: string, what: Pushed): Promise<Payload>;
+  unitBeat(id: string, session: string): Promise<{ stop: StopReason | null; limits: Limits; used: number }>;
+  unitReady(id: string, session: string, environment: string | null): Promise<string | null>;
+  unitClosed(id: string, session: string, ranMs: number): Promise<void>;
+  unitNote(id: string, event: string, data?: Record<string, unknown>): Promise<void>;
+  unitModel(): Promise<string>;
+};
+export type UnitStart = { id: string; session: string; apiOnly: boolean; limits: Limits; used: number };
+export type Applied = { ok: true; applied: boolean } | { ok: false; error: string; stopped: boolean };
+export type UnitApi = {
+  unitStart(a: UnitStart): Promise<Result>;
+  unitStop(reason: StopReason): Promise<{ ok: boolean }>;
+  unitCheck(): Promise<UnitState>;
+  unitApply(p: Payload): Promise<Applied>;
+};
+
+/** 名前（ctx.id.name）は alarm の中で読めないことがある。名前は、読めたときに食い違いを断るのにだけ使い、役は container のキーで決める */
+export type Role = { kind: "main" } | { kind: "unit"; id: string } | { kind: "fresh"; id: string } | { kind: "refuse"; name: string | undefined; key: string | undefined };
+export function roleOf(name: string | undefined, key: string | undefined): Role {
+  if (key !== undefined) return isUnitId(key) && (name === undefined || name === unitName(key)) ? { kind: "unit", id: key } : { kind: "refuse", name, key };
+  if (name === undefined || name === MAIN) return { kind: "main" };
+  const id = name.startsWith("container:") ? name.slice("container:".length) : "";
+  return isUnitId(id) ? { kind: "fresh", id } : { kind: "refuse", name, key };
+}
+
+type Unsettled = { session: string; ranMs: number };
+const none = async () => {};
+const no = async () => false;
+
+export class Box {
+  readonly life: Lifecycle;
+  private limits: Limits;
+  private used = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly ctx: DurableObjectState,
+    env: Env,
+    readonly id: string,
+    private readonly container: Container,
+    private readonly ledger: LedgerApi,
+  ) {
+    this.limits = readLimits(env);
+    this.life = new Lifecycle(ctx, env, container, this.asLedger(), this.asUnit());
+  }
+
+  private note(event: string, data?: Record<string, unknown>) {
+    return this.ledger.unitNote(this.id, event, data).catch((e) => console.error(`unit ${this.id} note ${event}: ${message(e)}`));
+  }
+
+  /** コンテナの中の置き場は種類ごとに1つなので、1つずつ順に置く */
+  private put(p: Payload): Promise<void> {
+    const run = this.queue.then(async () => {
+      if (p.what === "github") await this.container.applyGitHub(p.github);
+      else if (p.what === "mcp") await this.container.applyMcp(p.names);
+      else {
+        if (p.clear) await this.container.clearRepoEnv();
+        for (const r of p.repos) await this.container.putRepoEnv(r.repo, r.vars);
+      }
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+  private async fetchAndPut(what: Pushed) {
+    await this.put(await this.ledger.unitPayload(this.id, what));
+  }
+
+  private asLedger(): Ledger {
+    return {
+      note: (event, data) => this.note(event, data),
+      limits: async () => this.limits,
+      rewriteRunFiles: none,
+      applyGitHub: () => this.fetchAndPut("github"),
+      githubChanged: async () => {
+        try {
+          await this.fetchAndPut("github");
+        } catch (e) {
+          await this.note("github-apply-failed", { error: message(e) });
+          await this.life.stop("key-changed");
+        }
+      },
+      applyMcp: () => this.fetchAndPut("mcp").catch((e) => this.note("mcp-apply-failed", { error: message(e) })),
+      writeAllEnv: () => this.fetchAndPut("env").catch((e) => this.note("env-write-failed", { error: message(e) })),
+      ingestEnvReports: none,
+      applyT3Defaults: async () => applyT3Defaults(this.ctx.storage, this.container, await this.ledger.unitModel(), (event, data) => this.note(event, data)),
+      writeLinks: none,
+      writeClues: none,
+      ingestStarts: none,
+      linkTick: no,
+      activeLinks: async () => [],
+      failLink: none,
+      dropLostTargets: none,
+      runRepoJob: no,
+      runTick: no,
+      canStartRun: no,
+      failActiveRuns: none,
+      syncSessions: none,
+      pruneWorktrees: none,
+    };
+  }
+
+  private asUnit(): Unit {
+    return {
+      id: this.id,
+      read: async <T>(key: LedgerKey) => (await this.ledger.unitRead(this.id, key)) as T | undefined,
+      used: async () => this.used,
+      beat: async (s) => {
+        const r = await this.ledger.unitBeat(this.id, s.id);
+        this.limits = r.limits;
+        this.used = r.used;
+        return r.stop;
+      },
+      ready: async (s, environment) => {
+        const other = await this.ledger.unitReady(this.id, s.id, environment);
+        if (!other) return null;
+        await this.ctx.storage.put("lastError", msg("environment_conflict", { other }));
+        return "env-conflict";
+      },
+      closed: async (s, ranMs) => {
+        try {
+          await this.ledger.unitClosed(this.id, s.id, ranMs);
+          await this.ctx.storage.delete("unsettled");
+        } catch (e) {
+          console.error(`unit ${this.id} closed: ${message(e)}`);
+          await this.ctx.storage.put("unsettled", { session: s.id, ranMs } satisfies Unsettled);
+        }
+      },
+      // この段では main 以外の台に画面の中継が届かず、止めた後にすれ違いでコンテナが起きることが無い。
+      // 止め終えた台に alarm を残すと、前の版のコードがその alarm で main のコンテナを扱うため、予約しない（docs/10）
+      strayCheck: false,
+    };
+  }
+
+  start(a: UnitStart) {
+    this.limits = a.limits;
+    this.used = a.used;
+    return this.life.start(a.apiOnly, a.session);
+  }
+
+  stop(reason: StopReason) {
+    return this.life.stop(reason);
+  }
+
+  async check(): Promise<UnitState> {
+    const s: Session | undefined = await this.life.session();
+    if (!s) return { phase: "none", session: null, unsettled: null };
+    if (s.phase !== "stopped" && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+    return { phase: s.phase, session: s.id, unsettled: (await this.ctx.storage.get<Unsettled>("unsettled")) ?? null };
+  }
+
+  /** 起動の途中の台には置かない。起動の終わりに rev を比べて置き直す（lib/lifecycle.ts の boot） */
+  async apply(p: Payload): Promise<Applied> {
+    if ((await this.life.session())?.phase !== "running") return { ok: true, applied: false };
+    try {
+      await this.put(p);
+      return { ok: true, applied: true };
+    } catch (e) {
+      const stop = p.what === "github" || (p.what === "env" && p.strict);
+      if (stop) await this.life.stop("key-changed");
+      return { ok: false, error: message(e), stopped: stop };
+    }
+  }
+}
+
+export class UnitHost {
+  private roleP: Promise<Role> | undefined;
+  private boxRef: Box | undefined;
+  constructor(
+    private readonly kv: Pick<DurableObjectStorage, "get" | "put">,
+    private readonly name: string | undefined,
+    private readonly make: (id: string) => Box,
+  ) {}
+
+  role(): Promise<Role> {
+    return (this.roleP ??= this.kv.get<string>("container").then((key) => roleOf(this.name, key)));
+  }
+  async ledgerOnly() {
+    const role = await this.role();
+    if (role.kind !== "main") throw new Error(`not the ledger: ${JSON.stringify(role)}`);
+  }
+  private box(id: string) {
+    return (this.boxRef ??= this.make(id));
+  }
+  private async unit(): Promise<Box | null> {
+    const role = await this.role();
+    if (role.kind === "fresh") return null;
+    if (role.kind !== "unit") throw new Error(`not a unit: ${JSON.stringify(role)}`);
+    return this.box(role.id);
+  }
+
+  async alarm(main: () => Promise<void>) {
+    const role = await this.role();
+    if (role.kind === "main") return main();
+    if (role.kind === "unit") return this.box(role.id).life.alarm();
+    console.error(`alarm ignored: ${JSON.stringify(role)}`);
+  }
+
+  /** container は alarm より先に書く。alarm の中で名前が読めず、キーも無いと main とみなすため */
+  async start(a: UnitStart): Promise<Result> {
+    const role = await this.role();
+    if (role.kind === "fresh" && role.id === a.id) {
+      await this.kv.put("container", a.id);
+      this.roleP = Promise.resolve({ kind: "unit", id: a.id });
+    } else if (role.kind !== "unit" || role.id !== a.id) throw new Error(`not the unit ${a.id}: ${JSON.stringify(role)}`);
+    return this.box(a.id).start(a);
+  }
+  async stop(reason: StopReason): Promise<{ ok: boolean }> {
+    return (await this.unit())?.stop(reason) ?? { ok: false };
+  }
+  async check(): Promise<UnitState> {
+    return (await this.unit())?.check() ?? { phase: "none", session: null, unsettled: null };
+  }
+  async apply(p: Payload): Promise<Applied> {
+    return (await this.unit())?.apply(p) ?? { ok: true, applied: false };
+  }
+}

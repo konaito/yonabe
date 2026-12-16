@@ -45,7 +45,7 @@ case "${1:-}" in
       s=$(printf '%s' "$r" | jq -r .run.state)
       echo "$(date +%T) $s $(printf '%s' "$r" | jq -c '{turns:.run.turns,pr:.run.prUrl,error:.run.error.kind}')" >&2
       case "$s" in done|failed|cancelled) printf '%s\n' "$r"; exit 0 ;; esac
-      [ "$(date +%s)" -lt "$end" ] || die "待ちきれなかった（$s）"
+      [ "$(date +%s)" -lt "$end" ] || die "待ちきれなかった（${s}）"
       sleep 15
     done ;;
   raw) out=$(req -X "$2" "$RUNS_URL$3" ${4:+-d "$4"}); echo "${out##*$'\n'} ${out%$'\n'*}" ;;

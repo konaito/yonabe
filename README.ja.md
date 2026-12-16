@@ -315,6 +315,7 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 | `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
+| `limits.containers` | `1` | 同時に動かすコンテナの数。画面からは変えません |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |
@@ -388,6 +389,8 @@ bun run setup
 ```
 
 動いているコンテナは、止まるまで前のイメージのままです。Durable Objectも、5分ほど前の版のまま動くことがあります。
+
+前の版に戻すときも、先に「保存して止める」を押し、止まってから戻してください。理由は[docs/10](docs/10-containers.md)にあります。
 
 別のコンピューターから更新するときは、`~/.config/yonabe/<名前>/`を写してから、`bun run setup --name <名前>`を流してください。設定の写しもこのディレクトリにあります。
 
