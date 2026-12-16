@@ -227,25 +227,36 @@ export const publicView = (v: LinkView<StoredLink>, lang: Lang): LinkView => ({ 
 
 // ---- 履歴と t3 の左の一覧
 
-/** 対象の会話が t3 の一覧に残っているか。startedAt は今回の起動の時刻。履歴の控えがまだ無い対象を生きていると数えるのは、今回の起動で起こした直後だけ */
+/** 履歴の控えが無いのは、起こした直後か、控えを取る前に落ちたとき。今回の起動（startedAt）より前に始まっていれば、落ちたと見る */
 const alive = (l: StoredLink, target: Session | undefined, startedAt: number) => Boolean(l.target) && (target ? target.gone !== true : (l.readyAt ?? l.createdAt) >= startedAt);
 
-/** 元の会話の画面に返すつなぎ。一覧に無い対象（消した、アーカイブした、失われた）へは移らせない。失われたことは、元の会話を続けるまで見せる */
+/** 一覧に無い会話へ移らせると、t3 は新しい会話の下書きを開き、元の会話を開けなくなる */
 export function sourceView(l: StoredLink, source: Session | undefined, target: Session | undefined, startedAt: number): LinkView<StoredLink> {
   const gone = l.state === "ready" && !alive(l, target, startedAt);
   const continued = l.lostAt !== undefined && (source?.updatedAt ?? 0) > l.lostAt;
   return gone || continued ? { link: null, role: null } : { link: l, role: "source" };
 }
 
-/**
- * 起動のときに、失われたと決めてよい対象の会話。調べるのは、戻した退避（savedAt）より後に始まったものだけ。
- * 元の会話は読めて、対象だけを t3 が無いと答えたときに決める。両方とも無いときは、t3 が履歴を読み終えていないことがある
- */
-export async function lostTargets(links: StoredLink[], savedAt: number, look: (threadId: string) => Promise<"there" | "missing" | "unknown">): Promise<StoredLink[]> {
+/** 起動のときに対象の会話を t3 に聞く時間の合計の上限。t3 への要求には時間の上限が無く、返らなければ起動が終わらない */
+const LOOK_LIMIT_MS = 10_000;
+/** 元の会話も確かめるのは、t3 が履歴を読み終えていないと、残っている対象の会話も無いと答えることがあるため */
+export async function lostTargets(links: StoredLink[], savedAt: number, look: (threadId: string) => Promise<"there" | "missing" | "unknown">, limitMs = LOOK_LIMIT_MS): Promise<StoredLink[]> {
+  const unsaved = links.filter((l) => l.state === "ready" && l.target && (l.readyAt ?? 0) > savedAt);
+  if (!unsaved.length) return [];
   const out: StoredLink[] = [];
-  for (const l of links) {
-    if (l.state !== "ready" || !l.target || (l.readyAt ?? 0) <= savedAt) continue;
-    if ((await look(l.target.threadId)) === "missing" && (await look(l.source.threadId)) === "there") out.push(l);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"unknown">((resolve) => {
+    timer = setTimeout(() => resolve("unknown"), limitMs);
+  });
+  try {
+    for (const l of unsaved) {
+      const target = await Promise.race([look(l.target!.threadId), late]);
+      const source = target === "missing" ? await Promise.race([look(l.source.threadId), late]) : target;
+      if (source === "unknown") break;
+      if (target === "missing" && source === "there") out.push(l);
+    }
+  } finally {
+    clearTimeout(timer);
   }
   return out;
 }

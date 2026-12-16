@@ -757,7 +757,7 @@ class WorkspaceObject extends DurableObject<Env> {
     return hiddenThreads(await this.sessionList(), await this.allLinks(), (await this.session())?.startedAt);
   }
 
-  /** 退避から戻した直後、画面を開けるようになる前に1回だけ呼ぶ。確かめられなくても起動は止めない。そのときは履歴の控えが、次の見回りで対象を外す */
+  /** 失敗しても起動は止めない。次の見回りが履歴の控えに印を付ければ、元の会話は開ける */
   private async dropLostTargets(savedAt: number) {
     const look = (id: string) =>
       this.withMcp((t) => container.hasThread(t, id)).then(
@@ -767,11 +767,15 @@ class WorkspaceObject extends DurableObject<Env> {
           return "unknown" as const;
         },
       );
-    for (const l of await lostTargets(await this.allLinks(), savedAt, look)) {
-      if (!(await this.patchLink(l.id, { state: "failed", error: msg("link_target_lost", { repo: l.repo }), lostAt: Date.now() }, "ready"))) continue;
-      const sess = await this.kv.get<HistoryEntry>(`sess:${l.target!.threadId}`);
-      if (sess) await this.putSession({ ...sess, gone: true });
-      await this.note("link-target-lost", { link: l.id, repo: l.repo });
+    try {
+      for (const l of await lostTargets(await this.allLinks(), savedAt, look)) {
+        if (!(await this.patchLink(l.id, { state: "failed", error: msg("link_target_lost", { repo: l.repo }), lostAt: Date.now() }, "ready"))) continue;
+        const sess = await this.kv.get<HistoryEntry>(`sess:${l.target!.threadId}`);
+        if (sess) await this.putSession({ ...sess, gone: true });
+        await this.note("link-target-lost", { link: l.id, repo: l.repo });
+      }
+    } catch (e) {
+      console.error(`links: ${message(e)}`);
     }
   }
 
@@ -1990,8 +1994,7 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /**
    * 新しい退避から順に戻す。戻せなかったものには印を付け、次に古いものを試す。
-   * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため。
-   * 返すのは、戻した退避を取り始めた時刻。退避が無ければ 0
+   * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため
    */
   private async restoreLatest(): Promise<number> {
     const list = (await this.kv.get<Backup[]>("backups")) ?? [];

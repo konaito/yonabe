@@ -335,7 +335,6 @@ export async function readThread(token: string, threadId: string): Promise<Threa
 export const readHead = async (token: string, threadId: string): Promise<Head> =>
   ((await mcpTool(token, "t3_thread_read", { threadId, limit: 1, runLimit: 1 })) as { thread: Head }).thread;
 
-/** t3 にその会話があるか。t3 が無いと答えたときだけ false。届かない、断られたときは投げる */
 export const hasThread = (token: string, threadId: string): Promise<boolean> =>
   readHead(token, threadId).then(
     () => true,

@@ -258,6 +258,13 @@ test("確かめられないときと、t3 が元の会話もまだ読めない�
   expect(await lostTargets([ready()], now, async (id) => (id === "src" ? "unknown" : "missing"))).toEqual([]);
   expect(await lostTargets([ready()], now, answers([]))).toEqual([]);
 });
+test("t3 に届かなければ残りを調べず、応答が返らなければ上限で打ち切る", async () => {
+  const asked: string[] = [];
+  const look = async (id: string) => (asked.push(id), asked.length === 1 ? ("unknown" as const) : id === "src" ? ("there" as const) : ("missing" as const));
+  expect(await lostTargets([ready(), ready()], now, look)).toEqual([]);
+  expect(asked).toEqual(["mcp:t"]);
+  expect(await lostTargets([ready(), ready()], now, () => new Promise(() => {}), 20)).toEqual([]);
+}, 2_000);
 test("t3 が会話は無いと答えたときだけを読み分ける", () => {
   const reason = '{"_tag":"OrchestratorMcpFailure","code":"thread_not_found","message":"Thread mcp:t is no longer available."}';
   expect(saysNoThread(msg("t3_mcp_error", { tool: "t3_thread_read", reason }))).toBe(true);
