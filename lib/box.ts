@@ -10,7 +10,7 @@ import { isUnitId, unitName, type UnitState } from "./fleet";
 import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } from "./history";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
-import { msg } from "./messages";
+import { msg, type Text } from "./messages";
 import { message } from "./redact";
 import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
 
@@ -47,7 +47,12 @@ export type UnitApi = {
   unitApply(p: Payload): Promise<Applied>;
   unitWake(): Promise<void>;
   unitStopThread(threadId: string): Promise<void>;
+  unitAccess(): Promise<{ bearer: string } | null>;
+  unitSuspect(): Promise<void>;
+  unitOpen(): Promise<void>;
+  unitView(): Promise<UnitView>;
 };
+export type UnitView = { phase: Session["phase"]; error: Text | null };
 
 /** 名前（ctx.id.name）は alarm の中で読めないことがある。名前は、読めたときに食い違いを断るのにだけ使い、役は container のキーで決める */
 export type Role = { kind: "main" } | { kind: "unit"; id: string } | { kind: "fresh"; id: string } | { kind: "refuse"; name: string | undefined; key: string | undefined };
@@ -242,6 +247,32 @@ export class Box {
   async wake() {
     if ((await this.life.session())?.phase === "running") await this.ctx.storage.setAlarm(Date.now());
   }
+  /**
+   * 中継が台のコンテナへ送る前に呼ぶ。中継が届く間はコンテナが inactivityTimeoutMs で止まらないので、
+   * alarm が落ちていれば予約し直す（docs/10 の「落ちたとき」）。中継は毎秒のように来るので、見るのは30秒に1回まで
+   */
+  private aliveAt = 0;
+  async access(): Promise<{ bearer: string } | null> {
+    const a = await this.life.access();
+    if (a && Date.now() - this.aliveAt >= 30_000) {
+      this.aliveAt = Date.now();
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+    }
+    return a;
+  }
+  suspect() {
+    return this.life.suspect();
+  }
+  /** 人が開いた台は、main と同じ止めるまでの時間（limits.idleMs）で止める */
+  async open() {
+    const s = await this.life.session();
+    if (s?.apiOnly && (s.phase === "starting" || s.phase === "running")) await this.life.patch({ apiOnly: false });
+  }
+  async view(): Promise<UnitView> {
+    const [s, error] = await Promise.all([this.life.session(), this.ctx.storage.get<Text>("lastError")]);
+    return { phase: s?.phase ?? "stopped", error: error ?? null };
+  }
+
   /** 止めた台のコンテナを起こさないよう、動いているときだけ触る */
   async stopThread(threadId: string) {
     if ((await this.life.session())?.phase === "running" && (await this.container.running())) await this.container.stopThread(threadId);
@@ -317,5 +348,17 @@ export class UnitHost {
   }
   async stopThread(threadId: string): Promise<void> {
     await (await this.unit())?.stopThread(threadId);
+  }
+  async access(): Promise<{ bearer: string } | null> {
+    return (await this.unit())?.access() ?? null;
+  }
+  async suspect(): Promise<void> {
+    await (await this.unit())?.suspect();
+  }
+  async open(): Promise<void> {
+    await (await this.unit())?.open();
+  }
+  async view(): Promise<UnitView> {
+    return (await this.unit())?.view() ?? { phase: "stopped", error: null };
   }
 }

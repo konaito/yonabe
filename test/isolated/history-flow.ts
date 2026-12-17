@@ -14,7 +14,7 @@ const now = Date.UTC(2026, 11, 17, 3);
 const at = new Date(now).toISOString();
 const row = (id: string) => stored(`sess:${id}`) as { gone?: boolean; container?: string; branch?: string | null } | undefined;
 
-test("main と台 b の見回りは、互いの行を消えた扱いにしない。履歴と MCP の一覧には両方が並び、b の行は開かずに理由を返す", async () => {
+test("main と台 b の見回りは、互いの行を消えた扱いにしない。履歴と MCP の一覧には両方が並ぶ（b の行を開く流れは test/isolated/route-flow.ts）", async () => {
   setSystemTime(now);
   t3.projects = [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }];
   t3.list = [{ threadId: "m1", projectId: "p", title: "入口の会話", updatedAt: at, link: "https://yonabe.example.com/env-main/m1" }];
@@ -42,7 +42,6 @@ test("main と台 b の見回りは、互いの行を消えた扱いにしない
   expect(h.sessions.map((s) => [s.threadId, s.container ?? "main"]).sort()).toEqual([["b1", "b"], ["m1", "main"]]);
   const tokenId = (stored("apiTokens") as { id: string }[])[0].id;
   expect((await ledger.listSessions({ tokenId })).sessions.map((s) => s.threadId).sort()).toEqual(["b1", "m1"]);
-  expect(await ledger.openSession("b1")).toEqual({ ok: false, error: { code: "session_other_container" } });
   expect(await ledger.openSession("m1")).toMatchObject({ ok: true, path: "/env-main/m1" });
 
   await ledger.unitSessions("b", "sb", { list: { ...list, threads: [] } });

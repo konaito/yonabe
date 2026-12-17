@@ -1,16 +1,21 @@
 import { defineHandler } from "void";
-import { workspace } from "../durable-objects/workspace";
+import { unitWorkspace, workspace } from "../durable-objects/workspace";
 import { containerOf, MAIN_CONTAINER } from "../lib/container";
 import { errorBody, msg, pickLang } from "../lib/messages";
 import { relayable } from "../lib/proxy";
 import { relay as relayTo } from "../lib/relay";
+import { unitContainer } from "../lib/units";
 
 const relay = defineHandler(async (c) => {
   const req = c.req.raw;
   const lang = pickLang(c.req.header("accept-language"));
   if (!relayable(new URL(req.url).pathname)) return c.json(errorBody(msg("no_route"), lang), 404);
-  const ws = workspace();
-  return relayTo(req, { lang, ledger: ws, sandbox: () => containerOf(MAIN_CONTAINER).openSandbox() });
+  return relayTo(req, {
+    lang,
+    ledger: workspace(),
+    unit: unitWorkspace,
+    sandbox: (id) => (id === MAIN_CONTAINER ? containerOf(MAIN_CONTAINER) : unitContainer(id)).openSandbox(),
+  });
 });
 
 export const GET = relay;

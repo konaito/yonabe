@@ -10,6 +10,7 @@ const ENV_STORE = "yonabe-env";
 
 /** t3 が初めて起動したときに作る UUID。形をゆるめると、/settings/… や /draft/… まで environmentId に見える */
 const ENV_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+export const isEnvironmentId = (v: string) => ENV_ID.test(v);
 
 type Explicit = "query" | "header" | "path";
 export type Route =

@@ -174,6 +174,10 @@ function unitApi(id: string): UnitApi {
     unitApply: async (p) => h().apply(p),
     unitWake: async () => h().wake(),
     unitStopThread: async (t) => h().stopThread(t),
+    unitAccess: async () => h().access(),
+    unitSuspect: async () => h().suspect(),
+    unitOpen: async () => h().open(),
+    unitView: async () => h().view(),
   };
 }
 const unitKv = (id: string) => hostOf(id).kv;

@@ -10,7 +10,7 @@ const { relay } = await import("../../lib/relay");
 type Ledger = {
   startEnvironment(env: string): Promise<{ ok: boolean; error?: { code: string; args?: Record<string, unknown> } }>;
   environmentView(env: string): Promise<{ phase: string } | null>;
-  openSession(threadId: string): Promise<{ ok: boolean; path?: string | null; unit?: boolean; error?: { code: string } }>;
+  openSession(threadId: string): Promise<{ ok: boolean; path?: string | null; phase?: string; unit?: boolean; error?: { code: string } }>;
 };
 const ledger = api as unknown as Ledger;
 const ORIGIN = "https://yonabe.example.com";
@@ -116,13 +116,14 @@ test("起こす画面のボタンで台を起こす。人が起こした台は�
 });
 
 test("同時の台数の上限に当たると、台を起こさず理由を返す。ほかの台を止めない", async () => {
+  await reset({ MAX_CONTAINERS: "2" });
   const r = await stoppedUnit();
   const unit = r.container!;
   await mainUp();
   const other = await post();
   await running(other.id);
   const boots = boxOf(unit).boots;
-  expect(await ledger.startEnvironment(envOf(unit))).toEqual({ ok: false, error: { code: "container_limit", args: { max: 3 } } });
+  expect(await ledger.startEnvironment(envOf(unit))).toEqual({ ok: false, error: { code: "container_limit", args: { max: 2 } } });
   expect([boxOf(unit).boots, phaseOf("main"), phaseOf(`container:${other.container}`)]).toEqual([boots, "running", "running"]);
   const opened = await ledger.openSession(run(r.id).threadId!);
   expect(opened).toMatchObject({ ok: false, error: { code: "container_limit" } });
@@ -176,7 +177,12 @@ test("動いている台の alarm が無くなっていたら、中継が予約�
   const name = `container:${r.container}`;
   const path = `/threads/${envOf(r.container!)}/${run(r.id).threadId}`;
   dropAlarm(name);
+  await relay(call(path), deps());
+  expect(alarmOf(name)).not.toBeNull();
+  dropAlarm(name);
+  await relay(call(path), deps());
   expect(alarmOf(name)).toBeNull();
+  await pass(31_000);
   await relay(call(path), deps());
   expect(alarmOf(name)).not.toBeNull();
 });

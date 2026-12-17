@@ -229,6 +229,7 @@ const ERRORS = {
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
     "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
   ],
+  environment_not_found: ["No container has this conversation. Open it from the history in Yonabe", "この会話のコンテナが見つかりません。Yonabe の履歴から開いてください"],
   session_other_container: [
     "This session runs in another container. Opening it from the history is not supported yet",
     "このセッションは別のコンテナで動いています。履歴からはまだ開けません",
@@ -507,6 +508,23 @@ const LINK = {
   source: ["Open the first conversation", "元の会話を開く"],
 } as const satisfies Record<string, Pair>;
 
+/** 会話のコンテナが止まっているときの画面の文（lib/unit-page.ts）。script も textContent に入れるので、HTML の印を書かない */
+const UNIT = {
+  stopped: ["This conversation's container is stopped", "この会話のコンテナは止まっています"],
+  stopped_note: ["Starting it restores the conversation from the last backup. It stops again when it has been idle for a while.", "起こすと、最後に保存したところから会話を戻します。しばらく使わないと、また止まります。"],
+  starting: ["Starting this conversation's container", "この会話のコンテナを起こしています"],
+  starting_note: ["The page reloads when it is ready.", "起きたら、この画面を読み込み直します。"],
+  stopping: ["This conversation's container is saving and stopping", "この会話のコンテナを保存して止めています"],
+  stopping_note: ["You can start it again when it has stopped.", "止まり終えたら、もう一度起こせます。"],
+  missing: ["Conversation not found", "会話が見つかりません"],
+  start: ["Start", "起こす"],
+  reload: ["Reload", "読み込み直す"],
+  waited: ["It is taking longer than expected. Reload to check again.", "思ったより時間がかかっています。読み込み直して、もう一度確かめてください。"],
+  yonabe: ["Open Yonabe", "Yonabe を開く"],
+  failed: ["Yonabe returned {status}", "Yonabe の応答 {status}"],
+  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
+} as const satisfies Record<string, Pair>;
+
 /** /yonabe の script が使う文。textContent に入れるので、HTML の印を書かない */
 const SCRIPT = {
   phase_stopped: ["Stopped", "止まっています"],
@@ -695,7 +713,7 @@ const CHAT = {
   unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
-export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT };
+export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT };
 
 export type Code = keyof typeof ERRORS;
 type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
@@ -761,3 +779,4 @@ export const html = (key: keyof typeof HTML, lang: Lang): string => HTML[key][at
 export const linkText = (key: keyof typeof LINK, lang: Lang, repo: string): string => LINK[key][at(lang)].replaceAll("{repo}", () => repo);
 export const chatText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(CHAT).map(([k, v]) => [k, v[at(lang)]]));
 export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));
+export const unitText = (lang: Lang) => Object.fromEntries(Object.entries(UNIT).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof UNIT, string>;
