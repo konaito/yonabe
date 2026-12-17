@@ -202,7 +202,7 @@ Workerは、どのコンテナからの要求かは見分けられる。Sandbox�
 
 偽れない区別には、runを1件ずつ別のコンテナで動かす必要がある。コンテナのidは、中継の判定（台帳の`mcpOpen`）に渡している。`limits.containers`が2以上なら、runは専用のコンテナで動き、`Run`の`container`にそのidが入る（#50）。判定はまだどのコンテナでも同じで、どれかのrunが動いている間は、全部のコンテナで絞る。runのコンテナからの要求だけを絞るのは#46で行う。
 
-本番でSandboxの名前を読めるかは、確かめていない。読めないときはidが無いまま中継に届き、`GET /yonabe/api/mcp`の`calls[].container`が`null`になる。判定は変わらない。Sandboxは、interceptを登録するたびに、そのidを`{"egress":"intercept","container":…}`の1行でログに出す。
+本番のSandboxが名前を読めることは、持ち主の環境で確かめた（2026-12-17）。会話から道具を1回呼ぶと、`GET /yonabe/api/mcp`の`calls[].container`が`main`になった。runの専用のコンテナからの要求は、本番では試していない。読めないときはidが無いまま中継に届き、この欄が`null`になる。判定は変わらない。Sandboxは、interceptを登録するたびに、そのidを`{"egress":"intercept","container":…}`の1行でログに出す。この行がWorkers Logsに届くのは、起動よりかなり後になる（`.claude/skills/verify-yonabe/features/logs.md`）。
 
 ## 呼び出しの記録
 

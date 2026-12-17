@@ -30,7 +30,7 @@ export AC_SESSION=<使ったことのない名前>
 D=<本体の checkout>/artifacts/verify/<日時>; mkdir -p "$D"
 t3() { agent-browser --session "$AC_SESSION" open "$1" >/dev/null; agent-browser --session "$AC_SESSION" wait 3000 >/dev/null; }
 inside() { scripts/cloud.sh term scripts/mcp-gateway-inside.sh "$D/$1.png" "${@:2}"; }
-calls() { scripts/cloud.sh mcp | jq -r '.calls[]|"\(.at/1000|todate) \(.tool) \(.outcome) runs=\(.runs|join(","))"' | head -"$1"; }
+calls() { scripts/cloud.sh mcp | jq -r '.calls[]|"\(.at/1000|todate) \(.tool) \(.outcome) container=\(.container) runs=\(.runs|join(","))"' | head -"$1"; }
 
 # 1. 登録する前
 scripts/cloud.sh open && scripts/cloud.sh start && scripts/cf-instance.sh      # started_at を控える
@@ -61,7 +61,7 @@ scripts/cloud.sh stop; sleep 40; scripts/cf-instance.sh                        #
 | --- | --- |
 | `none` | 名前のアドレスが出て、`initialize` に `no such MCP server` が返る。登録が1つも無ければ settings は空 |
 | `mcp-add` | `onlyReadOnlyAllowed` が true。トークンが API の応答かページに出ていれば、この命令が失敗する |
-| `tools` | `calls` に `get_me ok` と `create_repository refused` が増える。`tools/list` の `has_create_repository` が false |
+| `tools` | `calls` に `get_me ok` と `create_repository refused` が増え、どちらも `container=main`。`tools/list` の `has_create_repository` が false |
 | `scan` | プロセスとファイルの2行とも `unreadable=0 upstream=0 control=1`。`other` は配布物の中の似た形の文字列 |
 | run の間 | `calls` の一番上が `get_me refused` で、`runs` に run の id がある |
 | run の後 | `calls` の一番上が `get_me ok` |
@@ -70,6 +70,14 @@ scripts/cloud.sh stop; sleep 40; scripts/cf-instance.sh                        #
 片付け: 試験の API トークンを画面で消し、試験用 repo の PR と issue を閉じる。t3 の画面には試験のスレッドが残る。
 
 この確かめは2026-12-16に本番で1回通した。そのときの台本をこの形にまとめた後は、手元で1と2と4を流しただけで、本番では流していない（2の `turn` と3は手元でも流していない）。本番で通したときは、3の run を `runs.sh post` でなく `bun scripts/mcp.ts call create_run` で送った。
+
+### どのコンテナからの要求か（#43）
+本番の Sandbox が自分の名前を読めていることは、MCP の記録の `container` で見る。登録済みのサーバと、読むだけの道具が1つあれば足りる。
+
+1. `scripts/cloud.sh start` の後に新しいスレッドを開き、`turn` でその道具を1回呼ばせる
+2. `scripts/cloud.sh mcp | jq -c '.calls[0]|{at,tool,outcome,container}'` の `container` が `"main"` になっている。run の専用のコンテナから呼んだときは、その run の `container` と同じ id になる
+
+`null` なら、Sandbox が名前を読めていない。どこにも `main` の既定値は無く、`lib/egress.ts` の `egressFrom` が、props の値が `main` か台の id のときだけ値を返す。Workers Logs の `intercept` の行は遅れて届くので、判定に使わない（`features/logs.md`）。
 
 ## Gotchas
 - 端末は canvas に描かれる。コンテナの中の出力は `term` が撮った画像で見て、判定は `calls` の `outcome` と `runs` で決める。`== end` が写っていなければ、`AC_TERM_WAIT` を伸ばして撮り直す
