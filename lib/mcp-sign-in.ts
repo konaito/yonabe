@@ -58,10 +58,16 @@ export class McpSignIn {
     };
   }
 
+  private async clientOf(s: OAuthServer | null, target: OAuthTarget): Promise<OAuthClient | null> {
+    return s && s.signIn.target.server.issuer === target.server.issuer ? (await this.secretsOf(s)).client : null;
+  }
+
   /** 登録し直すと前のログインが残るサービスがあるので、つなぎ直しでは、前の client をそのまま使う。貼った client は登録し直せない */
-  private async clientFor(target: OAuthTarget, redirectUri: string, prev: OAuthServer | null, given: { id: string; secret: string } | null): Promise<OAuthClient> {
+  private async clientFor(target: OAuthTarget, redirectUri: string, prev: OAuthServer | null, given: { id: string; secret: string } | null, from: OAuthServer | null): Promise<OAuthClient> {
     if (given) return pasted(target, given, redirectUri);
-    const kept = prev && prev.signIn.target.server.issuer === target.server.issuer ? (await this.secretsOf(prev)).client : null;
+    const copied = await this.clientOf(from, target);
+    if (copied?.from === "pasted") return { ...copied, redirectUri };
+    const kept = await this.clientOf(prev, target);
     if (kept?.from === "pasted") return { ...kept, redirectUri };
     if (kept && kept.redirectUri === redirectUri && (kept.expiresAt === null || kept.expiresAt > Date.now() + PENDING_MS)) return kept;
     return register(target, redirectUri, this.send);
@@ -70,10 +76,12 @@ export class McpSignIn {
   async start(
     p: { name: string; url: string; redirectUri: string; browser: string; client?: { id: string; secret: string } | null },
     prev: McpServer | null,
+    from: McpServer | null = null,
   ): Promise<{ ok: true; authorizeUrl: string } | { ok: false; error: Msg }> {
     try {
       const target = await discover(p.url, this.send, presetScope(p.url));
-      const client = await this.clientFor(target, p.redirectUri, prev?.auth === "oauth" && prev.url === p.url ? prev : null, p.client ?? null);
+      const same = (s: McpServer | null) => (s?.auth === "oauth" && s.url === p.url ? s : null);
+      const client = await this.clientFor(target, p.redirectUri, same(prev), p.client ?? null, same(from));
       const state = random();
       const { url, verifier } = await authorizeUrl(target, client, state);
       const next: Pending = { name: p.name, url: p.url, at: Date.now(), browser: await sha256(p.browser), redirectUri: p.redirectUri, target, box: await seal(JSON.stringify({ client, verifier }), this.secret, "mcp-oauth") };
@@ -99,6 +107,7 @@ export class McpSignIn {
     if (p.at + PENDING_MS <= Date.now() || p.browser !== browser || p.redirectUri !== c.redirectUri) return invalid;
     try {
       checkIssuer(p.target.server, c.iss);
+      if (c.error === "client_user_mismatch") return { ok: false, error: msg("mcp_oauth_client_user_mismatch") };
       if (c.error !== null) return { ok: false, error: c.error === "access_denied" ? msg("mcp_oauth_denied") : msg("mcp_oauth_refused", { reason: errorCode(c.error) }) };
       if (!c.code || c.code.length > 4096) return invalid;
       const { client, verifier } = JSON.parse(await open(p.box, this.secret, "mcp-oauth")) as { client: OAuthClient; verifier: string };

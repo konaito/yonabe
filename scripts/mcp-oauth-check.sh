@@ -170,32 +170,49 @@ press '#mcp-list li[data-server=paste-check] button[data-action=delete]'; until_
 check "消すと、サービスの側のログインを取り消す" "$(gfake | jq -c '[.revoked,.grants[-1].dead]')" '[1,true]'
 
 echo "## Gmail をつないだ後に、別のアカウントをつなぐ"
-# ボタンから先は本物の Google に移るので、欄が出て、送れる名前かを見る所で止める。つなぐのは、下の欄から偽物へ
-paste_account() { # <名前>
-  local made; made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; gvalues+=$'\n'"$(jq -r .secret <<<"$made")"
+# ボタンから先は本物の Google に移るので、名前を見る所で止めるか、ページの中で fetch を差し替える。つなぐのは、下の欄から偽物へ
+client_panel() { # <名前>
   js "document.getElementById('mcp-name').value='$1'; document.getElementById('mcp-url').value='$GFAKE/mcp'; 'ok'" >/dev/null
   press '#mcp-add'; until_js "!document.getElementById('mcp-client').hidden && document.getElementById('mcp-client').dataset.server === '$1'"
-  js "document.getElementById('mcp-client-id').value='$(jq -r .id <<<"$made")'; document.getElementById('mcp-client-secret').value='$(jq -r .secret <<<"$made")'; 'ok'" >/dev/null
+}
+allow_client() { # <名前>
   press '#mcp-client-connect'; until_js 'document.getElementById("allow")'; press '#allow'
   until_js "document.querySelector('#mcp-list li[data-server=$1][data-sign-in=ok]')"; sleep 1
 }
 tool_of() { docker exec -i -u node "$C" curl -sS -m 60 -X POST "https://mcp-gateway.internal/$1" -H 'content-type: application/json' --data-binary @- <<<'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fake-search","arguments":{}}}' | jq -r '.result.content[0].text // .error.message'; }
 name_ok() { js "(()=>{const i=document.getElementById('mcp-client-name'); i.value='$1'; i.dispatchEvent(new Event('input')); return String(i.form.noValidate || i.checkValidity())})()"; }
 ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-presets button")'
-paste_account gmail
+made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; gvalues+=$'\n'"$(jq -r .secret <<<"$made")"
+client_panel gmail
+js "document.getElementById('mcp-client-from').value=''; document.getElementById('mcp-client-from').onchange(); document.getElementById('mcp-client-id').value='$(jq -r .id <<<"$made")'; document.getElementById('mcp-client-secret').value='$(jq -r .secret <<<"$made")'; 'ok'" >/dev/null
+allow_client gmail; clients="$(gfake | jq .clients)"
 js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 11-gmail-connected
 check "gmail をつないだ後も、Gmail のボタンがある" "$(js 'String(Boolean(document.querySelector("#mcp-presets button[data-preset=gmail]")))')" true
 press '#mcp-presets button[data-preset=gmail]'; until_js '!document.getElementById("mcp-client").hidden'; shot 12-second-gmail-panel
 check "名前の欄に続きを打つ形で入り、Google の手順が出て、どこへも送らない" "$(js '[document.getElementById("mcp-client-name").value,document.activeElement.id,document.getElementById("mcp-client").dataset.guide,document.getElementById("mcp-client-name-field").hidden].join(" ")') $(ab get url)" "gmail- mcp-client-name google false $URL/yonabe"
 check "続きの無い名前と、いまある名前では送れない" "$(name_ok gmail-) $(name_ok gmail) $(name_ok gmail-work)" "false false true"
 press '#mcp-client-cancel'
-paste_account gmail-work
-js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 13-two-accounts
+client_panel gmail-work; shot 13-same-client
+check "前に貼ったクライアントを使うのが初めの選択で、ID と secret を聞かない" "$(js '[document.getElementById("mcp-client-from").value,document.getElementById("mcp-client").dataset.client,document.getElementById("mcp-client-new").hidden,document.getElementById("mcp-client").checkValidity()].join(" ")')" "gmail same true true"
+allow_client gmail-work
+js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 14-two-accounts
 check "1つ目のログインを残したまま、2つ並ぶ" "$(api GET mcp | jq -c '[.servers[]|select(.name|startswith("gmail"))|[.name,.signIn.state]]') $(gfake | jq -c '[.revoked,[.grants[1:][]|.dead]]')" '[["gmail","ok"],["gmail-work","ok"]] [1,[true,false,false]]'
+check "クライアントは増えない" "$(gfake | jq .clients)" "$clients"
 check "コンテナの中から、どちらの道具も呼べる" "$(tool_of gmail) / $(tool_of gmail-work)" "found by fake-search / found by fake-search"
 press '#mcp-list li[data-server=gmail-work] button[data-action=delete]'; until_js '!document.querySelector("#mcp-list li[data-server=gmail-work]")'
 check "片方を消しても、もう片方は呼べる" "$(tool_of gmail-work | grep -c 'no such MCP server') $(tool_of gmail)" "1 found by fake-search"
 press '#mcp-list li[data-server=gmail] button[data-action=delete]'; until_js '!document.querySelector("#mcp-list li[data-server=gmail]")'
+
+echo "## 本物の Gmail の URL が1つある画面（fetch を差し替え、外へは送らない）"
+js '(()=>{window.sent=[];const real=window.fetch;window.fetch=async(p,i)=>{if(p==="/yonabe/api/mcp/connect"){window.sent.push(JSON.parse(i.body));return Response.json({error:"stopped by the check",code:"x"},{status:400})}if(p==="/yonabe/api/mcp")return Response.json({servers:[{name:"gmail",url:"https://gmailmcp.googleapis.com/mcp/v1self",auth:"oauth",savedAt:Date.now(),runs:false,tools:[],signIn:{state:"ok",reason:null}}],calls:[]});return real(p,i)};loadMcp();return "ok"})()' >/dev/null
+until_js 'document.querySelector("#mcp-list li[data-server=gmail]")'; ab click '#mcp-presets button[data-preset=gmail]' >/dev/null; shot 15-gmail-same-client
+ab click '#mcp-client-connect' >/dev/null; sleep 1
+check "名前の続きを打つまで、つなぐを押しても送らない" "$(js 'String(window.sent.length)+" "+document.activeElement.id')" "0 mcp-client-name"
+ab fill '#mcp-client-name' gmail-work >/dev/null; ab click '#mcp-client-connect' >/dev/null; sleep 1
+check "名前を打って押すと、写す元の名前だけを送る" "$(js 'JSON.stringify(window.sent)')" '[{"name":"gmail-work","url":"https://gmailmcp.googleapis.com/mcp/v1self","clientFrom":"gmail"}]'
+ab select '#mcp-client-from' '' >/dev/null; shot 16-gmail-other-client
+check "別のクライアントを選ぶと、ID と secret の欄と、2つの作り方が出る" "$(js '[document.getElementById("mcp-client").dataset.client,document.getElementById("mcp-client-new").hidden,document.querySelectorAll("#mcp-google details").length,document.getElementById("mcp-client").checkValidity()].join(" ")')" "new false 2 false"
+js 'document.querySelector("#mcp-google details").open=true; document.getElementById("mcp-client").scrollIntoView(); "ok"' >/dev/null; shot 17-google-steps
 values+=$'\n'"$gvalues"
 check "Worker が vite に出したログに、トークンと貼った secret が無い" "$(grep -cF -f <(printf '%s\n' "$values") "$WORK/vite.log" || true)" 0
 check "Worker が vite に出したログに、code の付いた URL が無い" "$(grep -cE '[?&]code=' "$WORK/vite.log" || true)" 0

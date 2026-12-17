@@ -563,6 +563,67 @@ test("Gmail は gmail.readonly だけを求め、offline と同意を付けて r
   expect(fake.grants.at(-1)!.dead).toBe(true);
 });
 
+test("2つ目の Gmail は、前に貼ったクライアントを写してつなげる。写せるのは、同じ URL のサーバに貼ったものだけ", async () => {
+  const { url } = PRESETS.find((p) => p.name === "gmail")!;
+  fake = new FakeOAuth("https://accounts.google.com", url).likeGoogle();
+  const pasted = fake.makeClient(CALLBACK);
+  const connect = async (over: Partial<Parameters<McpRegistry["connect"]>[0]>) => finish(answer(new URL(`https://accounts.google.com/authorize?${(await start({ url, ...over })).searchParams}`)));
+  expect(codeOf(await connect({ name: "gmail", client: pasted }))).toBe("ok");
+  const first = structuredClone(kv.data.get("mcpServer:gmail"));
+
+  const second = await start({ name: "gmail-work", url, clientFrom: "gmail" });
+  expect([second.searchParams.get("client_id"), second.searchParams.get("prompt")]).toEqual([pasted.id, "consent select_account"]);
+  const saved = await finish(answer(new URL(`https://accounts.google.com/authorize?${second.searchParams}`)));
+  expect(saved).toMatchObject({ ok: true, added: true, server: { name: "gmail-work" } });
+  await settle();
+  expect(kv.data.get("mcpServer:gmail")).toEqual(first);
+  expect(fake.revoked).toEqual([]);
+  expect(Object.keys(kv.data.get("mcpServer:gmail-work") as object).sort()).toEqual(Object.keys(first as object).sort());
+
+  pass(3600_000);
+  expect([(await call("fake-search", "gmail")).text, (await call("fake-search", "gmail-work")).text]).toEqual(Array(2).fill("found by fake-search"));
+  expect(new Set(fake.tokenCalls("refresh_token").map((c) => c.form.refresh_token)).size).toBe(2);
+  for (const out of [[...kv.data], saved, await reg.view()]) for (const s of everySecret()) expect(JSON.stringify(out)).not.toContain(s);
+  expect(JSON.stringify([saved, await reg.view()])).not.toContain(pasted.id);
+
+  expect(await reg.disconnect("gmail")).toEqual({ removed: true, revoked: true });
+  pass(3600_000);
+  expect((await call("fake-search", "gmail-work")).text).toBe("found by fake-search");
+  expect((await start({ name: "gmail-work", url })).searchParams.get("client_id")).toBe(pasted.id);
+
+  for (const clientFrom of ["gmail", "nothing"]) expect([clientFrom, codeOf(await reg.connect({ name: "gmail-3", url, redirectUri: CALLBACK, browser, clientFrom }))]).toEqual([clientFrom, "mcp_oauth_no_registration"]);
+  const other = `${url}/other`;
+  fake = new FakeOAuth("https://accounts.google.com", other).likeGoogle();
+  expect(codeOf(await reg.connect({ name: "other", url: other, redirectUri: CALLBACK, browser, clientFrom: "gmail-work" }))).toBe("mcp_oauth_no_registration");
+});
+
+test("自分で登録したクライアントと、サービスが断ったクライアントは、写さない", async () => {
+  await signIn();
+  expect((await start({ name: "notes-2", clientFrom: "notes" })).searchParams.get("client_id")).not.toBe([...fake.clients.keys()][0]);
+  expect(fake.clients.size).toBe(2);
+
+  fake = new FakeOAuth("https://mcp.example.com");
+  fake.registration = false;
+  const pasted = fake.makeClient(CALLBACK);
+  await signIn({ name: "pasted", client: pasted });
+  fake.clients.delete(pasted.id);
+  pass(3600_000);
+  expect((await call("fake-search", "pasted")).error).toContain("has ended");
+  expect(codeOf(await reg.connect({ name: "pasted-2", url: fake.mcp, redirectUri: CALLBACK, browser, clientFrom: "pasted" }))).toBe("mcp_oauth_no_registration");
+});
+
+test("クライアントを作ったアカウントしか使えないと Google が返したら、決まった文で、別のクライアントを貼るよう伝える", async () => {
+  fake.registration = false;
+  const q = answer(await start({ client: fake.makeClient(CALLBACK) }), false);
+  q.set("error", "client_user_mismatch");
+  const r = await finish(q);
+  expect(codeOf(r)).toBe("mcp_oauth_client_user_mismatch");
+  const html = connectFailedPage("mcp_oauth_client_user_mismatch", render((r as { error: Parameters<typeof render>[0] }).error, "en"), "en");
+  expect(html).toContain("Personal mode");
+  expect(html).toContain("Paste another client");
+  expect(await view()).toEqual([]);
+});
+
 test("Gmail の2つのアカウントは、名前とクライアントを分けて並べてつなげる。片方を更新しても消しても、もう片方は変わらない", async () => {
   const { url } = PRESETS.find((p) => p.name === "gmail")!;
   fake = new FakeOAuth("https://accounts.google.com", url).likeGoogle();

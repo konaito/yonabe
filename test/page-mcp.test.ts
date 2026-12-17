@@ -27,7 +27,16 @@ class El {
   focus() {}
 }
 
-const server = (name: string, url: string) => ({ name, url, auth: "oauth", savedAt: 0, runs: false, tools: [], signIn: { state: "ok", reason: null } });
+class Choice extends El {
+  constructor(text: string, value: string) {
+    super();
+    Object.assign(this, { textContent: text, value });
+  }
+}
+
+const server = (name: string, url: string, over: { savedAt?: number; reason?: string } = {}) => ({
+  name, url, auth: "oauth", savedAt: over.savedAt ?? 0, runs: false, tools: [], signIn: { state: over.reason ? "reconnect" : "ok", reason: over.reason ?? null },
+});
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 async function open(...servers: ReturnType<typeof server>[]) {
@@ -58,6 +67,7 @@ async function open(...servers: ReturnType<typeof server>[]) {
     fetch,
     setTimeout: () => 0,
     clearTimeout() {},
+    Option: Choice,
   };
   new Function(...Object.keys(env), markup.split("<script>\n")[1].split("</script>")[0])(...Object.values(env));
   await settle();
@@ -72,7 +82,9 @@ async function open(...servers: ReturnType<typeof server>[]) {
     type(id: string, value: string) {
       $(id).value = value;
       $(id).oninput?.();
+      $(id).onchange?.();
     },
+    clients: () => ($("mcp-client-from-field").hidden ? [] : $("mcp-client-from").children.map((o) => o.value)),
     /** ブラウザは、disabled でない欄に断る理由があると、onsubmit を呼ばない */
     async connect() {
       const name = $("mcp-client-name");
@@ -99,6 +111,7 @@ test("1つ目の Gmail は、名前を打たずに gmail でつなげる", async
   const p = await open();
   p.press("gmail");
   expect([p.$("mcp-client").hidden, p.$("mcp-client-name-field").hidden, p.$("mcp-client-name").value]).toEqual([false, false, "gmail"]);
+  expect([p.clients(), p.$("mcp-client-new").hidden, p.$("mcp-client-id").disabled, p.$("mcp-client-secret").disabled]).toEqual([[], false, false, false]);
   p.type("mcp-client-id", "id-1");
   p.type("mcp-client-secret", "secret-1");
   expect(await p.connect()).toBe("sent");
@@ -124,6 +137,43 @@ test("2つ目の Gmail は、名前の続きを打つまで送らず、いまあ
   expect(p.location.href).toBe("https://accounts.example.com/authorize");
 });
 
+test("2つ目の Gmail は、前に貼ったクライアントを使うのが初めの選択で、ID と secret を聞かない", async () => {
+  const p = await open(server("gmail", GMAIL), server("notes", "https://mcp.example.com/mcp"));
+  p.press("gmail");
+  expect([p.clients(), p.$("mcp-client-from").value]).toEqual([["gmail", ""], "gmail"]);
+  expect([p.$("mcp-client-new").hidden, p.$("mcp-client-id").disabled, p.$("mcp-client-secret").disabled]).toEqual([true, true, true]);
+  p.type("mcp-client-name", "gmail-work");
+  expect(await p.connect()).toBe("sent");
+  expect(p.sent).toEqual([{ name: "gmail-work", url: GMAIL, clientFrom: "gmail" }]);
+});
+
+test("2つ目の Gmail に、別のクライアントも貼れる", async () => {
+  const p = await open(server("gmail", GMAIL));
+  p.press("gmail");
+  p.type("mcp-client-name", "gmail-work");
+  p.type("mcp-client-from", "");
+  expect([p.$("mcp-client-new").hidden, p.$("mcp-client-id").disabled]).toEqual([false, false]);
+  p.type("mcp-client-id", "id-2");
+  p.type("mcp-client-secret", "secret-2");
+  expect(await p.connect()).toBe("sent");
+  expect(p.sent).toEqual([{ name: "gmail-work", url: GMAIL, clientId: "id-2", clientSecret: "secret-2" }]);
+});
+
+test("写す元は、後でつないだものを先に出し、サービスが断ったクライアントは出さない", async () => {
+  const p = await open(server("gmail", GMAIL, { savedAt: 1 }), server("gmail-lost", GMAIL, { savedAt: 3, reason: "invalid_client" }), server("gmail-work", GMAIL, { savedAt: 2 }));
+  p.press("gmail");
+  expect([p.clients(), p.$("mcp-client-from").value]).toEqual([["gmail-work", "gmail", ""], "gmail-work"]);
+});
+
+test("写せなかったら、打った名前を残したまま、ID と secret の欄に替える", async () => {
+  const p = await open(server("gmail", GMAIL));
+  p.press("gmail");
+  p.type("mcp-client-name", "gmail-work");
+  p.refuseRegistration();
+  expect(await p.connect()).toBe("sent");
+  expect([p.$("mcp-client-from").value, p.$("mcp-client-new").hidden, p.$("mcp-client-name").value, p.$("mcp-error").textContent]).toEqual(["", false, "gmail-work", "x"]);
+});
+
 test("Google の画面から戻って一覧を読み直しても、打った名前は残り、増えた名前は断る", async () => {
   const p = await open(server("gmail", GMAIL));
   p.press("gmail");
@@ -141,7 +191,7 @@ test("名前が決まっているつなぎ直しでは、名前を聞かず、�
   p.refuseRegistration();
   p.$("mcp-list").children[0].children.at(-1)!.children.find((b) => b.dataset.action === "reconnect")!.onclick();
   await settle();
-  expect([p.$("mcp-client").hidden, p.$("mcp-client-name-field").hidden]).toEqual([false, true]);
+  expect([p.$("mcp-client").hidden, p.$("mcp-client-name-field").hidden, p.$("mcp-client-new").hidden]).toEqual([false, true, false]);
   p.accept();
   expect(await p.connect()).toBe("sent");
   expect(p.sent.map((s) => s.name)).toEqual(["gmail", "gmail"]);
