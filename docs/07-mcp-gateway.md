@@ -145,7 +145,7 @@ Google Workspaceのように登録の口（`registration_endpoint`）が無い�
 | 公開の状態 | Workspaceの設定の文書は、Gmailを一般提供のサーバに挙げている。プレビューの申し込みが要るのは、ClassroomとUniversal Searchだけである | 申し込みは要らない見込み。未確認 |
 | 有効にするAPI | Gmail APIとGmail MCP API（`gmailmcp.googleapis.com`）。Personal modeの設定の画面から作ると、どちらも有効になる | 持ち主の手順に書く |
 | クライアント | Personal modeで、種類はWeb applicationにする。「Use this client for an AI-powered agent」の印が要り、無いとトークンが断られる。Personal modeは審査が要らず、テストの7日の期限も無い。ログインできるのは、作ったアカウントだけである。後からExternalにもInternalにも変えられない（[Personal mode](https://support.google.com/cloud/answer/15549945)） | 1つのアカウントだけをつなぐときの作り方として、画面に書く |
-| 複数のアカウントで使うクライアント | Gmail APIとGmail MCP APIを有効にし、Branding、Audience、Data Access、Clientsの順に設定する。AudienceはInternalを選び、選べなければExternalを選ぶ。AI-powered agentの印は、このクライアントにも要る（[Gmailの設定の文書](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)、[Workspaceの設定の文書](https://developers.google.com/workspace/guides/configure-mcp-servers)） | 1つのクライアントで複数のアカウントをつなぐときの作り方として、画面に書く |
+| 複数のアカウントで使うクライアント | Gmail APIとGmail MCP APIを有効にし、Branding、Audience、Data Access、Clientsの順に設定する。Audienceは、Internalを選び、選べなければExternalを選ぶと書いてある。ただしInternalでは、プロジェクトの組織の外のアカウントに`org_internal`のエラーが出る（[Audienceの文書](https://support.google.com/cloud/answer/15549945)）。AI-powered agentの印は、このクライアントにも要る（[Gmailの設定の文書](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)、[Workspaceの設定の文書](https://developers.google.com/workspace/guides/configure-mcp-servers)） | 1つのクライアントで複数のアカウントをつなぐときの作り方として、画面に書く。Internalは、つなぐアカウントが全部同じ組織のときだけ選ぶと書く |
 | ExternalのTesting | Test usersに足したアカウントを100個まで使える。許可は7日で切れ、refresh tokenも切れる（[Audienceの文書](https://support.google.com/cloud/answer/15549945)、[期限の文書](https://developers.google.com/identity/protocols/oauth2#expiration)） | 画面に書く |
 | ExternalのIn production | 「Publish app」を押すとこの状態になる。審査を受けていなければ、警告の画面が出ることがあり、新しい利用者は合わせて100人までである（[審査の文書](https://support.google.com/cloud/answer/13464323)、[警告の画面の文書](https://support.google.com/cloud/answer/7454865)）。7日の期限が無くなるとは、どの文書にも明記が無い | 画面に書く |
 | 認可サーバ | 保護リソースの文書は`https://accounts.google.com/`を指す。認可サーバの文書には、登録の口が無い。取り消しの口（`https://oauth2.googleapis.com/revoke`）とS256があり、`iss`を付けると書いてある | 貼る形でつなぐ。`iss`は今までどおり比べる |
@@ -312,7 +312,7 @@ Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type
 - その状態で、refresh tokenが7日を越えて使えるか
 - Personal modeでないクライアントのトークンを、GmailのMCPが受けるか
 - `client_user_mismatch`が、Googleの画面に出て終わるか、戻り先にも返るか
-- 1つのクライアントで同じアカウントを2つの名前につなぎ、片方を消したとき、もう片方も切れるか。アカウントを間違えてつないだときは、消さずに「つなぎ直す」を押して選び直す
+- 1つのクライアントで同じアカウントを2つの名前につなぎ、片方を消したとき、もう片方も切れるか。つなぐ途中で道具の一覧を読めず、Yonabeが新しいトークンを取り消したときも同じである。アカウントを間違えてつないだときは、消さずに「つなぎ直す」を押して選び直す
 - Googleが、同意とトークンの要求に付けた`resource`を受けるか。文書には書いていない
 - Googleの戻りに、実際に`iss`が付くか。メタデータは付けると書いている。付かなければ`mcp_oauth_issuer_mismatch`で止まる
 - Googleの取り消しの口が、`token_type_hint`とクライアントの認証を付けた要求を受けるか

@@ -360,8 +360,8 @@ const HTML = {
   ],
   mcp_google_multi_api: ["Enable these two:", "次の2つを有効にする:"],
   mcp_google_multi_branding: [
-    ": press Get Started and fill in the form. For Audience, select Internal. If you cannot select it, select External.",
-    " で Get Started を押し、欄を埋める。Audience は Internal を選ぶ。選べなければ External を選ぶ。",
+    ": press Get Started and fill in the form. For Audience, select Internal only if every account you want to connect belongs to the same organization as the project. Otherwise, select External.",
+    " で Get Started を押し、欄を埋める。Audience は、つなぎたいアカウントが全部、プロジェクトと同じ組織のものなら Internal を選ぶ。1つでも違えば External を選ぶ。",
   ],
   mcp_google_multi_users: [
     ": if you selected External, press Add users under Test users, and add every account you want to connect.",

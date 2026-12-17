@@ -36,5 +36,5 @@ scripts/mcp-oauth-check.sh <画像の置き場>
 - 更新したばかりのトークンが断られたときは、1分は更新しない。ログイン切れを見るときは、その1分を待つ
 - 偽のサービスを起こし直すと、前に登録したクライアントを忘れている。前の登録が残ったまま「つなぎ直す」を押すと `unknown client` になる。消してからつなぐ
 - 台本は `gmail` と `gmail-work` の名前を偽物に使い、終わると消す。手元にその名前の登録があると、始めずに終了コード 2 で止まる
-- 「Gmail をつなぐ」で欄を出すのはよいが、ID と secret を入れて「つなぐ」を押すと本物の Google に移る。手元の確かめでは押さない
+- 「Gmail をつなぐ」で欄を出すのはよいが、ID と secret を入れて「つなぐ」を押すと本物の Google に移る。手元の確かめでは、ページの中で `fetch` を差し替えてから押す（台本の最後の節）
 - Yonabe が同意の URL に `access_type=offline` と `prompt=consent select_account` を付けるのは、発行者が `https://accounts.google.com` のときだけである。手元の Google の形の偽物では付かないので、偽物もこの2つを求めない。付くことは `test/mcp-sign-in.test.ts` で見る
