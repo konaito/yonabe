@@ -55,9 +55,10 @@ describe("scripts/on-exit.sh を /bin/bash で流す", () => {
     expect(run('echo "$UNDEF"', { env: { ON_EXIT_FINISHED: "1" } }).code).not.toBe(0);
   });
 
-  test("finish を通らずに終わったことを、標準エラーに書く", () => {
-    expect(run('echo "$UNDEF"').err).toContain("finish を通らずに終わった");
+  test("finish を通らずに 0 で終わったことを、標準エラーに書く", () => {
+    expect(run("echo a").err).toContain("finish を通らずに終わった");
     expect(run("finish").err).not.toContain("finish を通らずに終わった");
+    expect(run("exit 2").err).not.toContain("finish を通らずに終わった");
   });
 
   test.skipIf(!isBash3)("bash 3.2 では、trap を直に張ると、未定義の変数で止まっても 0 が返る（この決まりを置く理由）", () => {
