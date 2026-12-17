@@ -1,30 +1,54 @@
-// scripts/routing-check.sh が使う中継。1つのホスト名で、t3 serve を2台へ振り分ける。決め方と足すスクリプトは、Worker と同じ lib/ の関数を使う
-//   bun scripts/routing-relay.ts <中継の port> <偽の Messages API の port> <記録.jsonl> <名前=port:bearer のファイル>...
-// 1台目を入口とする。偽の Messages API も一緒に立てるので、Anthropic に届かず、課金されない
+// scripts/routing-check.sh が使う中継。1つのホスト名で、t3 serve を2台へ振り分ける。行き先、止まった台の画面、画面に足すものは、Worker と同じ lib/relay.ts の relay() と plan() が決める
+//   bun scripts/routing-relay.ts <中継の port> <main だけの中継の port> <偽の Messages API の port> <記録.jsonl> <台>...
+//   台は <名前>=<port>:<bearer のファイル>（t3 が動いている台）か <名前>=stopped:<environmentId>（止まっている台）。動いている1台目を main とする
+// main だけの中継は、台帳の environments に main しか無い導入と同じに応答する。偽の Messages API も一緒に立てるので、Anthropic に届かず、課金されない
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import type { ServerWebSocket } from "bun";
-import { CHAT_PATH, chatScript, isAppPage, withChatScript } from "../lib/chat-script";
-import { downstreamResponse, isWebSocket, upstreamRequest } from "../lib/proxy";
-import { ENV_HEADER, ENV_QUERY, route, withEnvironment, withoutMark } from "../lib/routing";
+import type { ServerWebSocket, WebSocketHandler } from "bun";
+import { CHAT_PATH, chatScript } from "../lib/chat-script";
+import type { Environments } from "../lib/fleet";
+import { isWebSocket, upstreamRequest } from "../lib/proxy";
+import type { RelayDeps } from "../lib/relay";
+import { ENV_HEADER, ENV_QUERY, isEnvironmentId, route, withEnvironment, withoutMark } from "../lib/routing";
 
-type Target = { name: string; port: number; bearer: string; env: string };
-type Peer = { target: Target | null; path: string; protocol: string; up?: WebSocket; queue: (string | Uint8Array<ArrayBuffer>)[] };
+// lib/relay.ts が引く lib/container.ts は void/sandbox を読み、void/sandbox は Workers の外に無い cloudflare:workers を読む
+Bun.plugin({
+  name: "no-sandbox",
+  setup(build) {
+    build.module("void/sandbox", () => ({ exports: { VoidPlatformSandbox: class {}, getSandbox: () => Promise.reject(new Error("no sandbox outside Workers")) }, loader: "object" }));
+  },
+});
+const { plan, relay } = await import("../lib/relay");
 
-const [port, modelPort, logFile, ...specs] = process.argv.slice(2);
-const targets = await Promise.all(
-  specs.map(async (spec: string): Promise<Target> => {
-    const [, name, at, file] = /^(\w+)=(\d+):(.+)$/.exec(spec)!;
+type Live = { name: string; port: number; bearer: string; env: string };
+type Peer = { target: Live | null; path: string; protocol: string; up?: WebSocket; queue: (string | Uint8Array<ArrayBuffer>)[] };
+type Marks = { header: string | null; query: string | null };
+
+const [port, soloPort, modelPort, logFile, ...specs] = process.argv.slice(2);
+const live: Live[] = [];
+const stopped = new Map<string, string>();
+for (const spec of specs) {
+  const down = /^(\w+)=stopped:(.+)$/.exec(spec);
+  const up = /^(\w+)=(\d+):(.+)$/.exec(spec);
+  if (down && isEnvironmentId(down[2])) stopped.set(down[2], down[1]);
+  else if (up) {
+    const [, name, at, file] = up;
     const { environmentId } = (await (await fetch(`http://127.0.0.1:${at}/.well-known/t3/environment`)).json()) as { environmentId: string };
-    return { name, port: Number(at), bearer: readFileSync(file, "utf8").trim(), env: environmentId };
-  }),
-);
-const byEnv = new Map(targets.map((t) => [t.env, t]));
+    live.push({ name, port: Number(at), bearer: readFileSync(file, "utf8").trim(), env: environmentId });
+  } else throw new Error(`unknown spec: ${spec}`);
+}
+const main = live[0];
+const byId = new Map(live.map((t, i) => [i === 0 ? "main" : t.name, t]));
+const nameOf = (id: string) => byId.get(id)?.name ?? id;
+const everyone: Environments = Object.fromEntries([...[...byId].map(([id, t]) => [t.env, id]), ...stopped]);
+const mainOnly: Environments = { [main.env]: "main" };
+const woken = new Set<string>();
+
 writeFileSync(logFile, "");
 const log = (entry: Record<string, unknown>) => appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
 const open = new Set<ServerWebSocket<Peer>>();
 let pageDelay = 0;
 
-const marks = (req: Request) => ({ header: req.headers.get(ENV_HEADER), query: new URL(req.url).searchParams.get(ENV_QUERY) });
+const marks = (req: Request): Marks => ({ header: req.headers.get(ENV_HEADER), query: new URL(req.url).searchParams.get(ENV_QUERY) });
 const echo = async (req: Request) => ({ method: req.method, ...marks(req), referer: req.headers.get("referer"), custom: req.headers.get("x-a"), body: await req.text() });
 const SELFTEST = readFileSync(new URL("./routing-selftest.html", import.meta.url), "utf8");
 
@@ -45,62 +69,116 @@ async function check(req: Request, url: URL): Promise<Response> {
     return Response.json(hit.length);
   }
   if (name !== "selftest") return new Response("", { headers: { "content-type": "text/html" } });
-  const page = SELFTEST.replaceAll("OTHER_ORIGIN", `http://${url.hostname}:${modelPort}`).replaceAll("ENV", targets[0].env);
-  return withEnvironment(req, new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }), targets[0].env);
+  const page = SELFTEST.replaceAll("OTHER_ORIGIN", `http://${url.hostname}:${modelPort}`).replaceAll("ENV", main.env);
+  return withEnvironment(req, new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }), main.env);
 }
 
-Bun.serve<Peer, never>({
-  port: Number(port),
-  hostname: "127.0.0.1",
-  idleTimeout: 0,
-  async fetch(req, server) {
-    const url = new URL(req.url);
-    const protocol = (req.headers.get("sec-websocket-protocol") ?? "").split(",")[0].trim();
-    const upgrade = (target: Target | null, path: string) =>
-      server.upgrade(req, { data: { target, path, protocol, queue: [] }, ...(protocol ? { headers: { "sec-websocket-protocol": protocol } } : {}) }) ? undefined : new Response(null, { status: 400 });
-    if (url.pathname.startsWith("/__check/")) return isWebSocket(req) ? upgrade(null, url.search) : check(req, url);
-    if (url.pathname === CHAT_PATH) return new Response(chatScript("en").body, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-    if (url.pathname.startsWith("/yonabe/api/links")) return Response.json({ hidden: [] });
+/** 止まった台の画面が読む口（routes/yonabe/api/environments/）の代わり。「起こす」を押すと、台帳が台を数え始め、見る口は running を返す */
+function unitApi(req: Request, url: URL, envs: Environments): Response {
+  const [env, action = ""] = url.pathname.slice("/yonabe/api/environments/".length).split("/");
+  const name = Object.hasOwn(envs, env) ? stopped.get(env) : undefined;
+  const headers = { "cache-control": "no-store" };
+  if (!name) return Response.json({ code: "environment_not_found" }, { status: 404, headers });
+  if (req.method === "POST" && action === "start") {
+    woken.add(name);
+    log({ unit: "start", to: name });
+    return Response.json({ ok: true }, { headers });
+  }
+  if (req.method !== "GET" || action) return Response.json({ code: "environment_not_found" }, { status: 404, headers });
+  const phase = woken.has(name) ? "running" : "stopped";
+  log({ unit: "view", to: name, phase });
+  return Response.json({ phase, error: null }, { headers });
+}
 
-    if (req.headers.get("sec-fetch-dest") === "document") await Bun.sleep(pageDelay);
-    const to = route(req, byEnv);
-    const target = to.to === "container" ? byEnv.get(to.env)! : to.to === "entry" ? targets[0] : null;
-    const entry = { method: req.method, path: url.pathname, dest: req.headers.get("sec-fetch-dest"), ws: isWebSocket(req), to: target?.name ?? null, by: to.to === "entry" ? "entry" : to.by };
-    if (!target) return log({ ...entry, status: 404 }), new Response("no such container", { status: 404 });
+/** 台帳と台の Durable Object の代わり。起こした止まった台は台帳に数えるが、t3 には届かないので、中継は起動中の画面を返す */
+function depsFor(envs: Environments, seen: { left?: Marks }): RelayDeps {
+  const sandbox = (id: string) => {
+    const t = byId.get(id);
+    if (!t) throw new Error(`the relay asked for the container of ${id}`);
+    return {
+      running: async () => true,
+      fetch: async (_: number, up: Request) => {
+        seen.left = marks(up);
+        const inner = new URL(up.url);
+        up.headers.set("accept-encoding", "identity");
+        return fetch(`http://127.0.0.1:${t.port}${inner.pathname}${inner.search}`, { method: up.method, headers: up.headers, body: up.body, redirect: "manual", duplex: "half" } as RequestInit);
+      },
+    };
+  };
+  return {
+    lang: "en",
+    ledger: {
+      relayInfo: async () => ({ main: { bearer: main.bearer }, environments: envs, up: Object.values(envs).filter((id) => id !== "main" && (byId.has(id) || woken.has(id))) }),
+      suspect: async () => void log({ suspect: "main" }),
+    },
+    unit: (id) => ({ unitAccess: async () => (byId.has(id) ? { bearer: byId.get(id)!.bearer } : null), unitSuspect: async () => void log({ suspect: id }) }),
+    sandbox: async (id) => sandbox(id),
+  };
+}
 
-    const up = upstreamRequest(withoutMark(req), target.bearer);
-    const inner = new URL(up.url);
-    const left = marks(up);
-    if (isWebSocket(req)) return log({ ...entry, left }), upgrade(target, inner.pathname + inner.search);
-    up.headers.set("accept-encoding", "identity");
-    const res = await fetch(`http://127.0.0.1:${target.port}${inner.pathname}${inner.search}`, { method: up.method, headers: up.headers, body: up.body, redirect: "manual", duplex: "half" } as RequestInit);
-    log({ ...entry, status: res.status, left });
-    const out = downstreamResponse(res);
-    return isAppPage(req, res) ? withChatScript(withEnvironment(req, out, target.env), "en") : out;
+const websocket: WebSocketHandler<Peer> = {
+  open(ws) {
+    const { target, path, protocol } = ws.data;
+    if (!target) return void ws.send(JSON.stringify({ path, protocol }));
+    open.add(ws);
+    const up = new WebSocket(`ws://127.0.0.1:${target.port}${path}`, { headers: { authorization: `Bearer ${target.bearer}` } } as unknown as string[]);
+    up.binaryType = "arraybuffer";
+    ws.data.up = up;
+    up.onopen = () => ws.data.queue.splice(0).forEach((m) => up.send(m));
+    up.onmessage = (e) => ws.send(e.data as string | ArrayBuffer);
+    up.onclose = () => ws.close(1011);
   },
-  websocket: {
-    open(ws) {
-      const { target, path, protocol } = ws.data;
-      if (!target) return void ws.send(JSON.stringify({ path, protocol }));
-      open.add(ws);
-      const up = new WebSocket(`ws://127.0.0.1:${target.port}${path}`, { headers: { authorization: `Bearer ${target.bearer}` } } as unknown as string[]);
-      up.binaryType = "arraybuffer";
-      ws.data.up = up;
-      up.onopen = () => ws.data.queue.splice(0).forEach((m) => up.send(m));
-      up.onmessage = (e) => ws.send(e.data as string | ArrayBuffer);
-      up.onclose = () => ws.close(1011);
-    },
-    message(ws, m) {
-      const { up, queue } = ws.data;
-      if (up?.readyState === WebSocket.OPEN) up.send(m);
-      else queue.push(m as string | Uint8Array<ArrayBuffer>);
-    },
-    close(ws) {
-      open.delete(ws);
-      ws.data.up?.close();
-    },
+  message(ws, m) {
+    const { up, queue } = ws.data;
+    if (up?.readyState === WebSocket.OPEN) up.send(m);
+    else queue.push(m as string | Uint8Array<ArrayBuffer>);
   },
-});
+  close(ws) {
+    open.delete(ws);
+    ws.data.up?.close();
+  },
+};
+
+function serve(listen: number, envs: Environments, tag: Record<string, string>) {
+  Bun.serve<Peer, never>({
+    port: listen,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    async fetch(req, server) {
+      const url = new URL(req.url);
+      const protocol = (req.headers.get("sec-websocket-protocol") ?? "").split(",")[0].trim();
+      const upgrade = (target: Live | null, path: string) =>
+        server.upgrade(req, { data: { target, path, protocol, queue: [] }, ...(protocol ? { headers: { "sec-websocket-protocol": protocol } } : {}) }) ? undefined : new Response(null, { status: 400 });
+      if (url.pathname.startsWith("/__check/")) return isWebSocket(req) ? upgrade(null, url.search) : check(req, url);
+      if (url.pathname === CHAT_PATH) return new Response(chatScript("en").body, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+      if (url.pathname.startsWith("/yonabe/api/links")) return Response.json({ hidden: [] });
+      if (url.pathname.startsWith("/yonabe/api/environments/")) return unitApi(req, url, envs);
+
+      if (req.headers.get("sec-fetch-dest") === "document") await Bun.sleep(pageDelay);
+      const by = route(req, { has: (env) => Object.hasOwn(envs, env) });
+      const p = plan(req, envs);
+      const id = p.to === "main" ? "main" : p.to === "unit" ? p.id : null;
+      const entry = { ...tag, method: req.method, path: url.pathname, dest: req.headers.get("sec-fetch-dest"), ws: isWebSocket(req), to: id && nameOf(id), by: by.to === "entry" ? "entry" : by.by };
+      const target = id ? byId.get(id) : undefined;
+      // Bun は 101 の Response を返せない。t3 へつなぐ WebSocket だけは relay() を通さず、plan() の行き先へ upgrade する
+      if (isWebSocket(req) && target) {
+        const up = upstreamRequest(withoutMark(req), target.bearer);
+        const inner = new URL(up.url);
+        return log({ ...entry, left: marks(up) }), upgrade(target, inner.pathname + inner.search);
+      }
+      const seen: { left?: Marks } = {};
+      const res = await relay(req, depsFor(envs, seen));
+      const unitPage = res.status !== 200 && (res.headers.get("content-type") ?? "").startsWith("text/html");
+      const phase = unitPage ? (/data-unit-phase="(\w+)"/.exec(await res.clone().text())?.[1] ?? null) : undefined;
+      log({ ...entry, status: res.status, ...(unitPage ? { phase } : {}), ...seen });
+      return res;
+    },
+    websocket,
+  });
+}
+
+serve(Number(port), everyone, {});
+serve(Number(soloPort), mainOnly, { relay: "main-only" });
 
 const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 const reply = (model: string, text: string) =>
