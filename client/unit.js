@@ -16,9 +16,10 @@ function watchUnit(w, on) {
   const flag = `yonabe-unit-reloaded:${on.env}`;
   /** @param {string} s @param {number} status */
   const fill = (s, status) => s.replace("{status}", String(status));
+  const reloadedWithin = 60_000;
   let reloaded = true;
   try {
-    reloaded = w.sessionStorage.getItem(flag) === "1";
+    reloaded = Date.now() - Number(w.sessionStorage.getItem(flag) ?? 0) < reloadedWithin;
     w.sessionStorage.removeItem(flag);
   } catch {}
   let until = 0;
@@ -38,8 +39,9 @@ function watchUnit(w, on) {
   function reloadOnce() {
     if (reloaded) return false;
     try {
-      w.sessionStorage.setItem(flag, "1");
-      if (w.sessionStorage.getItem(flag) !== "1") return false;
+      const at = String(Date.now());
+      w.sessionStorage.setItem(flag, at);
+      if (w.sessionStorage.getItem(flag) !== at) return false;
     } catch {
       return false;
     }

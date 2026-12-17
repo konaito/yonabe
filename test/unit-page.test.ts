@@ -123,6 +123,18 @@ test("読み込み直した後も同じ画面が出たら、2回目は読み込�
   expect(t.reloads).toHaveLength(2);
 });
 
+test("読み込み直して t3 の画面に届いた後は、控えが残っていても、後で同じ台の起動中の画面に来たときに1回読み込み直す", async () => {
+  const t = tab();
+  t.reply({ view: { status: 200, body: { phase: "running" } } });
+  await t.load("starting");
+  expect(t.reloads).toHaveLength(1);
+  await t.tick(30 * 60_000);
+  await t.load("starting");
+  expect(t.reloads).toHaveLength(2);
+  await t.load("starting");
+  expect([t.reloads.length, t.phase()]).toEqual([2, "waited"]);
+});
+
 test("sessionStorage を使えないタブでは、読み込み直さずにボタンを出す", async () => {
   const t = tab(null);
   t.reply({ view: { status: 200, body: { phase: "running" } } });
