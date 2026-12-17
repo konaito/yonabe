@@ -39,7 +39,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 本番では、`node`のexecもrootと同じcapabilityを持って始まる。t3とその子からは`container/start-t3.sh`が、Workerのコマンドからは`lib/container.ts`の`run()`が外す（docs/03）。手元のDockerはどのexecにも持たせないので、権限が関わる変更は、`scripts/prod-shape.sh`で本番の形を作って試す
 - コンテナのコマンドは`run()`だけから流す。`user: "root"`か`hide: "values"`を足すときは、会話が書き換えられるコードを動かさないことを確かめ、docs/03の表と`test/container.test.ts`を直す。repoの中でgitを流すときは`container/repo-git.mjs`を使う。この3つと`container/sandbox-shim.sh`を変えたときは`bun scripts/exec-caps-check.ts <イメージ>`を流す
 - repoを開くのはDurable Objectだけで、画面からは`openRepo`（repoJob）、APIのrunからはalarmの中の`lib/run-driver.ts`、No projectの会話からはalarmの中の`advanceLink`が開く。1台の中ではalarmの中で順に動き、同時にcloneしない
-- `limits.containers`が2以上なら、APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておく。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。既定の1のときにrunを`main`で始める道は、#4の案の10で消す
+- `limits.containers`が2以上なら、APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておく。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。人が画面から台を起こすのは、同じファイルの`openUnit`だけにする（止まった台の画面の「起こす」と、履歴の「開く」。#58）。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。既定の1のときにrunを`main`で始める道は、#4の案の10で消す
 - 止める条件（15分、6時間、月40時間、1台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す
 - alarm、タイマー、再試行、ループ、SQLを足すか変えたら、`CONTRIBUTING.ja.md`の「課金が止まらなくなる書き方」を確かめる
 - コンテナの歯止め（既定のブランチへのpush、force push、マージ、トークンの表示などを止める）はコマンドを見るだけで、回り道がある。値は読めなくても、中継を通してトークンの権限で操作できる。文書とREADMEでそう書き、GitHubのブランチの保護と、repoを絞ったfine-grainedのトークンを勧める
@@ -55,7 +55,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 
 - 流れ、つなぎの控え、t3の画面に足すスクリプト（`client/chat.js`）は`docs/08-project-link.md`にある。つなぎは`lib/links.ts`、コンテナの道具は`container/projects.mjs`にある
 - t3の版を上げるときは`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`を流す。Codexの版を上げるときは`scripts/codex-hook-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
-- 会話ごとにコンテナを分けたときに、要求をどのコンテナへ送るかは`lib/routing.ts`が決める。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。まだどこからも呼ばない。この2つを変えたときは`scripts/routing-check.sh`を流す
+- 画面、`/ws`、APIをどのコンテナへ送るかは`lib/routing.ts`が決め、`lib/relay.ts`が`routes/[...path].ts`から中継する（docs/10の「画面の振り分け」）。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。台帳の`environments`に`main`以外の台が無い導入では振り分けず、応答も変えない。中継は止まった台を起こさない。`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`を変えたときは`scripts/routing-check.sh`を流す
 
 ## 文と文書
 

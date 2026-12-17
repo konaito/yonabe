@@ -61,7 +61,9 @@ test("台の environmentId の道は台へ、印は台へ、印の無いペー�
   const unit = r.container!;
   const path = `/threads/${envOf(unit)}/${run(r.id).threadId}`;
 
+  rpc.length = 0;
   const res = await relay(page(path), deps());
+  expect(rpc).toEqual(["main.relayInfo", `container:${unit}.unitAccess`]);
   expect(res.status).toBe(200);
   expect(await seen(res.clone())).toMatchObject({ box: unit, path, authorization: `Bearer token-${unit}` });
   expect(res.headers.get("set-cookie")).toContain(`yonabe-env=${envOf(unit)}`);
@@ -71,7 +73,9 @@ test("台の environmentId の道は台へ、印は台へ、印の無いペー�
   expect(await seen(await relay(call("/api/x", { "x-yonabe-env": envOf(unit) }), deps()))).toMatchObject({ box: unit, mark: null });
   expect(await seen(await relay(call("/api/x", { cookie: `yonabe-env=${envOf(unit)}` }), deps()))).toMatchObject({ box: unit });
 
+  rpc.length = 0;
   const entry = await relay(page("/"), deps());
+  expect(rpc).toEqual(["main.relayInfo"]);
   expect(await seen(entry.clone())).toMatchObject({ box: "main", authorization: "Bearer token-main" });
   expect(entry.headers.get("set-cookie")).toContain(`yonabe-env=${envOf("main")}`);
 });
@@ -198,5 +202,5 @@ test("振り分けを通さない導入（台の対応が main だけ）では�
   expect(res.headers.get("etag")).toBe('"t3"');
   expect(await res.text()).not.toContain("pinEnvironment");
   expect(await seen(await relay(call("/api/x", { "x-yonabe-env": UNKNOWN }), deps()))).toMatchObject({ box: "main" });
-  expect(rpc.filter((c) => !c.startsWith("main."))).toEqual([]);
+  expect(rpc).toEqual(["main.relayInfo", "main.relayInfo"]);
 });

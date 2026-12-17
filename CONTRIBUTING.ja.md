@@ -31,7 +31,7 @@ bun scripts/exec-caps-check.ts yonabe:ci
 
 CIは、PRのたびと`main`へのpushのたびに、この全部を流します。手元で動かす方法は、READMEの[開発](README.ja.md#開発)にあります。
 
-T3 Codeの版（`container/Dockerfile`の`T3_VERSION`）を上げるときは、`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`も流してください。Codexの版を上げるときも、`scripts/codex-hook-check.sh`を流してください。`client/chat.js`を変えたときは、`scripts/chat-check.sh`を流してください。`lib/routing.ts`か`client/environment.js`を変えたときは、`scripts/routing-check.sh`を流してください。この4つはCIでは流れません。`scripts/project-link-check.sh`と`scripts/codex-hook-check.sh`はDockerだけで動きます。`scripts/routing-check.sh`は、Dockerと`agent-browser`が要ります。`scripts/chat-check.sh`は、動いているYonabe、`agent-browser`、T3 Codeの2つの会話が要ります。使い方は、それぞれのファイルの先頭にあります。
+T3 Codeの版（`container/Dockerfile`の`T3_VERSION`）を上げるときは、`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`も流してください。Codexの版を上げるときも、`scripts/codex-hook-check.sh`を流してください。`client/chat.js`を変えたときは、`scripts/chat-check.sh`を流してください。`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`のどれかを変えたときは、`scripts/routing-check.sh`を流してください。この4つはCIでは流れません。`scripts/project-link-check.sh`と`scripts/codex-hook-check.sh`はDockerだけで動きます。`scripts/routing-check.sh`は、Dockerと`agent-browser`が要ります。`scripts/chat-check.sh`は、動いているYonabe、`agent-browser`、T3 Codeの2つの会話が要ります。使い方は、それぞれのファイルの先頭にあります。
 
 PRには、何を変えたかと一緒に、なぜ変えたかを書いてください。
 
