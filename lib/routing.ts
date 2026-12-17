@@ -1,5 +1,5 @@
 // ブラウザの要求を、どのコンテナの t3 へ送るかを決める。見分けるのは t3 の environmentId（会話の URL の1つ目の区切り）。
-// まだどこからも呼ばない。コンテナが会話ごとに分かれたら routes/[...path].ts から使う
+// lib/relay.ts が、routes/[...path].ts の中継から使う
 import source from "../client/environment.js?raw";
 import { isWebSocket } from "./proxy";
 
@@ -10,6 +10,7 @@ const ENV_STORE = "yonabe-env";
 
 /** t3 が初めて起動したときに作る UUID。形をゆるめると、/settings/… や /draft/… まで environmentId に見える */
 const ENV_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+export const isEnvironmentId = (v: string) => ENV_ID.test(v);
 
 type Explicit = "query" | "header" | "path";
 export type Route =

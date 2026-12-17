@@ -75,7 +75,8 @@ type Home = { environment: string; threads: Record<string, Thread>; repos: strin
 export type Box = { id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[] };
 export const boxes = new Map<string, Box>();
 let ids = 0;
-const freshHome = (): Home => ({ environment: `env-${++ids}`, threads: {}, repos: [] });
+/** t3 の environmentId は UUID の形。lib/routing.ts は形の違う値を environmentId と見なさない */
+const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [] });
 export function boxOf(id: string): Box {
   let b = boxes.get(id);
   if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [] }));
@@ -164,6 +165,12 @@ async function port(b: Box, req: Request) {
   const path = new URL(req.url).pathname;
   if (path === "/.well-known/t3/environment") return Response.json({ environmentId: b.home.environment });
   if (path === "/api/auth/session") return Response.json({ authenticated: true });
+  if (path !== "/mcp") {
+    b.log.push(`relay ${req.method} ${path}${new URL(req.url).search}`);
+    const seen = { box: b.id, path, authorization: req.headers.get("authorization"), mark: req.headers.get("x-yonabe-env") };
+    if ((req.headers.get("accept") ?? "").includes("text/html")) return new Response(`<!doctype html><html><head><title>t3</title></head><body><div id="root"></div><script>${JSON.stringify(seen)}</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", etag: '"t3"' } });
+    return Response.json(seen, { headers: { etag: '"t3"' } });
+  }
   const m = (await req.json()) as { id: number; method: string; params: { name: string; arguments: Record<string, unknown> } };
   const value = m.method === "tools/call" ? tool(b, m.params.name, m.params.arguments) : {};
   return Response.json({ jsonrpc: "2.0", id: m.id, result: value ? { structuredContent: value } : { isError: true, content: [{ text: "thread not found" }] } });
@@ -262,6 +269,8 @@ export function redeploy(vars: Record<string, string>) {
 export const put = (key: string, v: unknown, node = "main") => void nodeOf(node).store.set(key, structuredClone(v));
 export const stored = <T>(key: string, node = "main") => structuredClone(nodes.get(node)?.store.get(key)) as T | undefined;
 export const alarmOf = (node: string) => nodes.get(node)?.alarm ?? null;
+/** alarm が落ちた形にする */
+export const dropAlarm = (node: string) => void (nodes.get(node)!.alarm = null);
 export const phaseOf = (node: string) => stored<{ phase: string }>("session", node)?.phase ?? "none";
 
 /** waitUntil に渡した仕事を、増えなくなるまで待つ */
@@ -310,6 +319,8 @@ type Api = {
   history(q: object): Promise<{ sessions: { threadId: string; container?: string; runId: string | null }[] }>;
 };
 export const api = stub("main") as unknown as Api;
+/** 名前の Durable Object を、Worker から呼ぶ形で呼ぶ */
+export const node = (name: string) => stub(name);
 export const run = (id: string) => stored<Run>(`run:${id}`)!;
 let issue = 0;
 export async function post(n = ++issue): Promise<Run> {

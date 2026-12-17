@@ -247,7 +247,6 @@ export function sessionsView(list: Session[], q: HistoryQuery, scope: TokenScope
 /** 履歴から開けないときの理由 */
 export function refuseOpen(s: Session): Msg | null {
   if (s.gone) return msg("session_gone");
-  if (!inMain(s)) return msg("session_other_container");
   return null;
 }
 

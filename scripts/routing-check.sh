@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 会話ごとにコンテナを分けるための振り分け（lib/routing.ts と client/environment.js）を、本物の t3 2台と、本物のブラウザで確かめる。
-# t3 の版を上げるときと、上の2つを変えたときに流す。モデルは偽の Messages API（scripts/routing-relay.ts）なので、鍵は要らず、課金もされない。
+# 会話ごとにコンテナを分けるための振り分け（lib/routing.ts、lib/relay.ts、client/environment.js）と、止まった台の画面（lib/unit-page.ts、client/unit.js）を、
+# 本物の t3 2台と、本物のブラウザで確かめる。t3 の版を上げるときと、上の5つを変えたときに流す。
+# 中継（scripts/routing-relay.ts）は Worker と同じ relay() を通す。台帳と止まった台は偽物で、モデルも偽の Messages API なので、鍵は要らず、課金もされない。
 #   scripts/routing-check.sh [画像と記録の置き場]             イメージ yonabe:routing をビルドしてから確かめる
 #   IMAGE=<イメージ> scripts/routing-check.sh [置き場]        今あるイメージで確かめる
 # Docker と agent-browser が要る。起こしたものは、終わったときに自分の分だけ消す。1つでも外れたら終了コード 1
@@ -11,15 +12,19 @@ OUT="${1:-}"
 NAME="yonabe-routing-$$"
 W=$(mktemp -d); LOG="$W/relay.jsonl"; RELAY=
 cleanup() {
+  local code=$?
   [ -z "$RELAY" ] || kill "$RELAY" 2>/dev/null || true
   docker rm -f "$NAME-a" "$NAME-b" >/dev/null 2>&1 || true
   for s in "$NAME" "$NAME-nocache"; do agent-browser --session "$s" close >/dev/null 2>&1 || true; done
   rm -rf "$W"
+  # bash 3.2 は set -u で止まったとき、EXIT の trap の最後の終了コードを返す。保たないと、途中で止まっても 0 になる
+  exit "$code"
 }
 trap cleanup EXIT
 
 free_port() { bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)'; }
-PORT=$(free_port); MODEL=$(free_port); O="http://localhost:$PORT"
+PORT=$(free_port); SOLO=$(free_port); MODEL=$(free_port); O="http://localhost:$PORT"
+EC=$(bun -e 'console.log(crypto.randomUUID())')
 for n in a b; do
   docker run -d --platform linux/amd64 --memory 4g --name "$NAME-$n" -p 127.0.0.1::3780 -e ANTHROPIC_BASE_URL="http://host.docker.internal:$MODEL" -e ANTHROPIC_API_KEY=fake -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "$IMAGE" >/dev/null
   docker exec -u root "$NAME-$n" sh -c 'mkdir -p /etc/cloudflare/certs; touch /etc/cloudflare/certs/cloudflare-containers-ca.crt'
@@ -30,9 +35,10 @@ for n in a b; do
   for ((i = 0; i < 120; i++)); do curl -sf -o /dev/null --max-time 2 "http://127.0.0.1:$(at $n)/" && break; sleep 1; done
   (umask 077; docker exec "$NAME-$n" t3 auth session issue --token-only --ttl 1h --label routing >"$W/bearer-$n")
 done
-bun scripts/routing-relay.ts "$PORT" "$MODEL" "$LOG" "a=$(at a):$W/bearer-a" "b=$(at b):$W/bearer-b" >"$W/relay.log" 2>&1 &
+bun scripts/routing-relay.ts "$PORT" "$SOLO" "$MODEL" "$LOG" "a=$(at a):$W/bearer-a" "b=$(at b):$W/bearer-b" "c=stopped:$EC" >"$W/relay.log" 2>&1 &
 RELAY=$!; disown
-for ((i = 0; i < 40; i++)); do grep -qs ready "$W/relay.log" && break; sleep 0.25; done
+for ((i = 0; i < 120; i++)); do grep -qs ready "$W/relay.log" && break; sleep 0.25; done
+grep -qs ready "$W/relay.log" || { echo "中継が起きない"; cat "$W/relay.log"; exit 1; }
 path_of() { # <a か b> で会話を1つ起こし、画面の道を出す
   docker exec "$NAME-$1" t3 project add /home/node/work/demo >/dev/null
   echo "hello from $1" | docker exec -i "$NAME-$1" t3 thread start /home/node/work/demo - --title "check $1" --provider claudeAgent --model claude-haiku-5-5 --wait --json | jq -r .threadId >"$W/thread-$1"
@@ -67,6 +73,28 @@ is "別のホストへは何も付けず、preflight も増えない" "$(jq -rs 
 is "keepalive の要求が、画面を離れた後も印つきで届く" "$(jq -r 'select(.check=="late")|"\(.header) \(.body)"' "$LOG")" "$EA bye"
 
 is "t3 の HTML は、charset をヘッダーで伝える（スクリプトは meta charset より前に入る）" "$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:$(at a)/")" "text/html; charset=utf-8"
+NOW=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S GMT')
+conditional() { # t3 の <道> へ、前の応答の ETag と Last-Modified（無ければ * と今の時刻）で条件付きの GET を送る。status と、ETag か Last-Modified が付いたかを出す
+  local u="http://127.0.0.1:$(at a)$1" tag since
+  curl -s -o /dev/null -D "$W/head" "$u"
+  tag=$(grep -i '^etag:' "$W/head" | cut -d' ' -f2- | tr -d '\r' || true); since=$(grep -i '^last-modified:' "$W/head" | cut -d' ' -f2- | tr -d '\r' || true)
+  echo "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: ${tag:-*}" -H "If-Modified-Since: ${since:-$NOW}" "$u") $([ -n "$tag$since" ] && echo validators || echo none)"
+}
+ASSET=$(curl -s "http://127.0.0.1:$(at a)/" | grep -oE '/assets/[^"]+\.js' | head -1 || true)
+is "t3 の /assets/ は、条件付きの GET に 304 を返す（下の2つの確かめ方が空振りしない）" "$(conditional "$ASSET")" "304 validators"
+is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag も Last-Modified も付けない（/）" "$(conditional /)" "200 none"
+is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag も Last-Modified も付けない（/draft/x）" "$(conditional /draft/x)" "200 none"
+
+echo "== 振り分けない導入（台帳の environments に main しか無い）"
+served() { # <中継の port> の <道> の画面の status と、足したもの
+  local s; s=$(curl -s -o "$W/page" -D "$W/head" -w '%{http_code}' -H 'accept: text/html' -H 'sec-fetch-dest: document' "http://127.0.0.1:$1$2")
+  echo "$s pin=$(grep -q pinEnvironment "$W/page" && echo yes || echo no) cookie=$(grep -qi '^set-cookie: *yonabe-env=' "$W/head" && echo yes || echo no) chat=$(grep -q '/yonabe/chat.js' "$W/page" && echo yes || echo no)"
+}
+for p in / "$TA"; do
+  [ "$p" = / ] && where=/ || where="A の会話"
+  is "振り分ける中継は、画面にスクリプトと Cookie を足す（${where}）" "$(served "$PORT" "$p")" "200 pin=yes cookie=yes chat=yes"
+  is "main だけの中継は、画面にスクリプトも Cookie も足さない（${where}）" "$(served "$SOLO" "$p")" "200 pin=no cookie=no chat=yes"
+done
 
 echo "== 移る、戻る"
 from_here; ab open "$O$TA" >/dev/null; until_js "$(says a)"; until_connected
@@ -111,6 +139,18 @@ from_here; js "sessionStorage.setItem('yonabe-env','$GONE');document.cookie='yon
 is "控えのコンテナがもう無いとき、読み込みは2回で止まり、入口を開く" "$(pages) / $(sockets)" "a:cookie a:entry / a:query"
 from_here; ab reload >/dev/null; sleep 4; is "その後の再読み込みは1回" "$(pages)" "a:cookie"
 from_here; ab open "$O/$GONE/t" >/dev/null; is "一覧に無い id の会話は「無い」と返る" "$(new '.[]|select(.dest=="document")|"\(.to) \(.by) \(.status)"')" "null path 404"
+
+echo "== 止まった台の会話"
+docs() { new '[.[]|select(.dest=="document")|"\(.to) \(.status) \(.phase)"]|join(",")'; }
+calls() { new '[.[]|select(.unit)|[.unit, .phase]|map(select(.))|join(":")]|join(" ")'; }
+UNIT="document.querySelector('main[data-unit-phase]')"
+from_here; ab open "$O/$EC/t" >/dev/null; until_js "$UNIT"
+is "止まった台の会話を開くと、中継は台を起こさずに止まった台の画面を返す" "$(docs) / $(calls)" "c 503 stopped / "
+see "画面は止まった台の画面で、「起こす」が出る" "[$UNIT.dataset.unitPhase,document.getElementById('start').hidden].join()" "stopped,false"
+from_here; js "document.getElementById('start').click();1" >/dev/null
+until_js "document.querySelector('main[data-unit-phase=waited]')"; sleep 8
+is "起きたと聞いて1回だけ読み込み直し、中継がまだ起動中の画面を返すと、もう読み込み直さない" "$(docs) / $(calls)" "c 503 starting / start view:running view:running"
+see "待つのをやめて、読み込み直すボタンを出す" "[$UNIT.dataset.unitPhase,document.getElementById('reload').hidden,document.getElementById('start').hidden].join()" "waited,false,true"; shot 5-c-waited
 
 echo "== 下書きへ戻る（ブラウザが画面を残していないとき）"
 SESSION="$NAME-nocache"; export AGENT_BROWSER_ARGS="--disable-features=BackForwardCache"

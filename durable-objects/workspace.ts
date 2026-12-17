@@ -49,7 +49,7 @@ import {
   type Session as HistoryEntry,
 } from "../lib/history";
 import { githubPlaceholder, type EgressFrom, type EgressSecrets } from "../lib/egress";
-import { Fleet, unitName, usedBy } from "../lib/fleet";
+import { Fleet, unitName, usedBy, type Environments } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
 import { applyT3Defaults, Lifecycle, pending, type Env, type LedgerKey, type Phase, type RepoJob, type Result, type Session, type Unit } from "../lib/lifecycle";
 import {
@@ -104,6 +104,7 @@ import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
 import { message } from "../lib/redact";
+import { routingOn, type RelayInfo } from "../lib/relay";
 import { isRunOp, RunDriver, type RunAct, type RunFailure, type RunLedger, type SeenThread } from "../lib/run-driver";
 import {
   branchOf,
@@ -362,6 +363,19 @@ class WorkspaceObject extends DurableObject<Env> {
   unitStopThread(threadId: string) {
     return this.host.stopThread(threadId);
   }
+  /** 中継から（Worker から直に）呼ぶ。台が動いていなければ null */
+  unitAccess() {
+    return this.host.access();
+  }
+  unitSuspect() {
+    return this.host.suspect();
+  }
+  unitOpen() {
+    return this.host.open();
+  }
+  unitView() {
+    return this.host.view();
+  }
 
   // ---- 画面と中継から呼ぶ
 
@@ -412,6 +426,41 @@ class WorkspaceObject extends DurableObject<Env> {
   async access() {
     await this.ledgerOnly();
     return this.life.access();
+  }
+
+  /** 中継1回ごとに呼ぶ。振り分けを通さない導入では、boxes を読まない */
+  async relayInfo(): Promise<RelayInfo> {
+    await this.ledgerOnly();
+    const [main, stored] = await Promise.all([this.life.access(), this.kv.get<Environments>("environments")]);
+    const environments = stored ?? {};
+    return { main, environments, up: routingOn(environments) ? Object.keys(await this.fleet.units()) : [] };
+  }
+
+  /** 人が画面から main 以外の台を開く。台を起こすのはここだけで、数え方は main と同じ。上限に当たれば起こさず理由を返す */
+  private async openUnit(id: string): Promise<Result> {
+    const r = await this.fleet.start(id, false);
+    if (r.ok) await this.unit(id).unitOpen();
+    return r;
+  }
+  private async unitOfEnvironment(env: string): Promise<string | null> {
+    const envs = (await this.kv.get<Environments>("environments")) ?? {};
+    return Object.hasOwn(envs, env) ? envs[env] : null;
+  }
+  /** 止まった台の画面の「起こす」 */
+  async startEnvironment(env: string): Promise<Result> {
+    await this.ledgerOnly();
+    const id = await this.unitOfEnvironment(env);
+    if (!id) return { ok: false, error: msg("environment_not_found") };
+    return id === MAIN_CONTAINER ? this.start(false) : this.openUnit(id);
+  }
+  /** 止まった台の画面が、起きるのを待つ間に読む */
+  async environmentView(env: string): Promise<{ phase: Phase; error: Text | null } | null> {
+    await this.ledgerOnly();
+    const id = await this.unitOfEnvironment(env);
+    if (!id) return null;
+    if (id !== MAIN_CONTAINER) return this.unit(id).unitView();
+    const [s, lastError] = await Promise.all([this.session(), this.kv.get<Text>("lastError")]);
+    return { phase: s?.phase ?? "stopped", error: lastError ?? null };
   }
 
   /** apiOnly は API の run が起こすとき */
@@ -2091,11 +2140,16 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /** 1件を開く。止まっていれば起こす。動いていれば t3 の画面の道を返す */
-  async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase } | { ok: false; error: Text }> {
+  async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase; unit?: true } | { ok: false; error: Text }> {
     const x = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
     if (!x) return { ok: false, error: msg("session_not_found") };
     const refused = refuseOpen(x);
     if (refused) return { ok: false, error: refused };
+    if (x.container && x.container !== MAIN_CONTAINER) {
+      const opened = await this.openUnit(x.container);
+      if (!opened.ok) return opened;
+      return { ok: true, path: x.threadPath, phase: (await this.unit(x.container).unitView()).phase, unit: true };
+    }
     const s = await this.session();
     if (s?.phase === "stopping") return { ok: false, error: msg("stopping") };
     if (s?.phase !== "running") {
@@ -2156,3 +2210,5 @@ export const Workspace = defineDurableObject({ name: "workspace", class: Workspa
 export default Workspace;
 /** 作業場所は1つだけ */
 export const workspace = () => Workspace.get("main");
+/** main 以外の台。Worker からは、中継（lib/relay.ts）だけが呼ぶ */
+export const unitWorkspace = (id: string): UnitApi => Workspace.get(unitName(id));

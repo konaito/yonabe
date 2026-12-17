@@ -317,6 +317,12 @@ const fail = (id, text) => { $(id).textContent = text || ""; show(id, Boolean(te
 const LOCALE = document.documentElement.lang === "ja" ? "ja-JP" : /^en/i.test(navigator.language) ? navigator.language : "en-US";
 const time = (ms) => new Date(ms).toLocaleString(LOCALE, { month: LOCALE === "ja-JP" ? "numeric" : "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const ownerName = (o) => o === null ? t("all_owners") : o;
+// Without an environmentId in the path, a t3 page goes to the container in the cookie and this tab's pin (lib/routing.ts). Clear them so that the entry opens, not the last conversation's container
+const openT3 = (path) => {
+  try { for (const k of ["yonabe-env", "yonabe-env-reloaded"]) sessionStorage.removeItem(k); } catch {}
+  document.cookie = "yonabe-env=; Path=/; Max-Age=0; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  location.href = path;
+};
 let envRev = null;
 let goWhenReady = false;
 let goPath = null;
@@ -336,8 +342,8 @@ async function refresh() {
     return;
   }
   document.querySelector("main").dataset.phase = s.phase;
-  if (s.phase === "running" && goPath) { location.href = goPath; return; }
-  if (s.phase === "running" && goWhenReady) { location.href = "/#no-project"; return; }
+  if (s.phase === "running" && goPath) { openT3(goPath); return; }
+  if (s.phase === "running" && goWhenReady) { openT3("/#no-project"); return; }
   $("state").textContent = t("phase_" + s.phase);
   const sec = s.startedAt ? Math.round((s.now - s.startedAt) / 1000) : 0;
   $("detail").textContent =
@@ -361,7 +367,7 @@ async function refresh() {
   $("repo-section").dataset.repo = job ? job.state : "none";
   $("repo-state").textContent = busy ? t(s.phase === "starting" ? "repo_starting" : "repo_opening", { repo: job.name }) : job && job.state === "ready" ? t("repo_ready", { repo: job.name }) : t("repo_note");
   fail("repo-error", job && job.state === "failed" ? t("repo_failed", { repo: job.name, reason: job.error }) : repoError);
-  if (opening && !busy) { opening = false; if (job && job.state === "ready") { location.href = "/#repo=" + job.name; return; } }
+  if (opening && !busy) { opening = false; if (job && job.state === "ready") { openT3("/#repo=" + job.name); return; } }
   $("usage").textContent = t("usage", { used: (s.usage.usedMs / 3600000).toFixed(1), limit: s.usage.limitMs / 3600000 });
   $("backup").textContent = s.backup ? t("backup_last", { time: time(s.backup.at), size: (s.backup.size / 1048576).toFixed(1) }) : t("backup_none");
   if (s.restoreFallback) $("backup").textContent += t("join") + t("backup_fallback", { time: time(s.restoreFallback.at), skipped: s.restoreFallback.skipped, from: time(s.restoreFallback.from) });
@@ -427,6 +433,7 @@ $("repo-form").onsubmit = async (e) => {
   $("repo-open").disabled = false;
   if (opening) refresh();
 };
+$("open").onclick = (e) => { e.preventDefault(); openT3("/#no-project"); };
 $("start").onclick = async () => { $("start").disabled = true; goWhenReady = await act("start", { method: "POST" }, "error"); $("start").disabled = false; if (goWhenReady) refresh(); };
 $("stop").onclick = async () => { if (await act("stop", { method: "POST" }, "error")) refresh(); };
 $("key-form").onsubmit = async (e) => {
@@ -871,7 +878,7 @@ async function openSession(id, b) {
   const body = await r.json().catch(() => ({}));
   b.disabled = false;
   if (!r.ok) { fail("history-error", body.error || t("session_failed", { status: r.status })); return; }
-  if (body.phase === "running" && body.path) { location.href = body.path; return; }
+  if ((body.phase === "running" || body.unit) && body.path) { openT3(body.path); return; }
   goPath = body.path || "/";
   $("history-count").textContent = t("history_starting");
   refresh();

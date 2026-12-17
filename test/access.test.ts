@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, UnsecuredJWT, type JWTVerifyGetKey } from "jose";
-import { refuse, type AccessEnv } from "../lib/access";
+import { isMcpPath, isRunsPath, refuse, type AccessEnv } from "../lib/access";
 import { crossOrigin } from "../lib/proxy";
 import gate from "../middleware/01.access";
 
@@ -103,6 +103,20 @@ test("サービスの画面から戻る移動は受け、別のサイトから�
   const back = new Request("https://yonabe.example.com/yonabe/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
   expect(crossOrigin(back)).toBe(false);
   const start = (headers: Record<string, string>) => crossOrigin(new Request("https://yonabe.example.com/yonabe/api/mcp/connect", { method: "POST", headers }));
+  expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
+  for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
+});
+test("会話のコンテナを起こす道と状態を読む道は、画面に人がログインしたときだけ届き、別のサイトからの POST は断る", async () => {
+  const id = [8, 4, 4, 4, 12].map((n) => "a".repeat(n)).join("-");
+  const paths = [`/yonabe/api/environments/${id}`, `/yonabe/api/environments/${id}/start`];
+  for (const path of paths) {
+    expect([isRunsPath(path), isMcpPath(path)]).toEqual([false, false]);
+    expect(await status(req(await sign(), path), runsEnv)).toBe(200);
+    expect(await status(req(undefined, path), runsEnv)).toBe(401);
+    for (const t of [await sign({ common_name: "id.access" }), await sign({ common_name: "runs.access" }, { aud: RUNS_AUD }), await sign({ email: "me@example.com" }, { aud: RUNS_AUD })])
+      expect(await status(req(t, path), runsEnv)).toBe(403);
+  }
+  const start = (headers: Record<string, string>) => crossOrigin(new Request(`https://yonabe.example.com${paths[1]}`, { method: "POST", headers }));
   expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });

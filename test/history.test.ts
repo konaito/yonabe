@@ -311,10 +311,11 @@ test("worktree の片付けは main の行だけを見る。PR から続きの�
   expect(findByPr([], [session({ threadId: "old" })], "octo/app", 34, null)).toBe("old");
 });
 
-test("履歴から開けるのは、消えていない main の行だけ。ほかの台の行は、まだ開く入口が無いので理由を返す", () => {
+test("履歴から開けるのは、消えていない行。main 以外の台の行も開ける（#58）", () => {
   expect(refuseOpen(session())).toBeNull();
   expect(refuseOpen(session({ gone: true }))).toEqual({ code: "session_gone" });
-  expect(refuseOpen(session({ container: "b" }))).toEqual({ code: "session_other_container" });
+  expect(refuseOpen(session({ container: "b" }))).toBeNull();
+  expect(refuseOpen(session({ container: "b", gone: true }))).toEqual({ code: "session_gone" });
 });
 
 test("台帳は、台が送った一覧をその台の行の範囲でだけ書く。読んだ結果の id で別の会話の行を書き換えない。数は上限で切る", () => {

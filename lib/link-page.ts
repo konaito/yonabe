@@ -2,9 +2,9 @@
 import type { Link } from "./links";
 import { html, linkText, type Lang } from "./messages";
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const document = (lang: Lang, title: string, main: string) => `<!doctype html>
+export const document = (lang: Lang, title: string, main: string) => `<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
