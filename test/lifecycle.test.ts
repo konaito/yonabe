@@ -40,25 +40,35 @@ function fakeStorage() {
 let calls: string[];
 let up: boolean;
 let saved: string;
+let active: number;
+let runsFailed: unknown[];
+let during: Record<string, () => Promise<unknown>>;
+const hook = async (name: string) => {
+  const f = during[name];
+  delete during[name];
+  await f?.();
+};
 const container = {
-  running: async () => (calls.push("running"), up),
-  destroy: async () => void (calls.push("destroy"), (up = false)),
-  boot: async () => void (calls.push("boot"), (up = true)),
+  running: async () => (calls.push("running"), await hook("running"), up),
+  destroy: async () => (calls.push("destroy"), await hook("destroy"), void (up = false)),
+  boot: async () => ((up = true), calls.push("boot"), await hook("boot")),
   trustEgressCa: async () => void calls.push("trustEgressCa"),
   restore: async (body: ReadableStream) => void calls.push(`restore ${await new Response(body).text()}`),
   startT3: async () => void calls.push("startT3"),
-  waitForT3: async () => void calls.push("waitForT3"),
+  waitForT3: async () => (calls.push("waitForT3"), await hook("waitForT3")),
   issueBearer: async () => (calls.push("issueBearer"), "bearer-1"),
   bearerWorks: async () => (calls.push("bearerWorks"), true),
-  turns: async () => (calls.push("turns"), { active: 0, waiting: 0, completed: 0, failed: 0 }),
+  turns: async () => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0 }),
   stopT3: async () => void calls.push("stopT3"),
   save: async () => (calls.push("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
   readSaved: async () => (calls.push("readSaved"), new Blob([saved]).stream()),
 } as unknown as LifecycleArgs[2];
 
 const ledger = new Proxy({} as LifecycleArgs[3], {
-  get: (_t, name: string) => async () => {
+  get: (_t, name: string) => async (arg: unknown) => {
     calls.push(`ledger.${name}`);
+    if (name === "failActiveRuns") runsFailed.push(arg);
+    await hook(`ledger.${name}`);
     if (name === "limits") return readLimits({});
     if (name === "activeLinks") return [];
     if (name === "linkTick" || name === "runTick" || name === "runRepoJob" || name === "canStartRun") return false;
@@ -77,6 +87,9 @@ beforeEach(() => {
   calls = [];
   up = false;
   saved = "state-1";
+  active = 0;
+  runsFailed = [];
+  during = {};
   now = Date.UTC(2026, 11, 1);
   Date.now = () => now;
   life = new Lifecycle({ storage: kv.storage, waitUntil: () => {} } as unknown as DurableObjectState, env, container, ledger);
@@ -159,6 +172,164 @@ test("今月の時間を使い切っていれば、起こさない", async () =>
     expect(await life.start()).toEqual({ ok: false, error: { code: "month_limit", args: { hours: 40 } } });
     expect(await life.session()).toBeUndefined();
     expect(kv.takeAlarm()).toBeNull();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+// ---- 止める指示（#48）
+
+const IDLE = 15 * 60_000;
+
+test("起動の途中の main を止めると受け付け、すぐ stopping になる。待っていた run は止めた理由で終わる（#48）", async () => {
+  try {
+    await life.start(true);
+    during.waitForT3 = async () => {
+      expect(await life.stop()).toEqual({ ok: true });
+      expect((await life.session())?.phase).toBe("stopping");
+    };
+    await alarm();
+    expect((await life.session())?.phase).toBe("stopping");
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "user", false]);
+    expect(runsFailed).toEqual(["user"]);
+    await alarm();
+    expect(kv.takeAlarm()).toBeNull();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("t3 を起こす前の main を止めると、保存せずに消し、起動の失敗とは扱わない（#48）", async () => {
+  try {
+    await life.start(true);
+    during.boot = async () => expect(await life.stop()).toEqual({ ok: true });
+    await alarm();
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "user", false]);
+    expect(runsFailed).toEqual(["user"]);
+    expect(kv.m.has("lastError")).toBe(false);
+    expect(calls.filter((c) => c === "startT3" || c === "save")).toEqual([]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("起動に失敗して消している途中に人が止めても、戻しかけのコンテナを保存しない", async () => {
+  try {
+    await life.start();
+    during.waitForT3 = async () => {
+      throw new Error("t3 did not start");
+    };
+    during.destroy = async () => {
+      throw new Error("destroy failed");
+    };
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason]).toEqual(["stopping", "boot-failed"]);
+    expect(await life.stop()).toEqual({ ok: true });
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "boot-failed", false]);
+    expect(calls).not.toContain("save");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("止めた後の片付けの間に main を起こし直しても、起動を2分待たせない（#48）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    await life.stop();
+    during["ledger.failActiveRuns"] = async () => expect(await life.start()).toEqual({ ok: true });
+    await alarm();
+    expect((await life.session())?.phase).toBe("starting");
+    const before = now;
+    await alarm();
+    expect([(await life.session())?.phase, now]).toEqual(["running", before]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("止まっている main を止めると、動いていないと返す", async () => {
+  try {
+    expect(await life.stop()).toEqual({ ok: false, error: { code: "not_running" } });
+    expect(kv.takeAlarm()).toBeNull();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+/** ターンの無いまま時間が過ぎ、見回りが止めると決めたところまで進める */
+async function goIdle() {
+  await life.start();
+  await alarm();
+  now += IDLE;
+  await alarm();
+  expect([(await life.session())?.phase, (await life.session())?.reason]).toEqual(["stopping", "idle"]);
+}
+
+test("放っておかれて止めるときに、ターンが始まっていれば止めるのをやめる", async () => {
+  try {
+    await goIdle();
+    active = 1;
+    await alarm();
+    expect((await life.session())?.phase).toBe("running");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("放っておかれて止まる途中に人が止めたら、ターンが始まっていても止める（#48）", async () => {
+  try {
+    for (const when of ["before", "during"]) {
+      kv.m.clear();
+      up = false;
+      active = 0;
+      await goIdle();
+      active = 1;
+      const stop = async () => expect(await life.stop()).toEqual({ ok: true });
+      if (when === "before") await stop();
+      else during.turns = stop;
+      await alarm();
+      expect([when, (await life.session())?.phase, (await life.session())?.reason, up]).toEqual([when, "stopped", "user", false]);
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("見回りの途中に人が止めたら、その見回りが放っておかれたと決めても、理由を替えない（#48）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    now += IDLE;
+    during.turns = async () => expect(await life.stop()).toEqual({ ok: true });
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason]).toEqual(["stopping", "user"]);
+    active = 1;
+    await alarm();
+    expect((await life.session())?.phase).toBe("stopped");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("見回りの途中に人が止め、その見回りが失敗しても、止めるのを遅らせない（#48）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    now += 60_000;
+    during.running = async () => {
+      await life.stop();
+      throw new Error("sandbox was replaced");
+    };
+    await alarm();
+    expect((await life.session())?.phase).toBe("stopping");
+    const before = now;
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, now]).toEqual(["stopped", "user", before]);
+    expect([...bucket.keys()]).toHaveLength(1);
   } finally {
     Date.now = realNow;
   }
