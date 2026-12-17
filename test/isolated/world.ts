@@ -8,7 +8,16 @@ export const HOST = "https://yonabe.example.com";
 const SECRET = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
 export type Waiting = { head: Record<string, unknown>; items: Record<string, unknown>[]; requests: Record<string, unknown[]> };
-export const t3 = { threads: 0, sent: [] as string[], view: {} as Waiting, failRequests: false };
+export const t3 = {
+  threads: 0,
+  sent: [] as string[],
+  view: {} as Waiting,
+  failRequests: false,
+  list: [] as Record<string, unknown>[],
+  projects: [] as Record<string, unknown>[],
+  heads: {} as Record<string, Record<string, unknown>>,
+  reads: [] as string[],
+};
 export const comments: string[] = [];
 export const logs: string[] = [];
 
@@ -37,7 +46,12 @@ async function exec(argv: string[]) {
   return { exitCode: 0, stdout: bytes(out), stderr: new ArrayBuffer(0) };
 }
 function tool(name: string, args: Record<string, unknown>) {
-  if (name === "t3_thread_list") return { threads: [] };
+  if (name === "t3_thread_list") return { threads: t3.list };
+  if (name === "t3_project_list") return { projects: t3.projects };
+  if (name === "t3_thread_read" && (args.threadId as string) in t3.heads) {
+    t3.reads.push(args.threadId as string);
+    return { thread: t3.heads[args.threadId as string] };
+  }
   if (name === "t3_thread_read") {
     const items = t3.view.items.filter((i) => args.afterPosition === undefined || (i.position as number) > (args.afterPosition as number));
     return { thread: { ...t3.view.head, itemCount: t3.view.items.length, threadId: args.threadId }, items: args.view === "activity" ? items.slice(0, args.limit as number) : [] };
