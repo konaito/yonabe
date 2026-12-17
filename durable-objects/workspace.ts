@@ -28,7 +28,7 @@ import {
   type RepoClue,
 } from "../lib/github";
 import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
-import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
+import { githubPlaceholder, type EgressFrom, type EgressSecrets } from "../lib/egress";
 import { Fleet, unitName, usedBy } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
 import { applyT3Defaults, Lifecycle, pending, type Env, type LedgerKey, type Phase, type RepoJob, type Result, type Session, type Unit } from "../lib/lifecycle";
@@ -386,8 +386,11 @@ class WorkspaceObject extends DurableObject<Env> {
     return open(t.box, this.env.AGENT_CLOUD_SECRET, "github-token");
   }
 
-  /** コンテナからの GitHub と Anthropic への要求に付ける値。Worker の中継（lib/egress.ts）だけが呼ぶ。コンテナには渡さない */
-  async egressSecrets(): Promise<EgressSecrets> {
+  /**
+   * コンテナからの GitHub と Anthropic への要求に付ける値。Worker の中継（lib/egress.ts）だけが呼ぶ。コンテナには渡さない。
+   * どのコンテナにも同じ値を返す。台の repo の owner の分に絞るのは、コンテナと repo の対応ができてから（#4 の案9）
+   */
+  async egressSecrets(_from: EgressFrom): Promise<EgressSecrets> {
     const list = await this.tokens();
     const key = await this.kv.get<StoredKey>("apiKey");
     const kind = key?.kind ?? "api-key";
@@ -490,8 +493,8 @@ class WorkspaceObject extends DurableObject<Env> {
     return r;
   }
   /** コンテナからの要求の中継（lib/mcp-gateway.ts）だけが呼ぶ */
-  mcpOpen(name: string, tool: string | null) {
-    return this.mcp.mcpOpen(name, tool);
+  mcpOpen(name: string, tool: string | null, from: EgressFrom) {
+    return this.mcp.mcpOpen(name, tool, from);
   }
   mcpRenew(name: string, rev: string) {
     return this.mcp.mcpRenew(name, rev);

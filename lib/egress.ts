@@ -7,6 +7,28 @@
 // 要求の URL は、コンテナが決める Host から作られる。なので許したホストかを確かめ、送り先も自分で組み立てる。
 // 転送は redirect: "manual" にし、別のホストへの転送に認証を付けない
 import type { ClaudeAuth } from "./claude-auth";
+import type { MAIN_CONTAINER } from "./container";
+import { isUnitId } from "./fleet";
+
+/** Worker の入口が中継の要求を見分ける印。外から来た要求には props が無い。前の版が起こしたコンテナも送ってくるので、値と形を変えない */
+export const EGRESS_PROP = "yonabeEgress";
+const CONTAINER_PROP = "yonabeContainer";
+const MAIN: typeof MAIN_CONTAINER = "main";
+
+/** 要求を出したコンテナの id。本番で Sandbox の名前を読めるかは確かめていないので、読めないときの null を残す（docs/10） */
+export type EgressFrom = { container: string | null };
+
+/** Sandbox の Durable Object が intercept に付ける props。name は Sandbox の名前で、getSandbox に渡したコンテナの id と同じ */
+export const egressProps = (name: string | undefined): Record<string, unknown> => ({ [EGRESS_PROP]: 1, ...(name === undefined ? {} : { [CONTAINER_PROP]: name }) });
+
+/** 外から来た要求なら null。ヘッダと本文はコンテナの中のプロセスが偽れるので、id は props からだけ読む */
+export function egressFrom(props: unknown): EgressFrom | null {
+  if (typeof props !== "object" || props === null) return null;
+  const p = props as Record<string, unknown>;
+  if (p[EGRESS_PROP] !== 1) return null;
+  const id = p[CONTAINER_PROP];
+  return { container: typeof id === "string" && (id === MAIN || isUnitId(id)) ? id : null };
+}
 
 export const EGRESS_HOSTS = ["github.com", "api.github.com", "uploads.github.com", "api.anthropic.com"] as const;
 const GITHUB_HOSTS = new Set<string>(["github.com", "api.github.com", "uploads.github.com"]);
@@ -189,11 +211,11 @@ export async function settingsChange(req: Request): Promise<{ refuse: boolean; b
 }
 
 /** 中継の本体。Worker の入口が、Sandbox の Durable Object から渡した props の付いた要求だけをここへ回す */
-export async function relay(req: Request, secrets: () => Promise<EgressSecrets>): Promise<Response> {
+export async function relay(req: Request, from: EgressFrom, secrets: (from: EgressFrom) => Promise<EgressSecrets>): Promise<Response> {
   const check = await settingsChange(req);
   if (check.refuse) return new Response("Yonabe: changing repository or organization settings from the container is refused\n", { status: 403 });
   const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
-  const next = authorize(read, await secrets());
+  const next = authorize(read, await secrets(from));
   if (next instanceof Response) {
     const url = new URL(req.url);
     if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));

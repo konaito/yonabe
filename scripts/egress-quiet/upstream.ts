@@ -84,7 +84,7 @@ createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, r
   try {
     if ((EGRESS_HOSTS as readonly string[]).includes(host)) {
       const body = chunks.length && req.method !== "GET" && req.method !== "HEAD" ? Buffer.concat(chunks) : undefined;
-      r = await relay(new Request(url, { method: req.method, headers, body }), async () => secrets);
+      r = await relay(new Request(url, { method: req.method, headers, body }), { container: null }, async () => secrets);
       log({ ...entry, outcome: r.status === 403 ? "refused" : "relayed", status: r.status });
     } else {
       r = Response.json({});
