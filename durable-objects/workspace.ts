@@ -1607,10 +1607,11 @@ class WorkspaceObject extends DurableObject<Env> {
     if (hold && hold.until > Date.now()) return;
     // 台数を1に戻した後も、run の台にある会話の続きは1台ずつ起こす
     const max = Math.max(1, runContainerLimit(this.env));
+    const stopping = new Set<string>();
     for (let left = (await this.activeRuns()).length; left > 0; left--) {
       const units = await this.fleet.units();
       if (Object.keys(units).length >= max) return;
-      const r = pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns, (x) => x.container !== undefined && !(x.container in units));
+      const r = pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns, (x) => x.container !== undefined && !(x.container in units) && !stopping.has(x.container));
       if (!r?.container) return;
       r.state = "starting";
       if (!(await this.putRun(r))) continue;
@@ -1620,10 +1621,13 @@ class WorkspaceObject extends DurableObject<Env> {
       if (started.ok || code === "container_unreachable") continue;
       const now = await this.getRun(r.id);
       if (!now || !isActive(now)) continue;
-      if (code === "container_limit") {
+      if (code === "container_limit" || code === "container_stopping") {
         now.state = "queued";
         await this.putRun(now);
-        return;
+        if (code === "container_limit") return;
+        // 止まり終えると unitClosed がもう一度ここを呼ぶ
+        stopping.add(r.container);
+        continue;
       }
       await this.endRun(now, "failed", { kind: "stopped", message: started.error });
     }

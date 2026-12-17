@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { msg } from "../../lib/messages";
+import type { Run } from "../../lib/runs";
 import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, MIN, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
 
 const state = (id: string) => run(id).state;
@@ -104,6 +105,41 @@ test("止めている途中の台に来た続きは、止まった後に台を�
   expect(next.state).toBe("queued");
   await running(next.id);
   expect(boxOf(first.container!).boots).toBe(2);
+  expect(threadOf(next).sent).toHaveLength(1);
+});
+
+test("起動の途中で人が止めた台への続きも、止まり終えた後に起こし直して送る", async () => {
+  const first = await post();
+  await running(first.id);
+  await finish(first.id, 34);
+  await stopped(first.container!);
+  const cancelled = await followUp(34);
+  const box = boxOf(first.container!);
+  let next: Run | undefined;
+  box.during.set("state.mjs restore", async () => {
+    box.during.clear();
+    await api.stop();
+    expect(phaseOf(`container:${first.container}`)).toBe("stopping");
+    next = await followUp(34, "もう一度");
+  });
+  await until("stopped by user", () => state(cancelled.id) === "failed");
+  expect([code(cancelled.id), state(next!.id)]).toEqual(["stopped_by_user", "starting"]);
+  await running(next!.id);
+  expect(threadOf(next!).sent).toHaveLength(1);
+  expect(threadOf(next!).sent[0]).toContain("もう一度");
+});
+
+test("台帳の控えに無い台が止めている途中でも、run は待ちに戻り、止まり終えるとすぐ始まる", async () => {
+  const first = await post();
+  await running(first.id);
+  await finish(first.id, 34);
+  await until("stopping", () => phaseOf(`container:${first.container}`) === "stopping");
+  put("boxes", {});
+  const next = await followUp(34);
+  expect([next.state, units()]).toEqual(["queued", []]);
+  await until("stopped", () => phaseOf(`container:${first.container}`) !== "stopping");
+  expect([state(next.id), phaseOf(`container:${first.container}`), run(next.id).startTries]).toEqual(["starting", "starting", undefined]);
+  await running(next.id);
   expect(threadOf(next).sent).toHaveLength(1);
 });
 

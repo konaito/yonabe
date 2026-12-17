@@ -696,6 +696,52 @@ test("止まった知らせを受けた台帳が同じ台をすぐ起こして�
   }
 });
 
+test("止めている途中の台に start を送ると、ok でなく止めている途中だと返す。止まり終えれば起きる（#50）", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    expect(await fleet.stop("a", "user")).toBe(true);
+    const first = (await session("a"))!.id;
+    expect(await fleet.start("a")).toEqual({ ok: false, error: { code: "container_stopping" } });
+    expect([await phase("a"), (ledgerKv.m.get("boxes") as Record<string, { session: string }>).a.session]).toEqual(["stopping", first]);
+    await settleUnit("a");
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    expect([await phase("a"), (await session("a"))!.id === first]).toEqual(["starting", false]);
+  } finally {
+    restore();
+  }
+});
+
+test("台帳の控えに無い台が止めている途中なら、start は断られて枠を返す。止まり終えれば起きる（#50）", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    expect(await fleet.stop("a", "user")).toBe(true);
+    ledgerKv.m.delete("boxes");
+    unitKv("a").take();
+    expect(await fleet.start("a")).toEqual({ ok: false, error: { code: "container_stopping" } });
+    expect(ledgerKv.m.has("boxes")).toBe(false);
+    expect(unitKv("a").peek()).not.toBeNull();
+    await settleUnit("a");
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    expect(await phase("a")).toBe("starting");
+  } finally {
+    restore();
+  }
+});
+
+test("動いている台に start を送っても、起こし直さずに ok を返す（#50）", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    const { id } = (await session("a"))!;
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    expect([await phase("a"), (await session("a"))!.id]).toEqual(["running", id]);
+  } finally {
+    restore();
+  }
+});
+
 // ---- environmentId
 
 test("別の台が控えている environmentId を知らせた台は、上書きせずに env-conflict で止める", async () => {

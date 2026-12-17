@@ -215,7 +215,13 @@ export class Box {
     };
   }
 
-  start(a: UnitStart) {
+  /** 前の起動が止まり終えていなければ断る。ok を返すと、台帳は起きない台の枠を取り続ける（#50） */
+  async start(a: UnitStart): Promise<Result> {
+    const s = await this.life.session();
+    if (s && s.phase !== "stopped" && s.id !== a.session) {
+      await this.check();
+      return { ok: false, error: msg("container_stopping") };
+    }
     this.limits = a.limits;
     this.used = a.used;
     return this.life.start(a.apiOnly, a.session);

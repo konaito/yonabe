@@ -134,7 +134,7 @@ export class Fleet {
       return { ok: true as const, start };
     });
     if (!r.ok) return { ok: false, error: r.error };
-    if (!("start" in r)) return { ok: true };
+    if (!("start" in r)) return this.alreadyUp(id);
     try {
       const started = await this.d.unit(id).unitStart(r.start);
       if (!started.ok) await this.serial(() => this.release(id, r.start.session));
@@ -143,6 +143,16 @@ export class Fleet {
       return started;
     } catch (e) {
       await this.d.note("unit-start-failed", { container: id, error: message(e) });
+      return { ok: false, error: msg("container_unreachable") };
+    }
+  }
+
+  /** 台帳が数えている台。止めている途中なら、起きないので断る。止まり終えた知らせ（closed）の後なら起きる */
+  private async alreadyUp(id: string): Promise<Result> {
+    try {
+      return (await this.d.unit(id).unitCheck()).phase === "stopping" ? { ok: false, error: msg("container_stopping") } : { ok: true };
+    } catch (e) {
+      await this.d.note("unit-check-failed", { container: id, error: message(e) });
       return { ok: false, error: msg("container_unreachable") };
     }
   }
