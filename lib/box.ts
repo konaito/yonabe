@@ -1,12 +1,15 @@
 // main 以外の台（同じ Workspace のクラスの、container:<id> という名前の Durable Object）と、台帳との呼び合い（#32、docs/10-containers.md）。
 // 台帳から台へ（UnitApi）の中で台は台帳を呼ばず、台から台帳へ（LedgerApi）は台の alarm の中からだけ呼ぶ。呼び合いを輪にせず、互いに待たないため。
 // 台のコンテナを触るのは台だけにする。台帳が値を置くときに、止めた台のコンテナを起こさないため。
-// run、つなぎ、履歴、repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main の run とつなぎが失敗になる（#4 の案5）
+// run、つなぎ、repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main の run とつなぎが失敗になる。
+// 履歴は、台が自分の t3 の一覧を台帳へ送り、台帳がその台の行として控える（#42）
 import type { Container } from "./container";
+import { open, seal } from "./crypto";
 import { isUnitId, unitName, type UnitState } from "./fleet";
+import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } from "./history";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
-import { msg } from "./messages";
+import { AppError, msg } from "./messages";
 import { message } from "./redact";
 
 const MAIN = "main";
@@ -27,6 +30,7 @@ export type LedgerApi = {
   unitClosed(id: string, session: string, ranMs: number): Promise<void>;
   unitNote(id: string, event: string, data?: Record<string, unknown>): Promise<void>;
   unitModel(): Promise<string>;
+  unitSessions(id: string, session: string, batch: { list: T3List; details?: Record<string, T3Thread> }): Promise<{ read: string[] }>;
 };
 export type UnitStart = { id: string; session: string; apiOnly: boolean; limits: Limits; used: number };
 export type Applied = { ok: true; applied: boolean } | { ok: false; error: string; stopped: boolean };
@@ -47,6 +51,7 @@ export function roleOf(name: string | undefined, key: string | undefined): Role 
 }
 
 type Unsettled = { session: string; ranMs: number };
+const unauthorized = (e: unknown) => e instanceof AppError && typeof e.msg !== "string" && e.msg.code === "t3_mcp_unauthorized";
 const none = async () => {};
 const no = async () => false;
 
@@ -58,7 +63,7 @@ export class Box {
 
   constructor(
     private readonly ctx: DurableObjectState,
-    env: Env,
+    private readonly env: Env,
     readonly id: string,
     private readonly container: Container,
     private readonly ledger: LedgerApi,
@@ -86,6 +91,38 @@ export class Box {
   }
   private async fetchAndPut(what: Pushed) {
     await this.put(await this.ledger.unitPayload(this.id, what));
+  }
+
+  private async t3(): Promise<T3Call> {
+    const box = await this.ctx.storage.get<string>("mcpToken");
+    let token: string;
+    if (box) token = await open(box, this.env.AGENT_CLOUD_SECRET, "t3-mcp");
+    else {
+      token = await this.container.issueMcpToken();
+      await this.ctx.storage.put("mcpToken", await seal(token, this.env.AGENT_CLOUD_SECRET, "t3-mcp"));
+    }
+    return (tool, args) => this.container.mcpTool(token, tool, args);
+  }
+
+  /** 一覧を読めないまま送ると、台帳がこの台の行を全部消えた扱いにする。投げると、止める前の見回りで保存の失敗に数えられる */
+  private async syncSessions() {
+    const s = await this.life.session();
+    if (!s) return;
+    try {
+      let call = await this.t3();
+      const list = await listThreads(call).catch(async (e) => {
+        if (!unauthorized(e)) throw e;
+        await this.ctx.storage.delete("mcpToken");
+        call = await this.t3();
+        return listThreads(call);
+      });
+      const { read } = await this.ledger.unitSessions(this.id, s.id, { list });
+      if (!read.length) return;
+      const details = await readThreads(call, read);
+      await this.ledger.unitSessions(this.id, s.id, { list: { ...list, threads: list.threads.filter((t) => read.includes(t.threadId)) }, details });
+    } catch (e) {
+      await this.note("history-sync-failed", { error: message(e) });
+    }
   }
 
   private asLedger(): Ledger {
@@ -117,7 +154,7 @@ export class Box {
       runTick: no,
       canStartRun: no,
       failActiveRuns: none,
-      syncSessions: none,
+      syncSessions: () => this.syncSessions(),
       pruneWorktrees: none,
     };
   }

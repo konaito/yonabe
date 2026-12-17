@@ -147,6 +147,7 @@ test("最初の文の1行目は、確認画面へのリンク。元の依頼と�
   expect(t).not.toContain("gone |");
   expect(t).not.toContain("other |");
   expect(t).toContain("Files it made are in /home/node/.t3/scratch/a.");
+  expect(pastSessions([session({ threadId: "in-b", repo: "octo/app", container: "b" })], "octo/app", [])).toEqual([]);
   expect(text({}, undefined, "/home/node/.t3/worktrees/a")).not.toContain("Files it made");
 });
 test("最後の行は、返事の言語と、本人の最後の依頼", () => {

@@ -33,7 +33,15 @@ export type Session = {
   worktreeKept?: string;
   /** GitHub で PR の状態を最後に確かめた時刻 */
   prCheckedAt?: number;
+  /** この会話を持つ台の id。入口の台（main）の行と、この項目より前に書いた行には無い */
+  container?: string;
 };
+
+// lib/container の MAIN_CONTAINER と同じ値。lib/container を読むと、client/ の型の確かめに Workers の型が混ざる
+const MAIN = "main";
+export const ownerOf = (s: Pick<Session, "container">) => s.container ?? MAIN;
+/** main のコンテナを呼ぶ所（worktree の片付け、run の続き、引き継ぎ、開く）が使ってよい行か */
+export const inMain = (s: Pick<Session, "container">) => ownerOf(s) === MAIN;
 
 // ---- t3 の一覧から控えを作る
 
@@ -100,13 +108,17 @@ export const changed = (a: Session | undefined, b: Session) => !a || JSON.string
 
 // ---- 見回り。1台の t3 の一覧を控えに突き合わせる
 
-export type ThreadList = { threads: T3Thread[]; repos: Record<string, string | null>; complete: boolean };
+/** 1台の t3 が返した一覧。complete は、続きが無く最後まで読めたとき */
+export type T3List = { threads: T3Thread[]; repos: Record<string, string | null>; complete: boolean };
+export type ThreadList = T3List & { container: string };
+/** t3_thread_list に頼む数。台が送ってきた一覧もこの数で切る */
+const LIST_MAX = 1000;
 export type T3Call = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
 export type RunLink = { id: string; issue: number; kind?: string; state: string; error?: { message: Text } };
 
 /** t3_thread_list と t3_project_list。投げたら何も控えに写さない */
-export async function listThreads(call: T3Call): Promise<ThreadList> {
-  const list = (await call("t3_thread_list", { allProjects: true, limit: 1000 })) as { threads?: T3Thread[]; nextCursor?: string | null };
+export async function listThreads(call: T3Call): Promise<T3List> {
+  const list = (await call("t3_thread_list", { allProjects: true, limit: LIST_MAX })) as { threads?: T3Thread[]; nextCursor?: string | null };
   const projects = (await call("t3_project_list", { limit: 500 })) as {
     projects?: { id: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
   };
@@ -129,6 +141,8 @@ export async function readThreads(call: T3Call, ids: string[]): Promise<Record<s
 }
 
 const fromList = (t: T3Thread, list: ThreadList, prev: Session | undefined, now: number) => sessionOf(t, (id) => list.repos[id] ?? null, prev, now);
+/** 別の台の行は、その台が消えた印を付けるまで動かさない。2台が同じ会話を名乗っても、毎回の見回りで行を書き換え合わない */
+const claims = (container: string, p: Session | undefined) => !p || p.gone === true || ownerOf(p) === container;
 
 /** 詳しく読む会話。新しいもの、動いたもの、消えた印の付いたもの。一覧の順に max 件まで */
 export function toRead(list: ThreadList, prev: Map<string, Session>, now: number, max: number): string[] {
@@ -136,6 +150,7 @@ export function toRead(list: ThreadList, prev: Map<string, Session>, now: number
   for (const t of list.threads) {
     if (out.length >= max) break;
     const p = prev.get(t.threadId);
+    if (!claims(list.container, p)) continue;
     if (!p || p.updatedAt !== fromList(t, list, p, now).updatedAt || p.gone) out.push(t.threadId);
   }
   return out;
@@ -143,23 +158,47 @@ export function toRead(list: ThreadList, prev: Map<string, Session>, now: number
 
 /**
  * 書き直す控え。初めて写すスレッドは run の記録と結びつける（この仕組みより前に作った run のスレッドも、API のものとして出す）。
- * 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
+ * 一覧を最後まで読めたときだけ、その台の行のうち見えなくなったものに印を付ける。消さない。skip の会話は見たことにだけ数える
  */
-export function syncedSessions(a: { list: ThreadList; details: Record<string, T3Thread>; prev: Map<string, Session>; now: number; runOf: (threadId: string) => RunLink | undefined }): Session[] {
+export function syncedSessions(a: {
+  list: ThreadList;
+  details: Record<string, T3Thread>;
+  prev: Map<string, Session>;
+  now: number;
+  runOf: (threadId: string) => RunLink | undefined;
+  skip?: ReadonlySet<string>;
+}): Session[] {
   const out: Session[] = [];
   const seen = new Set<string>();
   for (const t of a.list.threads) {
-    seen.add(t.threadId);
     const p = a.prev.get(t.threadId);
+    if (!claims(a.list.container, p)) continue;
+    seen.add(t.threadId);
+    if (a.skip?.has(t.threadId)) continue;
     const full = a.details[t.threadId];
-    const next = fromList(full ? { ...t, ...full } : t, a.list, p, a.now);
+    const next = fromList(full ? { ...t, ...full, threadId: t.threadId } : t, a.list, p, a.now);
     delete next.gone;
+    if (a.list.container !== MAIN) next.container = a.list.container;
     const r = p ? undefined : a.runOf(t.threadId);
     if (r) Object.assign(next, { runId: r.id, issue: (r.kind ?? "issue") === "issue" ? r.issue : null, source: "api", error: r.state === "failed" ? r.error?.message ?? null : null });
     if (changed(p, next)) out.push(next);
   }
-  if (a.list.complete) for (const p of a.prev.values()) if (!seen.has(p.threadId) && !p.gone) out.push({ ...p, gone: true });
+  if (a.list.complete) for (const p of a.prev.values()) if (ownerOf(p) === a.list.container && !seen.has(p.threadId) && !p.gone) out.push({ ...p, gone: true });
   return out;
+}
+
+/**
+ * 台帳の側の見回りの1回分。details が無ければ、詳しく読まない会話だけを書き、詳しく読む会話の id を返す。
+ * 読む会話は、読んだ結果と一緒にもう一度渡されたときに書く。そのときは、見えなくなった印を付けない
+ */
+export function ingest(a: { list: ThreadList; details?: Record<string, T3Thread>; prev: Map<string, Session>; now: number; max: number; runOf: (threadId: string) => RunLink | undefined }): {
+  put: Session[];
+  read: string[];
+} {
+  const list = a.list.threads.length > LIST_MAX ? { ...a.list, threads: a.list.threads.slice(0, LIST_MAX), complete: false } : a.list;
+  if (a.details) return { put: syncedSessions({ ...a, list: { ...list, threads: list.threads.slice(0, a.max), complete: false }, details: a.details }), read: [] };
+  const read = toRead(list, a.prev, a.now, a.max);
+  return { put: syncedSessions({ ...a, list, details: {}, skip: new Set(read) }), read };
 }
 
 // ---- 一覧の絞り込みと検索
@@ -205,6 +244,13 @@ export function sessionsView(list: Session[], q: HistoryQuery, scope: TokenScope
   };
 }
 
+/** 履歴から開けないときの理由 */
+export function refuseOpen(s: Session): Msg | null {
+  if (s.gone) return msg("session_gone");
+  if (!inMain(s)) return msg("session_other_container");
+  return null;
+}
+
 // ---- PR からセッションを探す
 
 /** run か控えの中から、その PR を出したスレッド。run の記録を先に見る。無ければ PR のブランチで控えを探す。見つからなければ null */
@@ -218,7 +264,7 @@ export function findByPr(
   const same = (r: string | null) => r?.toLowerCase() === repo.toLowerCase();
   const run = runs.filter((r) => same(r.repo) && r.prNumber === pr && r.threadId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (run?.threadId) return run.threadId;
-  const live = sessions.filter((s) => !s.gone && same(s.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const live = sessions.filter((s) => !s.gone && inMain(s) && same(s.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
   return live.find((s) => s.pr?.number === pr)?.threadId ?? (head ? live.find((s) => s.branch === head)?.threadId ?? null : null);
 }
 
@@ -302,6 +348,15 @@ const WORKTREES = "/home/node/.t3/worktrees/";
 /** マージか閉じた PR の worktree で、動いていないもの。実際に消すかは、コンテナの中で変更と push を確かめてから決める */
 export function prunable(s: Session, busy: Set<string>): boolean {
   return Boolean(
-    s.pr && s.pr.state !== "open" && s.worktreePath?.startsWith(WORKTREES) && !s.worktreeRemoved && !s.worktreeKept && !s.gone && !busy.has(s.threadId) && stateOf({ ...s, pr: null, error: null }) !== "running" && s.status !== "waiting",
+    s.pr &&
+      s.pr.state !== "open" &&
+      inMain(s) &&
+      s.worktreePath?.startsWith(WORKTREES) &&
+      !s.worktreeRemoved &&
+      !s.worktreeKept &&
+      !s.gone &&
+      !busy.has(s.threadId) &&
+      stateOf({ ...s, pr: null, error: null }) !== "running" &&
+      s.status !== "waiting",
   );
 }

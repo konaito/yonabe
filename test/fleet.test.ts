@@ -25,6 +25,10 @@ const { Backups } = await import("../lib/backup");
 const { Fleet, admit, afterCheck, isUnitId, recordEnvironment, settle, staleUnits, usedBy } = await import("../lib/fleet");
 const { readLimits, containerLimit } = await import("../lib/limits");
 const { seal } = await import("../lib/crypto");
+const { ingest } = await import("../lib/history");
+const { AppError, msg } = await import("../lib/messages");
+type HistorySession = import("../lib/history").Session;
+type T3Thread = import("../lib/history").T3Thread;
 type Payload = import("../lib/box").Payload;
 type LedgerApi = import("../lib/box").LedgerApi;
 type UnitApi = import("../lib/box").UnitApi;
@@ -56,10 +60,10 @@ type Kv = ReturnType<typeof fakeStorage>;
 const ctxOf = (kv: Kv) => ({ storage: kv.storage, waitUntil: () => {} }) as unknown as DurableObjectState;
 
 /** 台ごとの偽物のコンテナ。保存した中身は id と回数で決まる */
-type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string> };
+type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread> };
 const fakes = new Map<string, Fake>();
 function fakeContainer(id: string): Container {
-  const f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set() };
+  const f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set(), threads: [], details: {} };
   fakes.set(id, f);
   const call = (name: string) => {
     f.calls.push(name);
@@ -85,6 +89,14 @@ function fakeContainer(id: string): Container {
     stopT3: async () => void call("stopT3"),
     save: async () => (call("save"), f.saves++, { path: "/tmp/save.bin", size: `state-${id}-${f.saves}`.length, ms: 1, live: false }),
     readSaved: async () => (call("readSaved"), new Blob([`state-${id}-${f.saves}`]).stream()),
+    issueMcpToken: async () => (call("issueMcpToken"), `mcp-${id}`),
+    mcpTool: async (token: string, name: string, args: { threadId?: string }) => {
+      call(`${name}${args.threadId ? ` ${args.threadId}` : ""}`);
+      if (token !== `mcp-${id}`) throw new AppError(msg("t3_mcp_unauthorized"));
+      if (name === "t3_thread_list") return { threads: f.threads, nextCursor: null };
+      if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: id } }] };
+      return { thread: f.details[args.threadId!] };
+    },
   } as unknown as Container;
 }
 
@@ -97,6 +109,7 @@ let max: number;
 const hosts = new Map<string, { kv: Kv; host: InstanceType<typeof UnitHost> }>();
 let unreachable: Set<string>;
 let refused: Set<string>;
+let history: Map<string, HistorySession>;
 
 function ledgerApi(): LedgerApi {
   const up = <T>(f: () => Promise<T>) => {
@@ -117,6 +130,13 @@ function ledgerApi(): LedgerApi {
     unitClosed: (id, s, ms) => up(() => fleet.closed(id, s, ms)),
     unitNote: (id, event, data) => up(async () => void notes.push({ event, container: id, ...data })),
     unitModel: () => up(async () => "claude-opus-5-5"),
+    unitSessions: (id, s, batch) =>
+      up(async () => {
+        await fleet.known(id, s);
+        const r = ingest({ list: { ...batch.list, container: id }, details: batch.details, prev: history, now, max: 30, runOf: () => undefined });
+        for (const x of r.put) history.set(x.threadId, x);
+        return { read: r.read };
+      }),
   };
 }
 function hostOf(id: string, name: string | undefined = `container:${id}`) {
@@ -164,6 +184,7 @@ beforeEach(() => {
   hosts.clear();
   unreachable = new Set();
   refused = new Set();
+  history = new Map();
   notes = [];
   ledgerDown = false;
   max = 1;
@@ -569,6 +590,81 @@ test("変えた値は、動いている台にだけ置く。GitHub を置けな�
     fakes.get("a")!.fail.add("applyMcp");
     await fleet.push(async () => ({ what: "mcp", names: [] }));
     expect(await phase("a")).toBe("running");
+  } finally {
+    restore();
+  }
+});
+
+// ---- 履歴（#42）
+
+const entrance = (): HistorySession => ({ threadId: "m1", title: "入口の会話", repo: null, branch: null, worktreePath: null, threadPath: "/env-main/m1", status: "completed", createdAt: now, updatedAt: now, pr: null, runId: null, issue: null, source: "ui", error: null });
+const t3Calls = (id: string) => fakes.get(id)!.calls.filter((c) => c.startsWith("t3_") || c === "issueMcpToken");
+
+test("台は見回りのたびに自分の t3 の一覧を台帳へ送り、台帳はその台の会話として控える。main の会話は消えた扱いにしない", async () => {
+  try {
+    max = 2;
+    const main = entrance();
+    history.set("m1", main);
+    await bootUnit("b");
+    const b = fakes.get("b")!;
+    b.threads = [{ threadId: "b1", projectId: "p", title: "repo の会話", updatedAt: new Date(now).toISOString(), link: "https://x.example.com/env-b/b1" }];
+    b.details = { b1: { threadId: "b1", branch: "fix/b", worktreePath: "/home/node/.t3/worktrees/b/fix-b" } };
+    await alarm("b");
+    expect(history.get("m1")).toEqual(main);
+    expect(history.get("b1")).toMatchObject({ container: "b", repo: "octo/b", branch: "fix/b", threadPath: "/env-b/b1" });
+    expect(t3Calls("b")).toEqual(["issueMcpToken", "t3_thread_list", "t3_project_list", "t3_thread_read b1"]);
+    expect(String(unitKv("b").m.get("mcpToken"))).not.toContain("mcp-b");
+    expect(ledgerKv.m.has("mcpToken")).toBe(false);
+
+    b.calls = [];
+    await alarm("b");
+    expect(t3Calls("b")).toEqual(["t3_thread_list", "t3_project_list"]);
+
+    b.threads = [];
+    await alarm("b");
+    expect(history.get("b1")?.gone).toBe(true);
+    expect(history.get("m1")).toEqual(main);
+  } finally {
+    restore();
+  }
+});
+
+test("台は一覧を読めなければ台帳へ何も送らず、動き続ける", async () => {
+  try {
+    const main = entrance();
+    history.set("m1", main);
+    await bootUnit("b");
+    fakes.get("b")!.fail.add("t3_thread_list");
+    await alarm("b");
+    expect(await phase("b")).toBe("running");
+    expect([...history.values()]).toEqual([main]);
+    expect(notes.map((n) => n.event)).toContain("history-sync-failed");
+  } finally {
+    restore();
+  }
+});
+
+test("止める直前にも一覧を送る", async () => {
+  try {
+    await bootUnit("b");
+    fakes.get("b")!.threads = [{ threadId: "b1", projectId: "p", updatedAt: new Date(now).toISOString() }];
+    expect(await fleet.stop("b", "user")).toBe(true);
+    await settleUnit("b");
+    expect(await phase("b")).toBe("stopped");
+    expect(history.get("b1")).toMatchObject({ container: "b" });
+  } finally {
+    restore();
+  }
+});
+
+test("台の t3 が古いトークンを断ったら、発行し直して同じ見回りで読み直す", async () => {
+  try {
+    await bootUnit("b");
+    unitKv("b").m.set("mcpToken", await seal("stale", SECRET, "t3-mcp"));
+    fakes.get("b")!.threads = [{ threadId: "b1", projectId: "p", updatedAt: new Date(now).toISOString() }];
+    await alarm("b");
+    expect(t3Calls("b")).toEqual(["t3_thread_list", "issueMcpToken", "t3_thread_list", "t3_project_list", "t3_thread_read b1"]);
+    expect(history.get("b1")).toMatchObject({ container: "b" });
   } finally {
     restore();
   }

@@ -1,7 +1,7 @@
 // 履歴の決まり。一覧の控え、絞り込みと検索、PR からセッションを探す、続きの依頼の文、順番、worktree の片付け
 import { expect, test } from "bun:test";
 import type { Feedback } from "../lib/github";
-import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, listThreads, matches, parseText, prPreamble, prunable, readThreads, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
+import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, ingest, listThreads, matches, parseText, prPreamble, prunable, readThreads, refuseOpen, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
 import { classifyFailure, nextStep, pickNext, type Run, type ThreadView } from "../lib/runs";
 import { readLimits } from "../lib/limits";
 
@@ -223,7 +223,7 @@ test("worktree を片付けるのは、PR が終わり、動いておらず、t3
 // ---- 見回り
 
 const iso = (t: number) => new Date(t).toISOString();
-const listed = (threads: T3Thread[], complete = true): ThreadList => ({ threads, repos: { p: "octo/app" }, complete });
+const listed = (threads: T3Thread[], complete = true): ThreadList => ({ threads, repos: { p: "octo/app" }, complete, container: "main" });
 const byId = (...xs: Session[]) => new Map(xs.map((x) => [x.threadId, x]));
 const sync = (list: ThreadList, prev: Map<string, Session>, details: Record<string, T3Thread> = {}, runs: Record<string, RunLink> = {}) =>
   syncedSessions({ list, details, prev, now, runOf: (id) => runs[id] });
@@ -267,4 +267,67 @@ test("一覧の取り方。子のスレッドは入れず、続きがあれば�
   expect(await listThreads(call)).toEqual({ threads: [{ threadId: "a", projectId: "p" }], repos: { p: "octo/app", q: null }, complete: false });
   const reads = await readThreads(async (_t, args) => (args.threadId === "bad" ? Promise.reject(new Error("x")) : { thread: { threadId: args.threadId, branch: "b" } }), ["ok", "bad"]);
   expect(reads).toEqual({ ok: { threadId: "ok", branch: "b" } });
+});
+
+// ---- 台ごとの見回り（#42）
+
+const of = (container: string, threads: T3Thread[], complete = true): ThreadList => ({ ...listed(threads, complete), container });
+
+test("台 b の一覧で見回っても、main の会話は消えた扱いにしない。container の無い今までの行は main の行として読む", () => {
+  const old = session({ threadId: "old" });
+  const mine = session({ threadId: "b1", container: "b" });
+  expect(sync(of("b", []), byId(old, mine))).toEqual([{ ...mine, gone: true }]);
+});
+
+test("main の一覧で見回っても、台 b の会話は消えた扱いにしない", () => {
+  const old = session({ threadId: "old" });
+  const theirs = session({ threadId: "b1", container: "b" });
+  expect(sync(of("main", []), byId(old, theirs))).toEqual([{ ...old, gone: true }]);
+});
+
+test("台の会話には container を付ける。main の会話には付けない", () => {
+  const t = { threadId: "n", updatedAt: iso(now) };
+  expect(sync(of("b", [t]), new Map())).toMatchObject([{ threadId: "n", container: "b" }]);
+  expect(sync(of("main", [t]), new Map()).map((s) => "container" in s)).toEqual([false]);
+});
+
+test("同じ会話を別の台が名乗っても、先に控えた台の行を残す。前の台が消えた印を付けた後なら、新しい台へ移す", () => {
+  const a = session({ threadId: "x" });
+  const t = { threadId: "x", updatedAt: iso(now) };
+  expect(sync(of("b", [t]), byId(a))).toEqual([]);
+  expect(toRead(of("b", [t]), byId(a), now, 30)).toEqual([]);
+  const moved = sync(of("b", [t]), byId({ ...a, gone: true }));
+  expect(moved).toMatchObject([{ threadId: "x", container: "b" }]);
+  expect(moved[0].gone).toBeUndefined();
+  expect(sync(of("main", [t]), byId(moved[0]))).toEqual([]);
+});
+
+test("main のコンテナを呼ぶ所は、main の行だけを見る。worktree の片付け、PR から続きのスレッドを探す所", () => {
+  const merged = session({ pr: { number: 34, url: "u", state: "merged" } });
+  expect(prunable(merged, new Set())).toBe(true);
+  expect(prunable({ ...merged, container: "b" }, new Set())).toBe(false);
+  expect(findByPr([], [session({ threadId: "in-b", container: "b" })], "octo/app", 34, null)).toBeNull();
+  expect(findByPr([], [session({ threadId: "in-b", container: "b", pr: null })], "octo/app", 34, "yonabe/issue-12-abc123")).toBeNull();
+  expect(findByPr([], [session({ threadId: "old" })], "octo/app", 34, null)).toBe("old");
+});
+
+test("履歴から開けるのは、消えていない main の行だけ。ほかの台の行は、まだ開く入口が無いので理由を返す", () => {
+  expect(refuseOpen(session())).toBeNull();
+  expect(refuseOpen(session({ gone: true }))).toEqual({ code: "session_gone" });
+  expect(refuseOpen(session({ container: "b" }))).toEqual({ code: "session_other_container" });
+});
+
+test("台帳は、台が送った一覧をその台の行の範囲でだけ書く。読んだ結果の id で別の会話の行を書き換えない。数は上限で切る", () => {
+  const a = session({ threadId: "a" });
+  const t = { threadId: "b1", updatedAt: iso(now) };
+  const first = ingest({ list: of("b", [t]), prev: byId(a), now, max: 30, runOf: () => undefined });
+  expect(first).toEqual({ put: [], read: ["b1"] });
+  const second = ingest({ list: of("b", [t]), details: { b1: { threadId: "a", branch: "x" } }, prev: byId(a), now, max: 30, runOf: () => undefined });
+  expect(second.put.map((s) => [s.threadId, s.container, s.branch])).toEqual([["b1", "b", "x"]]);
+  const many = Array.from({ length: 1001 }, (_, i) => ({ threadId: `t${i}`, updatedAt: iso(now) }));
+  const big = ingest({ list: of("b", many), prev: byId(session({ threadId: "mine", container: "b" })), now, max: 30, runOf: () => undefined });
+  expect(big.read).toHaveLength(30);
+  expect(big.put).toHaveLength(970);
+  expect(big.put.some((s) => s.gone)).toBe(false);
+  expect(ingest({ list: of("b", many), details: {}, prev: new Map(), now, max: 30, runOf: () => undefined }).put).toHaveLength(30);
 });

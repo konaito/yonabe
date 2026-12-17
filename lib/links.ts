@@ -7,7 +7,7 @@
 // 頼みは、コンテナの中の Claude が yonabe-project start で置く（container/projects.mjs）。書けるのは repo と理由の1行とスレッドの id だけで、
 // Durable Object がスレッドを t3 に聞き直し、No project の会話でなければ捨てる
 import { parseRepo } from "./github";
-import type { Session, T3Thread } from "./history";
+import { inMain, type Session, type T3Thread } from "./history";
 import { errorBody, type Lang, type Text, linkText } from "./messages";
 import { redact } from "./redact";
 import { holdingTasks, isModel } from "./runs";
@@ -180,7 +180,7 @@ function quote(previous: Utterance[]): string {
 export type Past = { threadId: string; title: string; updatedAt: number; branch: string | null; pr: number | null };
 export function pastSessions(sessions: Session[], repo: string, except: string[]): Past[] {
   return sessions
-    .filter((s) => !s.gone && s.repo?.toLowerCase() === repo.toLowerCase() && !except.includes(s.threadId))
+    .filter((s) => !s.gone && inMain(s) && s.repo?.toLowerCase() === repo.toLowerCase() && !except.includes(s.threadId))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 5)
     .map((s) => ({ threadId: s.threadId, title: s.title, updatedAt: s.updatedAt, branch: s.branch, pr: s.pr?.number ?? null }));

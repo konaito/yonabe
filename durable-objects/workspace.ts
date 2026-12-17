@@ -32,16 +32,18 @@ import {
   feedbackPrompt,
   findByPr,
   hasFeedback,
+  ingest,
   listThreads,
   prunable,
   pushToHead,
   readThreads,
+  refuseOpen,
   sessionsView,
-  syncedSessions,
   textPrompt,
-  toRead,
   type HistoryQuery,
   type T3Call,
+  type T3List,
+  type T3Thread,
   type Session as HistoryEntry,
 } from "../lib/history";
 import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
@@ -292,6 +294,11 @@ class WorkspaceObject extends DurableObject<Env> {
   async unitModel() {
     await this.ledgerOnly();
     return modelFor(null, await this.kv.get<string>("defaultModel"));
+  }
+  async unitSessions(id: string, session: string, batch: { list: T3List; details?: Record<string, T3Thread> }) {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    return { read: await this.ingestSessions(id, batch.list, batch.details) };
   }
 
   // 台帳から台へ（UnitApi）。台の保存と台のコンテナだけを触り、台帳を呼ばない
@@ -1835,6 +1842,7 @@ class WorkspaceObject extends DurableObject<Env> {
       error: r.state === "failed" ? r.error?.message ?? null : r.state === "done" ? null : prev?.error ?? null,
       ...(prev?.worktreeRemoved ? { worktreeRemoved: true } : {}),
       ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
+      ...(prev?.container ? { container: prev.container } : {}),
     };
     if (changed(prev, next)) await this.putSession(next);
   }
@@ -1845,16 +1853,24 @@ class WorkspaceObject extends DurableObject<Env> {
       const token = await this.mcpToken();
       const call: T3Call = (tool, args) => container.mcpTool(token, tool, args);
       const list = await listThreads(call);
-      const prev = new Map((await this.sessionList()).map((x) => [x.threadId, x]));
-      const now = Date.now();
-      const details = await readThreads(call, toRead(list, prev, now, SYNC_READS));
-      // runs は新しい順なので、同じスレッドでは一番古い run（issue の run）が残る
-      const byThread = list.threads.some((t) => !prev.has(t.threadId)) ? new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : []))) : new Map<string, Run>();
-      for (const s of syncedSessions({ list, details, prev, now, runOf: (id) => byThread.get(id) })) await this.putSession(s);
+      const read = await this.ingestSessions(MAIN_CONTAINER, list);
+      if (read.length) await this.ingestSessions(MAIN_CONTAINER, { ...list, threads: list.threads.filter((t) => read.includes(t.threadId)) }, await readThreads(call, read));
     } catch (e) {
       if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });
     }
+  }
+
+  /** 1台の一覧を控えに写す。読んだ結果を写すときは、その会話の行だけを読む */
+  private async ingestSessions(id: string, given: T3List, details?: Record<string, T3Thread>): Promise<string[]> {
+    const list = details ? { ...given, threads: given.threads.slice(0, SYNC_READS) } : given;
+    const rows = details ? [...(await this.kv.get<HistoryEntry>(list.threads.map((t) => `sess:${t.threadId}`))).values()] : await this.sessionList();
+    const prev = new Map(rows.map((x) => [x.threadId, x]));
+    // runs は新しい順なので、同じスレッドでは一番古い run（issue の run）が残る
+    const byThread = list.threads.some((t) => !prev.has(t.threadId)) ? new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : []))) : new Map<string, Run>();
+    const r = ingest({ list: { ...list, container: id }, details, prev, now: Date.now(), max: SYNC_READS, runOf: (t) => byThread.get(t) });
+    for (const s of r.put) await this.putSession(s);
+    return r.read;
   }
 
   /** PR が終わったセッションの worktree を、1回の見回りで3つまで片付ける。消さなかった理由は控えに残し、次からは試さない */
@@ -1924,7 +1940,8 @@ class WorkspaceObject extends DurableObject<Env> {
   async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase } | { ok: false; error: Text }> {
     const x = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
     if (!x) return { ok: false, error: msg("session_not_found") };
-    if (x.gone) return { ok: false, error: msg("session_gone") };
+    const refused = refuseOpen(x);
+    if (refused) return { ok: false, error: refused };
     const s = await this.session();
     if (s?.phase === "stopping") return { ok: false, error: msg("stopping") };
     if (s?.phase !== "running") {
