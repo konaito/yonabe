@@ -497,6 +497,19 @@ test("run でない台も、起こすときに main の写しを広げる", asyn
   expect(boxOf("chat-1").home.claude).toEqual({ "CLAUDE.md": "rules" });
 });
 
+test("人が止まった台の画面から起こした台は、そのときの main の写しを広げる", async () => {
+  await mainCycle({ "skills/old/SKILL.md": "old" });
+  const r = await post();
+  await running(r.id);
+  await finish(r.id);
+  await stopped(r.container!);
+  await mainCycle({ "skills/new/SKILL.md": "new" });
+  const ledger = api as unknown as { startEnvironment(env: string): Promise<{ ok: boolean }> };
+  expect(await ledger.startEnvironment(boxOf(r.container!).home.environment)).toEqual({ ok: true });
+  await until("unit running", () => phaseOf(`container:${r.container}`) === "running");
+  expect(boxOf(r.container!).home.claude).toEqual({ "skills/new/SKILL.md": "new" });
+});
+
 test("写す分が変わらない保存では写しを作り直さない。写しは新しい2つまでで、消すのは写しだけ", async () => {
   await mainCycle({ a: "1" });
   const first = copies()!;
