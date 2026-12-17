@@ -511,7 +511,7 @@ test("t3 を起こす前に止めると、残りの起動をやめ、退避を�
     const kept = [...bucket.keys()];
     expect(kept).toHaveLength(1);
     const f = fakes.get("a")!;
-    for (const step of ["boot", "restore state-a-1", "applyGitHub", "applyT3Defaults"]) {
+    for (const [step, ...skipped] of [["boot", "restore state-a-1"], ["restore state-a-1", "applyGitHub"], ["applyGitHub"], ["applyT3Defaults"]]) {
       now += MIN;
       f.calls = [];
       expect(await fleet.start("a")).toEqual({ ok: true });
@@ -520,7 +520,7 @@ test("t3 を起こす前に止めると、残りの起動をやめ、退避を�
       await alarm("a");
       await settleUnit("a");
       expect([step, told, await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual([step, true, "stopped", "user", false, null, undefined]);
-      expect([step, f.calls.filter((c) => c === "startT3" || c === "save")]).toEqual([step, []]);
+      expect([step, f.calls.filter((c) => ["startT3", "save", ...skipped].includes(c))]).toEqual([step, []]);
       expect([...bucket.keys()]).toEqual(kept);
     }
   } finally {
@@ -532,7 +532,7 @@ test("t3 を起こした後に止めると、起動を終えてから、保存�
   try {
     for (const step of ["startT3", "waitForT3", "environmentId"]) {
       now += MIN;
-      bucket.clear();
+      const before = bucket.size;
       expect(await fleet.start("a")).toEqual({ ok: true });
       hostOf("a");
       const f = fakes.get("a")!;
@@ -543,7 +543,7 @@ test("t3 を起こした後に止めると、起動を終えてから、保存�
       await settleUnit("a");
       expect([step, told, await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual([step, true, "stopped", "user", false, null, undefined]);
       expect(f.calls.slice(-4)).toEqual(["stopT3", "save", "readSaved", "destroy"]);
-      expect(bucket.size).toBe(1);
+      expect(bucket.size).toBe(before + 1);
     }
   } finally {
     restore();
@@ -559,8 +559,40 @@ test("起動の途中に止めた台の起動が失敗しても、台は止ま�
     f.during.waitForT3 = () => fleet.stop("a", "user");
     await alarm("a");
     await settleUnit("a");
-    expect([await phase("a"), f.up, unitKv("a").peek(), boxes()]).toEqual(["stopped", false, null, undefined]);
+    expect([await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual(["stopped", "user", false, null, undefined]);
+    expect(unitKv("a").m.has("lastError")).toBe(false);
+    expect(notes.some((n) => n.event === "boot-failed" && n.container === "a")).toBe(true);
     expect(f.calls).not.toContain("save");
+  } finally {
+    restore();
+  }
+});
+
+test("起動の途中に止めた後で alarm が切れても、戻しかけのコンテナを保存しない（#48）", async () => {
+  try {
+    await bootUnit("a");
+    await fleet.stop("a", "user");
+    await settleUnit("a");
+    const kept = [...bucket.keys()];
+    now += MIN;
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    const { kv } = hostOf("a");
+    const f = fakes.get("a")!;
+    f.calls = [];
+    const cut = new Promise<void>((resolve) => {
+      f.during["restore state-a-1"] = async () => {
+        expect(await fleet.stop("a", "user")).toBe(true);
+        resolve();
+        await new Promise(() => {});
+      };
+    });
+    void alarm("a");
+    await cut;
+    hosts.set("a", { kv, host: new UnitHost(kv.storage, "container:a", (x) => new Box(ctxOf(kv), env, x, fakeContainer(x, f), ledgerApi())) });
+    await settleUnit("a");
+    expect([await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual(["stopped", "user", false, null, undefined]);
+    expect(f.calls).not.toContain("save");
+    expect([...bucket.keys()]).toEqual(kept);
   } finally {
     restore();
   }
@@ -625,7 +657,7 @@ test("start が台に届く前に止めても、台は動き続けない（#48�
     expect(told).toBe(true);
     await settleUnit("a");
     expect([await phase("a"), (await session("a"))?.reason, boxes()]).toEqual(["stopped", "user", undefined]);
-    expect(now - (await session("a"))!.startedAt).toBeLessThanOrEqual(MIN);
+    expect(fakes.get("a")!.calls).not.toContain("boot");
   } finally {
     restore();
   }

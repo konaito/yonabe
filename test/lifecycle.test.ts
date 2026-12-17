@@ -50,8 +50,8 @@ const hook = async (name: string) => {
 };
 const container = {
   running: async () => (calls.push("running"), await hook("running"), up),
-  destroy: async () => void (calls.push("destroy"), (up = false)),
-  boot: async () => void (calls.push("boot"), (up = true)),
+  destroy: async () => (calls.push("destroy"), await hook("destroy"), void (up = false)),
+  boot: async () => ((up = true), calls.push("boot"), await hook("boot")),
   trustEgressCa: async () => void calls.push("trustEgressCa"),
   restore: async (body: ReadableStream) => void calls.push(`restore ${await new Response(body).text()}`),
   startT3: async () => void calls.push("startT3"),
@@ -194,6 +194,41 @@ test("起動の途中の main を止めると受け付け、すぐ stopping に�
     expect(runsFailed).toEqual(["user"]);
     await alarm();
     expect(kv.takeAlarm()).toBeNull();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("t3 を起こす前の main を止めると、保存せずに消し、起動の失敗とは扱わない（#48）", async () => {
+  try {
+    await life.start(true);
+    during.boot = async () => expect(await life.stop()).toEqual({ ok: true });
+    await alarm();
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "user", false]);
+    expect(runsFailed).toEqual(["user"]);
+    expect(kv.m.has("lastError")).toBe(false);
+    expect(calls.filter((c) => c === "startT3" || c === "save")).toEqual([]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("起動に失敗して消している途中に人が止めても、戻しかけのコンテナを保存しない", async () => {
+  try {
+    await life.start();
+    during.waitForT3 = async () => {
+      throw new Error("t3 did not start");
+    };
+    during.destroy = async () => {
+      throw new Error("destroy failed");
+    };
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason]).toEqual(["stopping", "boot-failed"]);
+    expect(await life.stop()).toEqual({ ok: true });
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "boot-failed", false]);
+    expect(calls).not.toContain("save");
   } finally {
     Date.now = realNow;
   }

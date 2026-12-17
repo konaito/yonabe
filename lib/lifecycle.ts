@@ -8,6 +8,7 @@
 //   - alarm は running の間だけ1分ごとに続く。ターンが動いていると確かめられたときだけ期限が延びる。
 //     確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
 //   - 失敗のやり直しは、保存が3回、停止が5回まで
+//   - 止める指示は、起動の途中でも止めている途中でも受け、忘れない（#48、docs/10-containers.md の「止める指示」）
 //   - API の run（lib/runs.ts）が動いている間は、ターンが動いているのと同じに扱う。run だけが起こしたコンテナは、
 //     run が全部終わってターンも無ければ3分で止める。run のための alarm は足さず、同じ1分ごとの alarm で進める
 import { Backups, type Backup } from "./backup";
@@ -113,6 +114,7 @@ export async function applyT3Defaults(kv: Pick<DurableObjectStorage, "get" | "pu
 const TICK_MS = 60_000;
 const MAIN: typeof MAIN_CONTAINER = "main";
 const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
+const SAVE_TRIES = 3;
 export const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 
 export class Lifecycle {
@@ -180,11 +182,7 @@ export class Lifecycle {
 
   async stop(reason: StopReason = "user") {
     const s = await this.session();
-    if (s?.phase === "stopping" && (await this.kv.getAlarm()) === null) {
-      await this.kv.setAlarm(Date.now());
-      return { ok: true as const };
-    }
-    if (s?.phase !== "running") return { ok: false as const, error: msg("not_running") };
+    if (!s || s.phase === "stopped") return { ok: false as const, error: msg("not_running") };
     await this.beginStop(reason);
     return { ok: true as const };
   }
@@ -217,6 +215,8 @@ export class Lifecycle {
       console.error(`workspace alarm (${s?.phase}): ${message(e)}`);
       await this.kv.put("lastError", textOf(e));
       if (s?.phase === "running") {
+        // 見回りの途中に止める指示が来ていた。下の30秒後の予約で、その指示を遅らせない
+        if ((await this.session())?.phase === "stopping") return this.beginStop("lost");
         // Sandbox の DO の入れ替わりなど、一時的な失敗で動いているターンを止めない。続けて3回なら止める
         if (s.tries < 2) {
           await this.patch({ tries: s.tries + 1 });
@@ -229,6 +229,7 @@ export class Lifecycle {
   }
 
   private async boot(s: Session) {
+    const booting = async () => (await this.session())?.phase === "starting";
     const mark = async (name: string) => {
       s.marks[name] = Date.now() - s.startedAt;
       await this.patch({ marks: { ...s.marks } });
@@ -246,8 +247,10 @@ export class Lifecycle {
       await this.container.boot();
       await this.container.trustEgressCa();
       await mark("container");
+      if (!(await booting())) return;
       const savedAt = await this.backups.restoreLatest();
       await mark("restored");
+      if (!(await booting())) return;
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
       await this.ledger.rewriteRunFiles();
       // トークンは /tmp にだけ置くので、起こすたびに渡し直す
@@ -263,6 +266,7 @@ export class Lifecycle {
       const key = await this.read<StoredKey>("apiKey");
       keySavedAt = key?.savedAt;
       const kind = key?.kind ?? "api-key";
+      if (!(await booting())) return;
       await this.container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
       await this.container.waitForT3();
       await mark("t3");
@@ -273,6 +277,8 @@ export class Lifecycle {
     } catch (e) {
       return this.failBoot(e);
     }
+    // t3 を起こした後に止める指示が来ていた。t3 は起動するだけで Codex のログインなどを書き換えるので、保存してから止める
+    if (!(await booting())) return this.patch({ tries: 0 });
     const now = Date.now();
     await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });
     await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length) });
@@ -323,8 +329,9 @@ export class Lifecycle {
   }
 
   private async failBoot(e: unknown) {
-    await this.kv.put("lastError", msg("boot_failed", { reason: textOf(e) }));
     await this.note("boot-failed", { error: message(e) });
+    if ((await this.session())?.phase === "stopping") return;
+    await this.kv.put("lastError", msg("boot_failed", { reason: textOf(e) }));
     // まだ何も変わっていないので保存せずに消す
     await this.patch({ phase: "stopping", reason: "boot-failed", tries: 0 });
     await this.finish("boot-failed");
@@ -386,21 +393,30 @@ export class Lifecycle {
     await this.next();
   }
 
+  /**
+   * もう止めている途中なら、先に来た理由と、やり直しの予約を残す。idle だけは後で取り消せるので、後から来た理由に替える。
+   * 起動の途中のコンテナは、退避を戻し切っていないことがある。保存すると良い退避を押し出すので、消すだけにする
+   */
   private async beginStop(reason: StopReason) {
-    await this.patch({ phase: "stopping", reason, tries: 0 });
+    const s = await this.session();
+    if (s?.phase === "stopping") {
+      if (s.reason === "idle") await this.patch({ reason });
+      if ((await this.kv.getAlarm()) === null) await this.kv.setAlarm(Date.now());
+      return;
+    }
+    await this.patch({ phase: "stopping", reason, tries: s?.phase === "starting" ? SAVE_TRIES : 0 });
     await this.kv.setAlarm(Date.now());
   }
 
   private async shutdown(s: Session) {
-    const reason = s.reason ?? "user";
-    if (reason !== "boot-failed" && (await this.container.running())) {
-      // 止めると決めてから送られたターンがあれば、止めるのをやめる
-      if (reason === "idle" && (await this.container.turns().catch(() => null))?.active) {
+    if (s.reason !== "boot-failed" && (await this.container.running())) {
+      // 止めると決めてから送られたターンがあれば、止めるのをやめる。確かめている間に人が止めたら、やめない
+      if (s.reason === "idle" && (await this.container.turns().catch(() => null))?.active && (await this.session())?.reason === "idle") {
         await this.patch({ phase: "running", reason: undefined, turnActive: true, lastTurnAt: Date.now() });
         await this.kv.setAlarm(Date.now() + TICK_MS);
         return;
       }
-      if (s.tries < 3) {
+      if (s.tries < SAVE_TRIES) {
         try {
           // 止める前に、最後の状態を一覧の控えに写す
           if (s.tries === 0) await this.ledger.syncSessions();
@@ -415,7 +431,7 @@ export class Lifecycle {
         }
       }
     }
-    await this.finish(reason);
+    await this.finish((await this.session())?.reason ?? "user");
   }
 
   private async finish(reason: StopReason) {
@@ -427,7 +443,7 @@ export class Lifecycle {
       if (tries < 4) {
         await this.kv.put("destroyTries", tries + 1);
         // 次は保存を飛ばして消すだけにする
-        await this.patch({ tries: 3 });
+        await this.patch({ tries: SAVE_TRIES });
         await this.kv.setAlarm(Date.now() + 15_000 * (tries + 1));
         return;
       }
