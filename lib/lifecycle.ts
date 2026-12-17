@@ -13,6 +13,7 @@
 //     run が全部終わってターンも無ければ3分で止める。run のための alarm は足さず、同じ1分ごとの alarm で進める
 import { Backups, type Backup } from "./backup";
 import { checkpointDue } from "./checkpoint";
+import { applyClaudeConfig, saveClaudeConfig, type ClaudeConfig } from "./claude-config";
 import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
 import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
@@ -43,6 +44,8 @@ export type Session = {
   codexAuthAt?: number | null;
   /** この起動で台帳に控えた T3 Code の environmentId。読めなかった起動は見回りで読み直す（#44） */
   environment?: string;
+  /** この起動で、main の ~/.claude の写しを作れなかったと記録した。古いイメージで保存のたびに記録しないため */
+  claudeConfigFailed?: boolean;
 };
 /** repo を開く仕事。alarm が順に進める。一度に1つだけ */
 export type RepoJob = { name: string; state: "queued" | "opening" | "ready" | "failed"; at: number; tries: number; path?: string; error?: Text };
@@ -77,7 +80,7 @@ export type Ledger = {
 };
 
 /** 台が起動のときに読む台帳のキー */
-export type LedgerKey = "apiKey" | "githubRev" | "mcpRev" | "envRev";
+export type LedgerKey = "apiKey" | "githubRev" | "mcpRev" | "envRev" | "claudeConfig";
 /** 台ごとに違うこと。渡さずに作ると、main の1台だけの動きになる（test/lifecycle.test.ts） */
 export type Unit = {
   id: string;
@@ -134,6 +137,9 @@ export class Lifecycle {
 
   private get kv() {
     return this.ctx.storage;
+  }
+  private get isMain() {
+    return (this.unit?.id ?? MAIN) === MAIN;
   }
   session() {
     return this.kv.get<Session>("session");
@@ -251,6 +257,8 @@ export class Lifecycle {
       const savedAt = await this.backups.restoreLatest();
       await mark("restored");
       if (!(await booting())) return;
+      // main 以外の台には、main の ~/.claude の写しを起こすたびに広げる。main が止まっていても台帳の控えから読める
+      if (this.unit && !this.isMain && (await applyClaudeConfig(await this.unit.read<ClaudeConfig>("claudeConfig"), this.env, this.container, (event, data) => this.note(event, data)))) await mark("claude");
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
       await this.ledger.rewriteRunFiles();
       // トークンは /tmp にだけ置くので、起こすたびに渡し直す
@@ -378,6 +386,7 @@ export class Lifecycle {
     if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt })) {
       try {
         await this.backups.saveTo(true);
+        await this.copyClaudeConfig();
       } catch (e) {
         console.error(`checkpoint: ${message(e)}`);
         await this.note("checkpoint-failed", { error: message(e) });
@@ -391,6 +400,18 @@ export class Lifecycle {
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: await this.used(now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();
+  }
+
+  /** main を保存した後に、main 以外の台に写す分を作り直す。保存は終わっているので投げない */
+  private async copyClaudeConfig() {
+    if (!this.isMain) return;
+    try {
+      await saveClaudeConfig(this.kv, this.env, this.container, (event, data) => this.note(event, data));
+    } catch (e) {
+      if ((await this.session())?.claudeConfigFailed) return;
+      await this.patch({ claudeConfigFailed: true });
+      await this.note("claude-config-failed", { error: message(e) });
+    }
   }
 
   /**
@@ -422,6 +443,7 @@ export class Lifecycle {
           if (s.tries === 0) await this.ledger.syncSessions();
           await this.container.stopT3();
           await this.backups.saveTo(false);
+          await this.copyClaudeConfig();
         } catch (e) {
           await this.patch({ tries: s.tries + 1 });
           await this.kv.put("lastError", msg("save_failed", { tries: s.tries + 1, reason: textOf(e) }));

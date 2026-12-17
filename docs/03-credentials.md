@@ -341,6 +341,71 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - Codexは、ログインを更新するたびにrefresh tokenを替える。古い世代の退避から戻したときなどに、ログインが切れることがある。そのときは入り直す。切れる条件と入り直す手順は、docs/09の「Codexのrefresh token」にある
 - 手元の機械の`~/.codex/auth.json`やagyのログインを、コンテナに写さない。写しを2台で使うと、どちらかのログインが切れるおそれがある
 
+## `main`の設定を写す
+
+`main`の会話で足したClaude Codeの設定、skill、plugin（`~/.claude`）は、`main`以外の台に写す（#51）。仕組み、写す時期、大きさは[docs/10](10-containers.md)の「`main`の設定を写す」にある。この節には、写すものと、値と認証の情報を写さないことを書く。
+
+### 写すものと写さないもの
+
+写すものは許可リストで決める（`container/state.mjs`の`CLAUDE_CONFIG`）。Claude Codeの版が上がって`~/.claude`に記録の置き場が増えても、写しには入らない。
+
+| 写す | 中身 |
+| --- | --- |
+| `settings.json` | 設定。下の「落とす欄」を除いて写す |
+| `CLAUDE.md`、`rules/` | 全部のプロジェクトに効く指示 |
+| `skills/`、`commands/`、`agents/`、`output-styles/`、`workflows/` | 自分で足したskill、コマンド、サブエージェントなど |
+| `plugins/`（`data/`と`.trash/`を除く） | 入れたplugin、marketplaceのclone、`installed_plugins.json` |
+| `hooks/` | 公式の置き場ではない。`settings.json`のhookが指すスクリプトを、ここに置くことが多い |
+
+| 写さない | 理由 |
+| --- | --- |
+| `projects/`、`history.jsonl`、`todos/`、`tasks/`、`file-history/`、`session-env/`、`shell-snapshots/`など | 会話の記録 |
+| `.credentials.json` | Claude.aiのログイン。pluginの設定のうち秘密のものも、Linuxではここに入る |
+| `~/.claude.json` | ログインの欄、プロジェクトごとの信頼、`claude mcp add --scope user`で足したMCP |
+| `agent-memory/` | サブエージェントが会話の中で書いた記録 |
+| `plugins/data/` | pluginごとの状態。トークンを置くpluginがありうる |
+| `keybindings.json`、`themes/` | 対話の画面だけで使う |
+
+- symlinkはたどらず、symlinkのまま写す。たどると、`skills/x -> ../projects`のようなリンクから、写さないものが入る。`settings.json`がsymlinkのときも、リンクのまま写す
+- `~/.claude.json`で足したMCPは、`main`以外の台に入らない。Yonabeの画面で登録した外部のMCPは、今までどおり起動のたびに全部の台に入る（[docs/07](07-mcp-gateway.md)）
+
+### `settings.json`で落とす欄
+
+| 落とす欄 | 理由 |
+| --- | --- |
+| `env` | 値がそのまま入る |
+| `apiKeyHelper`、`awsAuthRefresh`、`awsCredentialExport`、`gcpAuthRefresh`、`otelHeadersHelper`、`customHeadersHelper` | 認証の値を作る命令である。`apiKeyHelper`の値は、Workerが渡す目印より先に使われる |
+| `extraKnownMarketplaces`の各`source`の`headers`と`headersHelper` | marketplaceを取るときのheaderの値と、それを作る命令 |
+| `hooks`のうち、HTTPのhookの`headers` | headerの値 |
+
+ほかの欄（hook、permissions、model、enabledPluginsなど）は、そのまま写す。
+
+`env`を落とす理由は次のとおりである。
+
+- runは信用できないissueの文を読み、コンテナは外のどこへでも送れる（「残っている危険」）。`env`の値は、Claude Codeが起こす全部のプロセスに入るので、issueに隠れた指示で外へ送られうる
+- repoの環境変数は、保存する前に画面がこの危険を示し、範囲をrepoごとに絞る。`settings.json`の`env`は、runに渡ると知らないまま`main`の会話で書かれうる
+- テストやビルドに要る値は、repoの環境変数に1回保存すれば、そのrepoのrunに入る。`main`の`settings.json`に書いた値をrunで使っていた人だけ、この1回が増える
+- `env`の値は、シェルの同じ名前の値を上書きする。そのまま写すと、runの中で`DISABLE_TELEMETRY`やClaudeの目印を上書きできる
+
+代わりに、`CLAUDE_CODE_*`のような、Claude Codeの動きを変える値も`main`以外の台に入らない。repoの環境変数は`CLAUDE*`の名前を断るので、代わりの道は無い。`limits.containers`が1の間は、runは`main`の中で動くので、`env`も含めて`~/.claude`を全部読める。
+
+### Workerは値を読まない
+
+写しは、`main`のコンテナの中の`state.mjs claude-save`が作る。欄を落とした後に、写しごとの鍵で暗号化する。Workerは暗号化したファイルをR2へ運ぶだけで、`settings.json`を読まない。台の中で復号するのも`state.mjs claude-apply`である。鍵は退避と別の用途（`claude-config`）で暗号化して台帳に置く。鍵を渡すexecは、退避と同じく`net_bind_service`を1つ残して流す（「Workerのコマンドからcapabilityを外す」）。
+
+「認証の情報を写さない」の範囲は、ログインのファイル（`.credentials.json`、`~/.claude.json`）、上の表の値を持つ欄、認証の値を作る命令である。skill、plugin、hookのスクリプトの中に人が書いた値は調べない。
+
+### 確かめたこと
+
+`scripts/state-roundtrip.sh`（CIで流れる）が、本番と同じcapabilityを付けた手元のコンテナで、次を見る。
+
+- 写すものが台に入り、写さないもの（`.credentials.json`、`projects/`、`history.jsonl`、`todos/`、`agent-memory/`、`plugins/data/`、`plugins/.trash/`）は入らない
+- `settings.json`から上の欄が落ち、`model`、`enabledPlugins`、commandのhookは残る。落とした値は、台の`~/.claude`のどのファイルにも無い
+- 違う鍵では広げられず、台のファイルも変わらない。広げても、台の`projects/`は残る
+- `skills/`の下のsymlinkと、symlinkの`settings.json`をたどらない。`settings.json`をCodexのログインへのsymlinkにしても、ログインの中身は写らない
+- 写した台の`claude`の最初の知らせ（init）に、写したskill、エージェント、コマンド、pluginが出る
+- 台の退避には、写す分が入らない
+
 ## 残らないことの確認
 
 手元のコンテナで、本物のGitHubのトークンとAPIキーを入れ、PRボタンとghの両方でPRを出した後に検索した。探したのは、GitHubのトークン、APIキーの全体、APIキーの末尾20文字、先に入れた偽のsetup-tokenの4つである。
@@ -402,7 +467,7 @@ Refs #29。Workerは、退避、復元、repoを開く処理などのコマン�
 | 残すもの | 流すコマンド | 理由 |
 | --- | --- | --- |
 | 無し | 下の3行のほかの全部 | rootの権限は要らない |
-| `net_bind_service`の1つ | 保存、復元、GitHubの目印の入れ替え、repoの環境変数の書き込み | 環境変数で渡す値を、会話の側から読ませない |
+| `net_bind_service`の1つ | 保存、復元、`main`の設定の写しを作る・広げる、GitHubの目印の入れ替え、repoの環境変数の書き込み | 環境変数で渡す値を、会話の側から読ませない |
 | `audit_write`の1つ | `t3 auth session issue`（画面の中継と、読むだけのMCPのトークン） | 標準出力に出るトークンを、会話の側から読ませない |
 | 20個（root） | OSの証明書の更新、外部のMCPの設定 | rootの持ち物に書く。会話が書き換えられるファイルは読み書きしない |
 
@@ -493,6 +558,7 @@ capabilityを外すと、会話が`chmod 000`にしたファイルが1つある�
 - 決まった宛先へのHTTPの認証の値を、ClaudeやGitHubと同じ中継で付ける形は作っていない。理由は4つある。interceptはstartの前に登録するので、宛先を足すたびにコンテナを起こし直すことになる。Workerは、どのrepoの要求かを見分けられない。OSの証明書の置き場を読まないクライアントは通らない見込みである。値を付けられるのはヘッダだけである
 - t3は既定の目印を最長5分覚える。値はWorkerが付けるので、画面で消すとPRボタンもpushもすぐに通らなくなる。この動きは確かめていない
 
+- `main`の設定の写しに入ったhook、skill、pluginは、`main`以外の台でも動く。runの台では、信用できないissueを読むClaude Codeの下で動く。`main`の会話で入れる前に、中身を確かめる
 - Codexとagyのログインの情報は、コンテナの中の全部のプロセスと同じ利用者のファイルにある。コンテナの中のClaude Code、Codex、agyのどれからも読める。APIのrunで信用できないissueを読むClaude Codeも含む。読んだものは、コンテナから外へ送れる。CodexとAntigravity CLIを使わない人は、t3の設定で有効にしないでおけば、ファイルはできない
 - Codexとagyの会話に付く歯止めは、gitのhookと`gh`のラッパーだけである。`git push --no-verify`と、t3の道具でPRをマージする操作は止まらない。付くものと付かないもの、残る回り道は、docs/09の「歯止め」にある
 

@@ -71,12 +71,13 @@ const stub = (name: string) =>
 // ---- コンテナと T3 Code
 
 export type Thread = { threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number };
-type Home = { environment: string; threads: Record<string, Thread>; repos: string[] };
+/** claude は ~/.claude のうち main から写す分（lib/claude-config.ts）。名前から中身へ */
+type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string> };
 export type Box = { id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[] };
 export const boxes = new Map<string, Box>();
 let ids = 0;
 /** t3 の environmentId は UUID の形。lib/routing.ts は形の違う値を environmentId と見なさない */
-const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [] });
+const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [], claude: {} });
 export function boxOf(id: string): Box {
   let b = boxes.get(id);
   if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [] }));
@@ -131,12 +132,22 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return JSON.stringify({ active: Object.values(b.home.threads).filter((t) => t.status === "running").length, waiting: 0, completed: 0, failed: 0, envNeed, projectStarts: [] });
   }
   if (name === "state.mjs save") {
-    const body = JSON.stringify(b.home);
+    const body = JSON.stringify(line.includes("--no-claude-config") ? { ...b.home, claude: {} } : b.home);
     b.tmp.set("/tmp/agent-cloud/save.bin", body);
     return JSON.stringify({ path: "/tmp/agent-cloud/save.bin", size: body.length, ms: 1, live: line.includes("--live") });
   }
   if (name === "state.mjs restore") {
-    b.home = JSON.parse(b.tmp.get("/tmp/agent-cloud/restore.bin")!);
+    b.home = { claude: {}, ...JSON.parse(b.tmp.get("/tmp/agent-cloud/restore.bin")!) };
+    return JSON.stringify({ ms: 1, size: 1 });
+  }
+  if (name === "state.mjs claude-save") {
+    const fingerprint = JSON.stringify(b.home.claude);
+    if (argv.at(-1) === fingerprint) return JSON.stringify({ changed: false, fingerprint });
+    b.tmp.set("/tmp/agent-cloud/claude-config.bin", fingerprint);
+    return JSON.stringify({ changed: true, fingerprint, path: "/tmp/agent-cloud/claude-config.bin", size: fingerprint.length, ms: 1, settings: "copied" });
+  }
+  if (name === "state.mjs claude-apply") {
+    b.home.claude = JSON.parse(b.tmp.get("/tmp/agent-cloud/claude-config-in.bin")!);
     return JSON.stringify({ ms: 1, size: 1 });
   }
   if (name === "state.mjs runfiles") {
