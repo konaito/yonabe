@@ -1,6 +1,6 @@
 // MCP の読むだけの道具が返す形。DO が持つ値から、許可した項目だけを拾う。
 // 鍵、GitHub のトークンとアカウント、ログ、API トークンの id、run に送った文は入れない（test/mcp.test.ts、test/meta.test.ts）
-import { stateOf, type Session } from "./history";
+import { inMain, stateOf, type Session } from "./history";
 import type { StopReason } from "./limits";
 import { render, type Lang } from "./messages";
 import { modelFor, type Run } from "./runs";
@@ -16,6 +16,8 @@ export type StatusSource = {
   usage: { month: string; usedMs: number; limitMs: number };
   limits: { sessionMs: number; idleMs: number; disabled: boolean };
   runs: { queued: number; running: number; holdUntil: number | null };
+  /** API の run で動いている、main 以外のコンテナの数 */
+  runContainers?: number;
 };
 
 export function publicSession(s: Session, origin: string, lang: Lang) {
@@ -33,7 +35,7 @@ export function publicSession(s: Session, origin: string, lang: Lang) {
     error: s.error === null ? null : render(s.error, lang),
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
-    threadUrl: s.threadPath ? `${origin}${s.threadPath}` : null,
+    threadUrl: s.threadPath && inMain(s) ? `${origin}${s.threadPath}` : null,
     gone: Boolean(s.gone),
     worktreeRemoved: Boolean(s.worktreeRemoved),
   };
@@ -82,6 +84,7 @@ export function publicStatus(s: StatusSource, defaultModel: string | null) {
     },
     usage: { month: s.usage.month, usedMs: s.usage.usedMs, limitMs: s.usage.limitMs, remainingMs },
     runs: { running: s.runs.running, queued: s.runs.queued, claudeLimitedUntil: s.runs.holdUntil },
+    ...(s.runContainers ? { runContainers: s.runContainers } : {}),
     limits: { idleMs: s.limits.idleMs, sessionMs: s.limits.sessionMs, disabled: s.limits.disabled },
     defaultModel: modelFor(null, defaultModel),
   };

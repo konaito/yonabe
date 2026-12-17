@@ -92,6 +92,7 @@ details[open] summary { margin: 0 0 16px; }
 <section>
   <p class="state" id="state" role="status">${h("checking")}</p>
   <p class="sub" id="detail"></p>
+  <p class="sub" id="run-containers" data-count="0" hidden></p>
   <p class="error" id="error" role="alert" hidden></p>
   <div class="row">
     <button class="primary" id="start" hidden>${h("start")}</button>
@@ -344,7 +345,10 @@ async function refresh() {
     s.phase === "running" ? (s.turnActive ? t("turn_active") : t("stops_at", { time: time(s.idleStopAt) })) :
     s.phase === "stopped" && s.reason ? t("reason_" + s.reason) : "";
   fail("error", s.phase === "stopped" ? s.lastError : "");
-  show("start", s.phase === "stopped"); show("open", s.phase === "running"); show("stop", s.phase === "running");
+  show("start", s.phase === "stopped"); show("open", s.phase === "running"); show("stop", s.phase === "running" || s.runContainers > 0);
+  $("run-containers").dataset.count = String(s.runContainers);
+  $("run-containers").textContent = s.runContainers > 0 ? t("run_containers", { count: s.runContainers }) : "";
+  show("run-containers", s.runContainers > 0);
   $("key-state").textContent = s.key
     ? t("key_saved", { kind: t("kind_" + s.key.kind), time: time(s.key.savedAt) }) + (s.key.kind === "setup-token" ? t("join") + t("key_untested") : "")
     : t("key_none");

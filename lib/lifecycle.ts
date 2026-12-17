@@ -87,8 +87,8 @@ export type Unit = {
   beat(s: Session): Promise<StopReason | null>;
   /** t3 が起きた。environmentId を台帳に控える。別の台と重なれば、止める理由を返す */
   ready(s: Session, environment: string | null): Promise<StopReason | null>;
-  /** stopped を書いた後。使った時間を台帳に知らせる。投げない */
-  closed(s: Session, ranMs: number): Promise<void>;
+  /** stopped を書いた後。使った時間と理由を台帳に知らせる。投げない */
+  closed(s: Session, ranMs: number, reason: StopReason): Promise<void>;
   /** 止めた後に1回だけ、すれ違いの中継が起こしたコンテナを消す見回りを予約するか */
   strayCheck: boolean;
 };
@@ -445,7 +445,7 @@ export class Lifecycle {
     await this.kv.put("usage", { month: monthOf(now), ms: usedMs(await this.kv.get<Usage>("usage"), now) + ranMs } satisfies Usage);
     await this.kv.delete("destroyTries");
     await this.patch({ phase: "stopped", reason, turnActive: false, tries: 0 });
-    await this.unit?.closed(s, ranMs);
+    await this.unit?.closed(s, ranMs, reason);
     const job = await this.kv.get<RepoJob>("repoJob");
     if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
     await this.ledger.failActiveRuns(reason);

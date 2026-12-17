@@ -34,6 +34,7 @@ import {
   hasFeedback,
   ingest,
   listThreads,
+  ownerOf,
   prunable,
   pushToHead,
   readThreads,
@@ -61,6 +62,7 @@ import {
   LIMIT_RANGE,
   monthOf,
   readLimits,
+  runContainerLimit,
   stopReason,
   usedMs,
   type Overrides,
@@ -101,9 +103,11 @@ import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
 import { message } from "../lib/redact";
+import { isRunOp, RunDriver, type RunAct, type RunFailure, type RunLedger, type SeenThread } from "../lib/run-driver";
 import {
   branchOf,
   buildPrompt,
+  containerIdOf,
   failureComment,
   hashToken,
   isActive,
@@ -113,6 +117,7 @@ import {
   newRunId,
   nextStep,
   pickNext,
+  placeOf,
   retryAfterSeconds,
   retryDelay,
   runFileBody,
@@ -120,6 +125,7 @@ import {
   startFailure,
   withCloses,
   type ApiToken,
+  type Asked,
   type Run,
   type RunError,
   type RunRequest,
@@ -152,6 +158,10 @@ type LogEntry = { at: number; event: string; [k: string]: unknown };
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
+/** main が止まっている間に、run の台と順番待ちを見る間隔。待つのは QUEUE_MS まで、動くのは1件の上限に OVERDUE_MS を足した時間までなので、止まらない alarm にはならない */
+const WATCH_MS = 5 * 60_000;
+const QUEUE_MS = 24 * 3_600_000;
+const OVERDUE_MS = 10 * 60_000;
 /** 控えの PR の状態を GitHub で確かめ直す間隔と、1回に確かめる数 */
 const PR_REFRESH_MS = 5 * 60_000;
 const PR_REFRESH_MAX = 20;
@@ -159,6 +169,18 @@ const PR_REFRESH_MAX = 20;
 const SYNC_READS = 30;
 const PRUNE_PER_TICK = 3;
 type ClaudeHold = { until: number; message: Text };
+const STOPPED: Record<StopReason, Code> = {
+  idle: "stopped_idle",
+  "max-session": "stopped_session_limit",
+  "month-limit": "stopped_month_limit",
+  disabled: "stopped_disabled",
+  user: "stopped_by_user",
+  "key-changed": "stopped_key_changed",
+  lost: "stopped_lost",
+  "boot-failed": "stopped_boot_failed",
+  "env-conflict": "stopped_env_conflict",
+};
+const isIssueRun = (r: Run) => (r.kind ?? "issue") === "issue";
 export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
 class WorkspaceObject extends DurableObject<Env> {
@@ -181,8 +203,8 @@ class WorkspaceObject extends DurableObject<Env> {
     dropLostTargets: (savedAt) => this.dropLostTargets(savedAt),
     runRepoJob: () => this.runRepoJob(),
     runTick: () => this.runTick(),
-    canStartRun: () => this.canStartRun(),
-    failActiveRuns: (reason) => this.failActiveRuns(reason),
+    canStartRun: async () => (await this.nextRun(MAIN_CONTAINER)) !== null,
+    failActiveRuns: (reason) => this.failRunsAt(MAIN_CONTAINER, reason),
     syncSessions: () => this.syncSessions(),
     pruneWorktrees: () => this.pruneWorktrees(),
   }, this.mainUnit());
@@ -209,7 +231,7 @@ class WorkspaceObject extends DurableObject<Env> {
     console.log(JSON.stringify({ workspace: event, ...data }));
   }
 
-  // ---- 台帳と台（lib/box.ts、lib/fleet.ts、docs/10-containers.md）。この段では、main 以外の台を起こす入口は無い
+  // ---- 台帳と台（lib/box.ts、lib/fleet.ts、docs/10-containers.md）。main 以外の台を起こすのは、API の run だけである（#50）
 
   private readonly host = new UnitHost(this.ctx.storage, this.ctx.id?.name, (id) => new Box(this.ctx, this.env, id, unitContainer(id), Workspace.get(MAIN_CONTAINER)));
   private ledgerOnly() {
@@ -225,6 +247,7 @@ class WorkspaceObject extends DurableObject<Env> {
     max: containerLimit(this.env),
     unit: (id) => this.unit(id),
     note: (event, data) => this.note(event, data),
+    stopped: (id, reason) => this.failRunsAt(id, reason),
     waitUntil: (p) => this.ctx.waitUntil(p),
   });
 
@@ -234,7 +257,7 @@ class WorkspaceObject extends DurableObject<Env> {
       read: (key) => this.kv.get(key),
       used: async (now) => usedBy({ now, usage: await this.kv.get<Usage>("usage"), main: undefined, units: await this.fleet.units() }),
       beat: async () => {
-        this.fleet.check(await this.fleet.units(), Date.now());
+        this.ctx.waitUntil(this.watchUnits());
         return null;
       },
       ready: async (_s, environment) => {
@@ -248,7 +271,7 @@ class WorkspaceObject extends DurableObject<Env> {
     };
   }
 
-  /** main 以外の台を起こす。この段では、画面と API からは呼ばない */
+  /** main 以外の台を起こす。画面と API からは呼ばない。run の台は dispatchRuns が起こす */
   async startUnit(id: string): Promise<Result> {
     await this.ledgerOnly();
     return this.fleet.start(id);
@@ -283,9 +306,10 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     return this.fleet.ready(id, session, environment);
   }
-  async unitClosed(id: string, session: string, ranMs: number) {
+  async unitClosed(id: string, session: string, ranMs: number, reason: StopReason) {
     await this.ledgerOnly();
-    await this.fleet.closed(id, session, ranMs);
+    await this.fleet.closed(id, session, ranMs, reason);
+    this.ctx.waitUntil(this.dispatchRuns());
   }
   async unitNote(id: string, event: string, data: Record<string, unknown> = {}) {
     await this.ledgerOnly();
@@ -299,6 +323,22 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     await this.fleet.known(id, session);
     return { read: await this.ingestSessions(id, batch.list, batch.details) };
+  }
+  async unitRunFiles(id: string) {
+    await this.ledgerOnly();
+    await this.fleet.known(id);
+    return this.runFiles(id);
+  }
+  async unitEnvReports(id: string, session: string, raw: unknown) {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    await this.ingestEnvReports(raw, id);
+  }
+  async unitRun(id: string, session: string, op: string, args: unknown[]): Promise<unknown> {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    if (!isRunOp(op)) throw new Error(`not a run operation: ${op}`);
+    return (this.runLedger(id)[op] as (...a: unknown[]) => Promise<unknown>)(...args);
   }
 
   // 台帳から台へ（UnitApi）。台の保存と台のコンテナだけを触り、台帳を呼ばない
@@ -314,6 +354,12 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   unitApply(p: Payload) {
     return this.host.apply(p);
+  }
+  unitWake() {
+    return this.host.wake();
+  }
+  unitStopThread(threadId: string) {
+    return this.host.stopThread(threadId);
   }
 
   // ---- 画面と中継から呼ぶ
@@ -356,6 +402,7 @@ class WorkspaceObject extends DurableObject<Env> {
       limits: { sessionMs: l.sessionMs, idleMs: l.idleMs, disabled: l.disabled },
       log: log ?? [],
       runs: await this.runSummary(now),
+      runContainers: Object.keys(units).length,
       envRev: envRev ?? 0,
     };
   }
@@ -376,8 +423,12 @@ class WorkspaceObject extends DurableObject<Env> {
     });
   }
 
+  /** 順番待ちの run も終える。残すと、止めた直後に次の台が起きるため */
   async stop(reason: StopReason = "user") {
     await this.ledgerOnly();
+    await this.inTurn(async () => {
+      for (const r of await this.activeRuns()) if (r.container && r.state === "queued") await this.endRun(r, "failed", { kind: "stopped", message: { code: STOPPED[reason] } });
+    });
     const r = await this.life.stop(reason);
     let stoppedUnit = false;
     for (const id of Object.keys(await this.fleet.units())) if (await this.fleet.stop(id, reason)) stoppedUnit = true;
@@ -385,7 +436,10 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   alarm() {
-    return this.host.alarm(() => this.life.alarm());
+    return this.host.alarm(async () => {
+      await this.life.alarm();
+      await this.watchRuns();
+    });
   }
 
   /** 認証の情報は動いている t3 の環境変数に残るので、変えたら止める。新しいものは次の起動から使う */
@@ -1086,11 +1140,11 @@ class WorkspaceObject extends DurableObject<Env> {
    * コンテナの中の Claude が yonabe-env need で知らせた名前を、画面の「足りない変数」に足す。動いている run のスレッドなら、
    * repo はその run の記録から決め、run にも名前を残す（nextStep が needs-env で終える）。GitHub のトークンの無い owner の repo は捨てる
    */
-  private async ingestEnvReports(raw: unknown) {
+  private async ingestEnvReports(raw: unknown, at: string = MAIN_CONTAINER) {
     const reports = parseReports(raw);
     if (!reports.length) return;
     const tokens = await this.tokens();
-    const active = await this.activeRuns();
+    const active = (await this.activeRuns()).filter((r) => placeOf(r) === at);
     for (const rep of reports) {
       const owned = rep.thread ? active.find((r) => r.threadId === rep.thread) : undefined;
       const repo = owned?.repo ?? rep.repo;
@@ -1133,14 +1187,14 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   private async resumeRun(r: Run): Promise<boolean> {
-    if (await this.refuseNewRun()) return false;
+    if (await this.refuseNewRun(!r.container)) return false;
     const now = Date.now();
     const id = newRunId(now);
     const res = await this.enqueue(
       {
         id, repo: r.repo, issue: r.issue, title: r.title, source: r.source, model: r.model, state: "queued", createdAt: now, updatedAt: now,
         branch: r.branch, base: r.base, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId: r.tokenId, kind: "follow-up", parent: r.parent ?? r.id,
-        text: envReadyText(r.envNeeded ?? []), threadId: r.threadId, expectPr: (r.kind ?? "issue") === "issue" || r.expectPr === true,
+        text: envReadyText(r.envNeeded ?? []), threadId: r.threadId, expectPr: (r.kind ?? "issue") === "issue" || r.expectPr === true, container: r.container,
       },
       null,
     );
@@ -1213,7 +1267,7 @@ class WorkspaceObject extends DurableObject<Env> {
     };
     const seen = await again();
     if (seen) return seen;
-    const blocked = await this.refuseNewRun();
+    const blocked = await this.refuseNewRun(!this.runsOnUnits);
     if (blocked) return blocked;
     const owner = req.repo.split("/")[0];
     const t = tokenFor(await this.tokens(), req.repo);
@@ -1246,24 +1300,38 @@ class WorkspaceObject extends DurableObject<Env> {
       {
         id, repo: repo.name, issue: req.issue, title: issue.title.slice(0, 200), source: req.source, model: req.model, state: "queued",
         createdAt: now, updatedAt: now, branch: branchOf(req.issue, id), base: repo.defaultBranch, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId,
+        container: this.newPlace(id),
       },
       idemKey,
     );
   }
 
-  /** 新しい run を受け付けない理由。受け付けるなら null */
-  private async refuseNewRun(): Promise<CreateRunResult | null> {
+  /** 新しい会話の run を、main でなく専用の台で始めるか */
+  private readonly runsOnUnits = runContainerLimit(this.env) > 0;
+  private newPlace(run: string): string | undefined {
+    return this.runsOnUnits ? containerIdOf(run) : undefined;
+  }
+  /** そのスレッドを持つ台。run の記録を先に見て、無ければ履歴の行を見る。main なら undefined */
+  private async placeOfThread(threadId: string, runs: Run[]): Promise<string | undefined> {
+    const run = runs.find((r) => r.threadId === threadId);
+    if (run) return run.container;
+    const row = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
+    return row && ownerOf(row) !== MAIN_CONTAINER ? row.container : undefined;
+  }
+
+  /** 新しい run を受け付けない理由。受け付けるなら null。止めている途中の main は、main で動かす run だけを断る */
+  private async refuseNewRun(onMain: boolean): Promise<CreateRunResult | null> {
     const now = Date.now();
     const l = await this.limits();
     if (l.disabled) return { status: 503, error: msg("disabled") };
     if (usedMs(await this.kv.get<Usage>("usage"), now) >= l.monthMs) return { status: 429, error: msg("month_limit", { hours: l.monthMs / 3_600_000 }) };
-    if ((await this.session())?.phase === "stopping") return { status: 503, error: msg("container_stopping") };
+    if (onMain && (await this.session())?.phase === "stopping") return { status: 503, error: msg("container_stopping") };
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
     if (hold && hold.until > now) return { status: 429, error: msg("claude_limit_hold", { until: new Date(hold.until).toISOString(), reason: hold.message }), retryAfter: retryAfterSeconds(hold.until, now) };
     return null;
   }
 
-  /** 並べて、止まっていればコンテナを起こす */
+  /** 並べて、動かす台が止まっていれば起こす。台の枠が空いていなければ、並べたまま待つ（docs/10） */
   private async enqueue(run: Run, idemKey: string | null): Promise<CreateRunResult> {
     const l = await this.limits();
     const active = await this.activeRuns();
@@ -1276,6 +1344,13 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.kv.put("runIds", ids.slice(0, KEEP_RUNS));
     for (const old of ids.slice(KEEP_RUNS)) await this.forgetRun(old);
     await this.note("run-queued", { run: run.id, repo: run.repo, issue: run.issue, ...(run.kind ? { kind: run.kind } : {}), ...(run.pr ? { pr: run.pr } : {}) });
+    if (run.container) {
+      await this.dispatchRuns();
+      if (run.container in (await this.fleet.units())) await this.fleet.wake(run.container);
+      await this.armWatch();
+      const placed = (await this.getRun(run.id)) ?? run;
+      return placed.state === "failed" && placed.error ? { status: 429, error: placed.error.message } : { status: 202, run: placed };
+    }
     const s = await this.session();
     if (!s || s.phase === "stopped") {
       const started = await this.start(true);
@@ -1321,6 +1396,9 @@ class WorkspaceObject extends DurableObject<Env> {
     const now = Date.now();
     const id = newRunId(now);
     const parent = threadId ? runs.find((r) => r.threadId === threadId) : undefined;
+    const container = threadId ? await this.placeOfThread(threadId, runs) : this.newPlace(id);
+    const blocked = this.runsOnUnits && !container ? await this.refuseNewRun(true) : null;
+    if (blocked) return blocked;
     const session = threadId ? await this.kv.get<HistoryEntry>(`sess:${threadId}`) : undefined;
     return this.enqueue(
       {
@@ -1330,7 +1408,7 @@ class WorkspaceObject extends DurableObject<Env> {
         branch: threadId ? session?.branch ?? parent?.branch ?? pull.head : `yonabe/pr-${req.pr}-${id.slice(-6)}`,
         base: pull.base, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId,
         kind: threadId ? "follow-up" : "pr", pr: req.pr, text: req.text, prNumber: req.pr, prUrl: pull.url, ...(threadId ? {} : { head: pull.head }),
-        ...(threadId ? { threadId } : {}), ...(parent ? { parent: parent.id } : {}),
+        ...(threadId ? { threadId } : {}), ...(parent ? { parent: parent.id } : {}), container,
       },
       idemKey,
     );
@@ -1358,7 +1436,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const prevOutside = prev && refuseRun(scope, { repo: prev.repo });
     if (prevOutside) return { status: 403, error: prevOutside };
     if (prev) return { status: 200, run: prev };
-    const blocked = await this.refuseNewRun();
+    const blocked = await this.refuseNewRun(!r.container);
     if (blocked) return blocked;
     const now = Date.now();
     const nid = newRunId(now);
@@ -1366,6 +1444,7 @@ class WorkspaceObject extends DurableObject<Env> {
       {
         id: nid, repo: r.repo, issue: r.issue, title: r.title, source: r.source, model: r.model, state: "queued", createdAt: now, updatedAt: now,
         branch: r.branch, base: r.base, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "follow-up", parent: r.parent ?? r.id, text, threadId: r.threadId,
+        container: r.container,
       },
       idemKey,
     );
@@ -1386,14 +1465,18 @@ class WorkspaceObject extends DurableObject<Env> {
     }
   }
 
-  /** threadId のある run の分だけ、新しい run を優先して書く */
-  private async rewriteRunFiles() {
+  /** その台の、threadId のある run の分だけ。新しい run を優先する */
+  private async runFiles(at: string): Promise<Record<string, string>> {
     const files: Record<string, string> = {};
     const ids = (await this.kv.get<string[]>("runIds")) ?? [];
     for (let i = 0; i < ids.length; i += 100) {
       const m = await this.kv.get<Run>(ids.slice(i, i + 100).map((id) => `run:${id}`));
-      for (const r of m.values()) if (r.threadId && !files[runFileName(r.threadId)]) files[runFileName(r.threadId)] = runFileBody(r);
+      for (const r of m.values()) if (r.threadId && placeOf(r) === at && !files[runFileName(r.threadId)]) files[runFileName(r.threadId)] = runFileBody(r);
     }
+    return files;
+  }
+  private async rewriteRunFiles() {
+    const files = await this.runFiles(MAIN_CONTAINER);
     if (Object.keys(files).length) await container.writeRunFiles(files);
   }
 
@@ -1434,9 +1517,10 @@ class WorkspaceObject extends DurableObject<Env> {
     const refused = refuseRun(await this.scopeOfToken(tokenId), { repo: r.repo });
     if (refused) return { ok: false, error: refused, forbidden: true };
     if (!isActive(r)) return { ok: false, run: r, error: msg("run_ended", { state: r.state }) };
-    if (r.threadId && (await this.session())?.phase === "running") {
+    if (r.threadId && (r.container || (await this.session())?.phase === "running")) {
       try {
-        await container.stopThread(r.threadId);
+        if (r.container) await this.fleet.stopThread(r.container, r.threadId);
+        else await container.stopThread(r.threadId);
       } catch (e) {
         await this.note("run-stop-failed", { run: id, error: message(e) });
       }
@@ -1444,35 +1528,6 @@ class WorkspaceObject extends DurableObject<Env> {
     const fresh = (await this.getRun(id)) ?? r;
     await this.endRun(fresh, "cancelled", { kind: "stopped", message: msg("run_cancelled") });
     return { ok: true, run: (await this.getRun(id)) ?? fresh };
-  }
-
-  /**
-   * run のスレッドに文を届ける。スレッドがまだ無ければ起こし（最初の依頼）、あれば続きとして送る。
-   * 再開と PR への直しも、この関数を使う
-   */
-  async deliver(r: Run, text: string): Promise<void> {
-    if (!r.threadId) {
-      // 画面の openRepo と同じ container.openRepo を、同じ alarm の中で順に呼ぶ（runRepoJob の後）。2つが同時に clone しない
-      const repo = await container.openRepo(r.repo);
-      // run の model、画面で選んだ既定、DEFAULT_MODEL の順。実際に使ったモデルを run に残す（下の putRun で保存する）
-      r.model = modelFor(r.model, await this.kv.get<string>("defaultModel"));
-      const started = await container.startThread({
-        path: repo.path,
-        base: `origin/${r.kind === "pr" && r.head ? r.head : r.base}`,
-        branch: r.branch,
-        title: (r.kind === "pr" ? `PR #${r.pr} ${r.title}` : `#${r.issue} ${r.title}`).slice(0, 70) + ` (${r.id})`,
-        model: r.model,
-        message: text,
-        key: `${r.id}-0`,
-      });
-      // 先に保存する。この後で切れても、同じ run のスレッドをもう1つ作らない
-      r.threadId = started.threadId;
-      await this.putRun(r);
-      await container.writeRunFile(runFileName(started.threadId), runFileBody(r));
-      await this.linkSession(r);
-      return;
-    }
-    await container.sendTurn(r.threadId, text, `${r.id}-${r.turns + r.retries}`);
   }
 
   private async endRun(r: Run, state: RunState, error?: RunError) {
@@ -1485,34 +1540,115 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
     // 歯止めのファイルは消さない。終わった後に人や API がそのスレッドで続きを頼んでも、run のスレッドとして扱うため
     await this.note(`run-${state}`, { run: r.id, ...(error ? { kind: error.kind } : {}), ...(r.prNumber ? { pr: r.prNumber } : {}) });
+    if (this.runsOnUnits || r.container) this.ctx.waitUntil(this.dispatchRuns());
   }
 
-  /** コンテナが止まるときに、動いている run を残さない */
-  private async failActiveRuns(reason: StopReason) {
-    const why: Record<StopReason, Code> = {
-      idle: "stopped_idle",
-      "max-session": "stopped_session_limit",
-      "month-limit": "stopped_month_limit",
-      disabled: "stopped_disabled",
-      user: "stopped_by_user",
-      "key-changed": "stopped_key_changed",
-      lost: "stopped_lost",
-      "boot-failed": "stopped_boot_failed",
-      "env-conflict": "stopped_env_conflict",
-    };
+  /** 台が止まるときに、その台で動いている run を残さない。main 以外の台に並んでいる続きは、台を起こし直して送るので残す */
+  private async failRunsAt(at: string, reason: StopReason) {
     for (const r of await this.activeRuns()) {
-      const e: RunError = { kind: "stopped", message: { code: why[reason] } };
+      if (placeOf(r) !== at || (r.container && r.state === "queued")) continue;
+      const e: RunError = { kind: "stopped", message: { code: STOPPED[reason] } };
       await this.endRun(r, "failed", e);
       // 人が止めたものと時間の歯止めは書かない。起動の失敗と途中で止まったものは、頼んだ人が気づけるよう issue に書く
-      if ((reason === "boot-failed" || reason === "lost") && (r.kind ?? "issue") === "issue") await this.commentFailure(r, e);
+      if ((reason === "boot-failed" || reason === "lost") && isIssueRun(r)) await this.commentFailure(r, e);
     }
   }
 
-  private async canStartRun() {
+  // ---- run の台（docs/10 の「run の台」）
+  //
+  // 台帳は、枠を数えて台を起こし、run を starting にする。その先は台が自分の alarm で進める（lib/run-driver.ts）。
+  // 台を起こすのは dispatchRuns の1か所だけにし、人が止めるときの片付けと合わせて、1つずつ順に流す
+
+  private turn: Promise<unknown> = Promise.resolve();
+  private inTurn(f: () => Promise<void>): Promise<void> {
+    const run = this.turn.then(f);
+    this.turn = run.catch(() => {});
+    return run;
+  }
+  private dispatchRuns(): Promise<void> {
+    return this.inTurn(async () => {
+      try {
+        if (!(await this.activeRuns()).some((r) => r.container)) return;
+        await this.settleUnitRuns();
+        await this.startUnits();
+      } catch (e) {
+        await this.note("run-dispatch-failed", { error: message(e) });
+      }
+    });
+  }
+
+  /** 動いているはずなのに台が無い run と、時間を過ぎた run を片付ける。残すと、その issue の新しい run を断り続ける */
+  private async settleUnitRuns() {
+    const units = await this.fleet.units();
+    const now = Date.now();
+    const overdue = (await this.limits()).runMs + OVERDUE_MS;
+    for (const r of await this.activeRuns()) {
+      if (!r.container) continue;
+      let e: RunError | null = null;
+      if (r.state === "queued") {
+        if (now - r.createdAt >= QUEUE_MS) e = { kind: "timeout", message: msg("run_queue_timeout", { hours: QUEUE_MS / 3_600_000 }) };
+      } else if (!(r.container in units)) {
+        // 起こす頼みが台に届かなかったもの。まだ何も始めていないので、1回だけ並べ直す
+        if (r.startedAt === undefined && (r.startTries ?? 0) < 1) {
+          Object.assign(r, { state: "queued", startTries: 1 });
+          await this.putRun(r);
+        } else e = { kind: "stopped", message: msg("stopped_lost") };
+      } else if (now - (r.startedAt ?? r.updatedAt) >= overdue) e = { kind: "timeout", message: msg("run_timeout", { minutes: Math.round((now - (r.startedAt ?? r.updatedAt)) / 60_000) }) };
+      if (!e) continue;
+      await this.endRun(r, "failed", e);
+      if (isIssueRun(r)) await this.commentFailure(r, e);
+    }
+  }
+
+  /** 枠が空いていれば、待っている run の台を起こす。動いている台の続きは、その台が自分の見回りで始める */
+  private async startUnits() {
     const hold = await this.kv.get<ClaudeHold>("claudeHold");
-    if (hold && hold.until > Date.now()) return false;
-    // やり直しの間隔を待っている run と、同じスレッドの前の run を待っている続きは数えない。数えると alarm がすぐの再予約を続ける
-    return pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns) !== null;
+    if (hold && hold.until > Date.now()) return;
+    // 台数を1に戻した後も、run の台にある会話の続きは1台ずつ起こす
+    const max = Math.max(1, runContainerLimit(this.env));
+    for (let left = (await this.activeRuns()).length; left > 0; left--) {
+      const units = await this.fleet.units();
+      if (Object.keys(units).length >= max) return;
+      const r = pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns, (x) => x.container !== undefined && !(x.container in units));
+      if (!r?.container) return;
+      r.state = "starting";
+      if (!(await this.putRun(r))) continue;
+      const started = await this.fleet.start(r.container, true);
+      const code = started.ok || typeof started.error === "string" ? null : started.error.code;
+      // 届いたか分からないときは枠が残る。台帳が台を確かめた後に、settleUnitRuns が決める
+      if (started.ok || code === "container_unreachable") continue;
+      const now = await this.getRun(r.id);
+      if (!now || !isActive(now)) continue;
+      if (code === "container_limit") {
+        now.state = "queued";
+        await this.putRun(now);
+        return;
+      }
+      await this.endRun(now, "failed", { kind: "stopped", message: started.error });
+    }
+  }
+
+  private async watchUnits() {
+    await this.fleet.check(await this.fleet.units(), Date.now());
+    await this.dispatchRuns();
+  }
+  /** alarm の終わりに1回。main が動いている間は、1分ごとの見回りの beat が同じことをする */
+  private async watchRuns() {
+    if (!(await this.watching())) return;
+    try {
+      await this.watchUnits();
+    } finally {
+      await this.armWatch();
+    }
+  }
+  private async watching() {
+    const s = await this.session();
+    return (!s || s.phase === "stopped") && (await this.activeRuns()).some((r) => r.container);
+  }
+  private async armWatch() {
+    if (!(await this.watching())) return;
+    const at = await this.kv.getAlarm();
+    if (at === null || at > Date.now() + WATCH_MS) await this.kv.setAlarm(Date.now() + WATCH_MS);
   }
 
   private async mcpToken(): Promise<string> {
@@ -1523,40 +1659,93 @@ class WorkspaceObject extends DurableObject<Env> {
     return token;
   }
 
-  /** alarm ごとに1回。run があれば true（コンテナを止めない）。失敗は run ごとに捕まえ、外へ投げない */
+  // ---- run を進める側（lib/run-driver.ts）に渡す口
+  //
+  // main は自分の alarm の中で直に呼び、run の台は unitRun を通して呼ぶ。at は呼んだ台の id で、その台の run だけを扱う
+
+  private readonly driver = new RunDriver({
+    container,
+    token: () => this.mcpToken(),
+    dropToken: () => this.kv.delete("mcpToken"),
+    ledger: this.runLedger(MAIN_CONTAINER),
+    note: (event, data) => this.note(event, data),
+  });
   private async runTick(): Promise<boolean> {
-    let any = false;
-    try {
-      const now = Date.now();
-      for (const r of await this.activeRuns()) {
-        any = true;
-        if (r.state === "starting" && now - r.updatedAt > 10 * 60_000) await this.resumeStart(r);
-        else if (r.state === "running") {
-          try {
-            await this.pollRun(r);
-          } catch (e) {
-            if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
-            await this.note("run-poll-failed", { run: r.id, error: message(e) });
-            // スレッドが読めないままでも、1件の上限の時間で終える
-            if (r.startedAt !== undefined && now - r.startedAt >= (await this.limits()).runMs) {
-              if (r.threadId) await container.stopThread(r.threadId).catch(() => {});
-              await this.endRun(r, "failed", { kind: "timeout", message: msg("run_timeout_unreadable", { reason: textOf(e) }) });
-            }
-          }
-        }
-      }
-      // 1回の alarm で始めるのは1件だけ。repo を開くのに数分かかることがあるため
-      if (await this.canStartRun()) {
-        const next = pickNext(await this.activeRuns(), Date.now(), (await this.limits()).parallelRuns);
-        if (next) {
-          await this.startRun(next);
-          this.life.startedRun = true;
-        }
-      }
-    } catch (e) {
-      await this.note("run-tick-failed", { error: message(e) });
+    const r = await this.driver.tick();
+    if (r.started) this.life.startedRun = true;
+    return r.holding;
+  }
+  private runLedger(at: string): RunLedger {
+    const own = async (id: string) => {
+      const r = await this.getRun(id);
+      return r && isActive(r) && placeOf(r) === at ? r : null;
+    };
+    return {
+      look: () => this.lookRuns(at),
+      next: () => this.nextRun(at),
+      begin: async (id) => {
+        const r = await own(id);
+        return r && this.beginRun(r);
+      },
+      thread: async (id, threadId, model) => {
+        const r = await this.getRun(id);
+        if (!r || placeOf(r) !== at) return;
+        Object.assign(r, { threadId }, model ? { model } : {});
+        // 起こしている間に中止された run にも、スレッドを残す
+        if (!(await this.putRun(r))) await this.kv.put(`run:${id}`, r);
+        await this.linkSession(r);
+      },
+      started: async (id, sentRunCount, ms) => {
+        const r = await own(id);
+        const sent = r ?? (await this.getRun(id));
+        if (sent?.kind === "follow-up" && sent.threadId && placeOf(sent) === at) await this.dropQuestions(sent.threadId);
+        if (!r) return false;
+        Object.assign(r, { state: "running", turns: 1, sentRunCount });
+        await this.putRun(r);
+        await this.note("run-started", { run: r.id, ...(r.kind ? { kind: r.kind } : {}), ...(r.container ? { container: r.container } : {}), ms });
+        return true;
+      },
+      failed: async (id, e) => {
+        const r = await own(id);
+        if (r) await this.startFailed(r, e);
+      },
+      seen: async (id, view, envReports) => {
+        if (envReports) await this.ingestEnvReports(envReports, at);
+        const r = await own(id);
+        return r ? this.seenRun(r, view) : { do: "none" };
+      },
+      unread: async (id, e) => {
+        const r = await own(id);
+        return r ? this.unreadRun(r, e) : { do: "none" };
+      },
+      did: async (id, act, runCount) => {
+        const r = await own(id);
+        if (r) await this.didRun(r, act, runCount);
+      },
+    };
+  }
+
+  private async lookRuns(at: string): Promise<{ holding: boolean; running: Run[] }> {
+    const now = Date.now();
+    const running: Run[] = [];
+    let holding = false;
+    for (const r of await this.activeRuns()) {
+      if (placeOf(r) !== at) continue;
+      // main は、順番待ちの run があれば止めない。run の台は止めてよい。続きがあれば台帳が起こし直す
+      if (!r.container || r.state !== "queued") holding = true;
+      if (r.state === "starting" && r.startedAt !== undefined && now - r.updatedAt > 10 * 60_000) await this.resumeStart(r);
+      else if (r.state === "running") running.push(r);
     }
-    return any;
+    return { holding, running };
+  }
+
+  /** やり直しの間隔を待っている run と、同じスレッドの前の run を待っている続きは返さない。返すと alarm がすぐの再予約を続ける */
+  private async nextRun(at: string): Promise<Run | null> {
+    const hold = await this.kv.get<ClaudeHold>("claudeHold");
+    if (hold && hold.until > Date.now()) return null;
+    const active = await this.activeRuns();
+    const placed = active.find((r) => r.container === at && r.state === "starting" && r.startedAt === undefined);
+    return placed ?? pickNext(active, Date.now(), (await this.limits()).parallelRuns, (r) => placeOf(r) === at);
   }
 
   /** 起動の途中で alarm が切れた（デプロイなど）run。スレッドができていれば続け、無ければ1回だけ並べ直す */
@@ -1576,54 +1765,58 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.putRun(r);
   }
 
-  private async startRun(r: Run) {
-    if (r.kind === "follow-up" || r.kind === "pr") return this.startFollowUp(r);
-    const now = Date.now();
-    Object.assign(r, { state: "starting", startedAt: r.startedAt ?? now });
+  private async beginRun(r: Run): Promise<{ run: Run; text: string; model: string } | null> {
+    Object.assign(r, { state: "starting", startedAt: r.startedAt ?? Date.now() });
     await this.putRun(r);
     try {
       const t = tokenFor(await this.tokens(), r.repo);
       if (!t) throw new GitHubError(msg("github_token_missing", { owner: r.repo.split("/")[0] }));
-      const issue = await fetchIssue(await this.unseal(t), r.repo, r.issue);
-      if (issue.state === "closed") throw new GitHubError(msg("run_issue_closed", { issue: r.issue }));
-      // 前の起動が途中で切れていたら、そのスレッドを使う（同じ run のスレッドを2つ作らない）
-      if (!r.threadId) {
-        const found = (await container.mcpTool(await this.mcpToken(), "t3_thread_list", { allProjects: true, titleContains: r.id, limit: 5 }).catch(() => null)) as {
-          threads?: { threadId: string }[];
-        } | null;
-        if (found?.threads?.[0]) {
-          r.threadId = found.threads[0].threadId;
-          await container.writeRunFile(runFileName(r.threadId), runFileBody(r));
-        }
-      }
-      if (!r.threadId) await this.deliver(r, buildPrompt(r, issue));
-      const latest = await this.getRun(r.id);
-      if (latest?.state === "cancelled") {
-        // 起こしている間に中止された
-        if (r.threadId) await container.stopThread(r.threadId).catch(() => {});
-        await this.kv.put(`run:${r.id}`, { ...latest, threadId: r.threadId });
-        return;
-      }
-      Object.assign(r, { state: "running", turns: 1, sentRunCount: 1 });
-      await this.putRun(r);
-      await this.note("run-started", { run: r.id, ms: Date.now() - now });
+      const token = await this.unseal(t);
+      const text = r.kind === "follow-up" || r.kind === "pr" ? await this.followUpText(r, token) : await this.issueText(r, token);
+      // run の model、画面で選んだ既定、DEFAULT_MODEL の順。実際に使ったモデルは、スレッドを起こした後に run に残す
+      return { run: r, text, model: modelFor(r.model, await this.kv.get<string>("defaultModel")) };
     } catch (e) {
-      const tries = (r.startTries ?? 0) + 1;
-      // スレッドまでできていたら、歯止めのファイルが無いまま動かさない
-      if (r.threadId) await container.stopThread(r.threadId).catch(() => {});
-      if (e instanceof GitHubError) return this.endRun(r, "failed", { kind: "github", message: e.msg });
-      // 切れたものだけを1回やり直す。t3 がはっきり断ったもの（モデルの無いプロジェクトなど）は、やり直しても同じなので止める
-      const f = startFailure(message(e), Date.now());
-      if (f.retry && tries < 2 && !r.threadId) {
-        Object.assign(r, { state: "queued", startTries: tries, waitUntil: Date.now() + 60_000 });
-        await this.putRun(r);
-        await this.note("run-start-retry", { run: r.id, error: message(e) });
-        return;
-      }
-      await this.endRun(r, "failed", f.error);
-      // ラベルや API で頼んだ人が気づけるよう、issue に1回書く
-      await this.commentFailure(r, f.error);
+      if (e instanceof GitHubError) await this.endRun(r, "failed", { kind: "github", message: e.msg });
+      else await this.startFailed(r, { log: message(e), shown: textOf(e) });
+      return null;
     }
+  }
+  private async issueText(r: Run, token: string): Promise<string> {
+    const issue = await fetchIssue(token, r.repo, r.issue);
+    if (issue.state === "closed") throw new GitHubError(msg("run_issue_closed", { issue: r.issue }));
+    return buildPrompt(r, issue);
+  }
+  /** text が無ければ、この時点の PR のまだ対応していない指摘と落ちた CI を読んで頼む */
+  private async followUpText(r: Run, token: string): Promise<string> {
+    const pull = r.pr ? await fetchPull(token, r.repo, r.pr) : null;
+    let text: string;
+    if (r.text) text = textPrompt(pull, r.branch, r.text);
+    else {
+      if (!pull) throw new GitHubError(msg("run_pr_missing"));
+      const f = await fetchFeedback(token, r.repo, pull.number, pull.headSha);
+      if (!hasFeedback(f)) throw new GitHubError(msg("pr_nothing_to_fix", { pr: pull.number }));
+      text = feedbackPrompt(pull, r.branch, f);
+    }
+    return r.kind === "pr" && pull?.state === "open" && r.head ? text + pushToHead(pull.number, r.branch, r.head) : text;
+  }
+
+  private async startFailed(r: Run, e: RunFailure) {
+    const tries = (r.startTries ?? 0) + 1;
+    const again = async () => {
+      Object.assign(r, { state: "queued", startTries: tries, waitUntil: Date.now() + 60_000 });
+      await this.putRun(r);
+      await this.note("run-start-retry", { run: r.id, error: e.log });
+    };
+    if (r.kind === "follow-up" || r.kind === "pr") {
+      if (tries < 2 && (r.kind === "follow-up" || !r.threadId)) return again();
+      return this.endRun(r, "failed", { kind: "internal", message: msg("run_follow_up_failed", { reason: e.shown }) });
+    }
+    // 切れたものだけを1回やり直す。t3 がはっきり断ったもの（モデルの無いプロジェクトなど）は、やり直しても同じなので止める
+    const f = startFailure(e.log, Date.now());
+    if (f.retry && tries < 2 && !r.threadId) return again();
+    await this.endRun(r, "failed", f.error);
+    // ラベルや API で頼んだ人が気づけるよう、issue に1回書く
+    await this.commentFailure(r, f.error);
   }
 
   private async commentFailure(r: Run, e: RunError) {
@@ -1688,73 +1881,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await applyT3Defaults(this.kv, container, modelFor(null, await this.kv.get<string>("defaultModel")), (event, data) => this.note(event, data));
   }
 
-  /**
-   * 続きの run を始める。text が無ければ、この時点の PR のまだ対応していない指摘と落ちた CI を読んで頼む。
-   * follow-up は元のスレッドに送り、pr は PR のブランチから新しいスレッドを起こす
-   */
-  private async startFollowUp(r: Run) {
-    const now = Date.now();
-    Object.assign(r, { state: "starting", startedAt: r.startedAt ?? now });
-    await this.putRun(r);
-    try {
-      const t = tokenFor(await this.tokens(), r.repo);
-      if (!t) throw new GitHubError(msg("github_token_missing", { owner: r.repo.split("/")[0] }));
-      const token = await this.unseal(t);
-      const pull = r.pr ? await fetchPull(token, r.repo, r.pr) : null;
-      let text: string;
-      if (r.text) text = textPrompt(pull, r.branch, r.text);
-      else {
-        if (!pull) throw new GitHubError(msg("run_pr_missing"));
-        const f = await fetchFeedback(token, r.repo, pull.number, pull.headSha);
-        if (!hasFeedback(f)) return this.endRun(r, "failed", { kind: "github", message: msg("pr_nothing_to_fix", { pr: pull.number }) });
-        text = feedbackPrompt(pull, r.branch, f);
-      }
-      let sentRunCount = 1;
-      if (r.kind === "pr") {
-        if (pull?.state === "open" && r.head)
-          text += pushToHead(pull.number, r.branch, r.head);
-        await this.deliver(r, text);
-      } else {
-        // 画面から始めたスレッドでも、信用できない文を流すので run のスレッドとして扱う。/tmp は退避しないので毎回書く
-        await container.writeRunFile(runFileName(r.threadId!), runFileBody(r));
-        const view = await container.readThread(await this.mcpToken(), r.threadId!);
-        await container.sendTurn(r.threadId!, text, `${r.id}-0`);
-        await this.dropQuestions(r.threadId!);
-        sentRunCount = view.runCount + 1;
-      }
-      const latest = await this.getRun(r.id);
-      if (latest?.state === "cancelled") {
-        if (r.threadId) await container.stopThread(r.threadId).catch(() => {});
-        await this.kv.put(`run:${r.id}`, { ...latest, threadId: r.threadId });
-        return;
-      }
-      Object.assign(r, { state: "running", turns: 1, sentRunCount });
-      await this.putRun(r);
-      await this.note("run-started", { run: r.id, kind: r.kind, ms: Date.now() - now });
-    } catch (e) {
-      if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
-      if (r.kind === "pr" && r.threadId) await container.stopThread(r.threadId).catch(() => {});
-      if (e instanceof GitHubError) return this.endRun(r, "failed", { kind: "github", message: e.msg });
-      const tries = (r.startTries ?? 0) + 1;
-      if (tries < 2 && (r.kind === "follow-up" || !r.threadId)) {
-        Object.assign(r, { state: "queued", startTries: tries, waitUntil: Date.now() + 60_000 });
-        await this.putRun(r);
-        await this.note("run-start-retry", { run: r.id, error: message(e) });
-        return;
-      }
-      await this.endRun(r, "failed", { kind: "internal", message: msg("run_follow_up_failed", { reason: textOf(e) }) });
-    }
-  }
-
-  private async pollRun(r: Run) {
-    if (!r.threadId) return;
-    const view = await container.readThread(await this.mcpToken(), r.threadId);
-    // ターンの終わりを見たら、催促や終わりを決める前に、足りない変数の知らせを拾う（1分ごとの見回りを待たない）
-    if ((view.status === "completed" || view.status === "idle") && view.runCount >= (r.sentRunCount ?? 0)) {
-      await this.ingestEnvReports(await container.takeEnvReports().catch(() => []));
-      const fresh = await this.getRun(r.id);
-      if (fresh?.envNeeded) r.envNeeded = fresh.envNeeded;
-    }
+  private async seenRun(r: Run, view: SeenThread): Promise<RunAct> {
     if (!r.worktreePath && view.worktreePath) r.worktreePath = view.worktreePath;
     if (!r.threadPath && view.link) {
       try {
@@ -1772,41 +1899,57 @@ class WorkspaceObject extends DurableObject<Env> {
         const body = withCloses(pr.body, r.issue);
         if (body) await updatePullBody(token, r.repo, pr.number, body).catch((e) => this.note("run-pr-body-failed", { run: r.id, error: message(e) }));
         Object.assign(r, { prNumber: pr.number, prUrl: pr.url });
-        return this.endRun(r, "done");
-      }
-      step = nextStep(r, view, now, l, true);
+        step = { do: "done" };
+      } else step = nextStep(r, view, now, l, true);
     }
-    if (step.do === "done") return this.endRun(r, "done");
-    if (step.do === "wait") {
-      if (step.background !== undefined) r.background = step.background;
-      return void (await this.putRun(r));
+    if (step.do === "done") {
+      await this.endRun(r, "done");
+      return { do: "none" };
     }
-    if (step.do === "send") {
-      // やり直しは間隔を置いてから送る
-      if (step.kind === "retry" && r.waitUntil === undefined) {
-        r.waitUntil = now + retryDelay(r.retries);
-        return void (await this.putRun(r));
-      }
-      await this.deliver(r, step.text);
-      delete r.waitUntil;
-      if (step.kind === "answer") Object.assign(r, { answered: r.answered + 1, turns: r.turns + 1, sentRunCount: view.runCount });
-      else if (step.kind === "nudge") Object.assign(r, { nudged: r.nudged + 1, turns: r.turns + 1, sentRunCount: view.runCount + 1 });
-      else Object.assign(r, { retries: r.retries + 1, sentRunCount: view.runCount + 1 });
-      await this.note("run-sent", { run: r.id, kind: step.kind });
-      return void (await this.putRun(r));
+    if (step.do === "fail" && !step.stop) {
+      await this.failRun(r, step.error, step.questions);
+      return { do: "none" };
     }
-    if (step.do !== "fail") return void (await this.putRun(r));
-    if (step.stop) await container.stopThread(r.threadId).catch(() => {});
-    if (step.questions) r.questions = step.questions;
-    await this.endRun(r, "failed", step.error);
-    if (step.error.kind === "limit") {
-      const until = step.error.resetAt && step.error.resetAt > now ? step.error.resetAt : now + 3_600_000;
-      await this.kv.put("claudeHold", { until, message: step.error.message } satisfies ClaudeHold);
-      // 同じ鍵で続けても同じ上限に当たるので、待っている run も同じ理由で終える
-      for (const q of (await this.activeRuns()).filter((x) => x.state === "queued")) await this.endRun(q, "failed", { ...step.error, message: msg("claude_limit_previous", { reason: step.error.message }) });
+    if (step.do === "wait" && step.background !== undefined) r.background = step.background;
+    // やり直しは間隔を置いてから送る
+    const pause = step.do === "send" && step.kind === "retry" && r.waitUntil === undefined;
+    if (pause) r.waitUntil = now + retryDelay(r.retries);
+    await this.putRun(r);
+    if (step.do === "fail") return { do: "stop", error: step.error, ...(step.questions ? { questions: step.questions } : {}) };
+    return step.do === "send" && !pause ? { ...step, key: `${r.id}-${r.turns + r.retries}` } : { do: "none" };
+  }
+
+  /** スレッドが読めないままでも、1件の上限の時間で終える */
+  private async unreadRun(r: Run, e: RunFailure): Promise<RunAct> {
+    await this.note("run-poll-failed", { run: r.id, error: e.log });
+    if (r.startedAt === undefined || Date.now() - r.startedAt < (await this.limits()).runMs) return { do: "none" };
+    return { do: "stop", error: { kind: "timeout", message: msg("run_timeout_unreadable", { reason: e.shown }) }, quiet: true };
+  }
+
+  private async didRun(r: Run, act: RunAct, runCount: number) {
+    if (act.do === "stop") return act.quiet ? this.endRun(r, "failed", act.error) : this.failRun(r, act.error, act.questions);
+    if (act.do !== "send") return;
+    delete r.waitUntil;
+    if (act.kind === "answer") Object.assign(r, { answered: r.answered + 1, turns: r.turns + 1, sentRunCount: runCount });
+    else if (act.kind === "nudge") Object.assign(r, { nudged: r.nudged + 1, turns: r.turns + 1, sentRunCount: runCount + 1 });
+    else Object.assign(r, { retries: r.retries + 1, sentRunCount: runCount + 1 });
+    await this.note("run-sent", { run: r.id, kind: act.kind });
+    await this.putRun(r);
+  }
+
+  private async failRun(r: Run, error: RunError, questions?: Asked[]) {
+    const now = Date.now();
+    if (questions) r.questions = questions;
+    await this.endRun(r, "failed", error);
+    if (error.kind === "limit") {
+      const until = error.resetAt && error.resetAt > now ? error.resetAt : now + 3_600_000;
+      await this.kv.put("claudeHold", { until, message: error.message } satisfies ClaudeHold);
+      // 同じ鍵で続けても同じ上限に当たるので、まだ頼みを送っていない run も同じ理由で終える
+      const waiting = (x: Run) => x.state === "queued" || (x.state === "starting" && x.startedAt === undefined);
+      for (const q of (await this.activeRuns()).filter(waiting)) await this.endRun(q, "failed", { ...error, message: msg("claude_limit_previous", { reason: error.message }) });
     }
     // 人が t3 の画面で止めたもの（stopped）のほかは、issue に1回書く。利用上限と認証の失敗も、頼んだ人が気づけるように書く
-    if (((r.kind ?? "issue") === "issue" || r.expectPr) && step.error.kind !== "stopped") await this.commentFailure(r, step.error);
+    if ((isIssueRun(r) || r.expectPr) && error.kind !== "stopped") await this.commentFailure(r, error);
   }
 
   // ---- 履歴
@@ -1845,7 +1988,7 @@ class WorkspaceObject extends DurableObject<Env> {
       error: r.state === "failed" ? r.error?.message ?? null : r.state === "done" ? null : prev?.error ?? null,
       ...(prev?.worktreeRemoved ? { worktreeRemoved: true } : {}),
       ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
-      ...(prev?.container ? { container: prev.container } : {}),
+      ...((prev ? prev.container : r.container) ? { container: prev ? prev.container : r.container } : {}),
     };
     if (changed(prev, next)) await this.putSession(next);
   }
