@@ -1,6 +1,7 @@
 // 外部の MCP の登録と中継。上流は偽の fetch で置き換え、コンテナから届く要求は curl でも作れるものとして扱う
 import { beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import type { EgressFrom } from "../lib/egress";
 import { discoverTools } from "../lib/mcp-discover";
 import { filterMessage, gateway, rebuild } from "../lib/mcp-gateway";
 import { McpRegistry } from "../lib/mcp-registry";
@@ -56,13 +57,14 @@ beforeEach(async () => {
   reply = (m) => Response.json({ jsonrpc: "2.0", id: m?.id, result: { content: [{ type: "text", text: "hello" }] } });
 });
 
-const ask = async (body: unknown, init: { path?: string; method?: string; headers?: Record<string, string> } = {}) => {
+const MAIN: EgressFrom = { container: "main" };
+const ask = async (body: unknown, init: { path?: string; method?: string; headers?: Record<string, string>; from?: EgressFrom } = {}) => {
   const req = new Request(`https://mcp-gateway.internal${init.path ?? "/github"}`, {
     method: init.method ?? "POST",
     headers: { "content-type": "application/json", ...init.headers },
     ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
-  const res = await gateway(req, reg, (p) => void waiting.push(p), send);
+  const res = await gateway(req, init.from ?? MAIN, reg, (p) => void waiting.push(p), send);
   const text = await res.text();
   await Promise.all(waiting);
   return { status: res.status, headers: res.headers, text, json: () => JSON.parse(text) };
@@ -260,13 +262,13 @@ test("呼び出しの記録は、上流へ送る前に残り、引数と結果�
   await ask(call("get_me", { q: "secret argument" }));
   expect(during).toBe("started");
   const { calls } = await reg.view();
-  expect(Object.keys(calls[0]).sort()).toEqual(["at", "bytes", "id", "outcome", "runs", "server", "tool"]);
+  expect(Object.keys(calls[0]).sort()).toEqual(["at", "bytes", "container", "id", "outcome", "runs", "server", "tool"]);
   expect(calls[0].outcome).toBe("error");
   expect(JSON.stringify([...kv.data])).not.toContain("secret");
 
-  for (let i = 0; i < CALLS_PER_MINUTE + 30; i++) await reg.mcpOpen("github", "delete_file");
+  for (let i = 0; i < CALLS_PER_MINUTE + 30; i++) await reg.mcpOpen("github", "delete_file", MAIN);
   const puts = kv.puts;
-  expect(await reg.mcpOpen("github", "get_me")).toEqual({ ok: false, reason: expect.stringContaining("too many MCP calls") });
+  expect(await reg.mcpOpen("github", "get_me", MAIN)).toEqual({ ok: false, reason: expect.stringContaining("too many MCP calls") });
   expect(kv.puts).toBe(puts);
   expect((await reg.view()).calls.length).toBe(KEEP_CALLS);
 });
@@ -286,13 +288,31 @@ test("トークンは暗号化して置き、画面と API とコンテナの設
   expect(JSON.stringify(managedMcp(await reg.names()))).not.toContain("example.com");
 });
 
+test("中継は、要求を出したコンテナの id を台帳に渡して記録に残す。run の間に断る判定は、どの台でも同じ", async () => {
+  const from = (container: string | null) => ({ from: { container } });
+  for (const c of ["main", "b1", null]) expect((await ask(call("get_me"), from(c))).json().result).toBeDefined();
+  runs = ["r1"];
+  for (const c of ["main", "b1", null]) expect((await ask(call("get_me"), from(c))).json().error.message).toContain("closed while an API run is active");
+  expect((await reg.view()).calls.map((c) => [c.container, c.outcome])).toEqual([
+    [null, "refused"],
+    ["b1", "refused"],
+    ["main", "refused"],
+    [null, "ok"],
+    ["b1", "ok"],
+    ["main", "ok"],
+  ]);
+});
+
 test("トークンを復号するのは中継だけで、コンテナに渡す道が無い", () => {
   const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const ws = read("durable-objects/workspace.ts");
   expect(ws).toContain("await container.applyMcp(await this.mcp.names())");
   expect(ws.match(/container\.applyMcp\(/g)?.length).toBe(1);
   expect(read("lib/mcp-registry.ts").match(/await open\(/g)?.length).toBe(1);
-  expect(read("middleware/00.egress.ts").indexOf("if (!fromSandbox(c)) return next();")).toBeLessThan(read("middleware/00.egress.ts").indexOf("return gateway("));
+  const middleware = read("middleware/00.egress.ts");
+  const guard = middleware.indexOf("const from = fromSandbox(c);\n  if (!from) return next();");
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(middleware.indexOf("return gateway("));
   expect(read("routes/yonabe/api/mcp.ts")).not.toContain("mcpOpen");
   expect(JSON.parse(read("container/managed-settings.json")).disableClaudeAiConnectors).toBe(true);
 });
@@ -305,14 +325,14 @@ test("登録の既定は読むだけの道具。入れ直しても許可を引�
   const more = [...TOOLS, { name: "new_read", readOnly: true }];
   expect(await reg.set({ name: "github", url: URL_, token: "another-token", tools: more })).toMatchObject({ ok: true, added: false, server: { runs: true } });
   expect(await allowed()).toEqual(["get_me", "delete_file"]);
-  expect(await reg.mcpOpen("github", null)).toMatchObject({ ok: true, token: "another-token" });
+  expect(await reg.mcpOpen("github", null, MAIN)).toMatchObject({ ok: true, token: "another-token" });
   await reg.set({ name: "github", url: "https://other.example.com/mcp", token: TOKEN, tools: more });
   expect(await allowed()).toEqual(["get_me", "list_issues", "new_read"]);
   expect((await reg.view()).servers[0].runs).toBe(false);
   expect(await reg.update("github", { tools: ["nope"] })).toMatchObject({ ok: false, status: 400 });
   expect(await reg.update("nope", {})).toMatchObject({ ok: false, status: 404 });
   expect([await reg.remove("github"), await reg.remove("github")]).toEqual([true, false]);
-  expect(await reg.mcpOpen("github", "get_me")).toMatchObject({ ok: false });
+  expect(await reg.mcpOpen("github", "get_me", MAIN)).toMatchObject({ ok: false });
   for (let i = 0; i < MAX_SERVERS; i++) await reg.set({ name: `s${i}`, url: URL_, token: TOKEN, tools: TOOLS });
   expect(await reg.set({ name: "one-more", url: URL_, token: TOKEN, tools: TOOLS })).toMatchObject({ ok: false, error: { code: "mcp_server_limit" } });
 });

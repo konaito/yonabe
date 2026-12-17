@@ -1,6 +1,7 @@
 // 外部の MCP の登録と、呼び出しの記録。Workspace の Durable Object が1つだけ持つ。
 // 登録は1件1キー（mcpServer:<名前>）、記録は mcpCalls に新しい順で KEEP_CALLS 件。alarm は使わない
 import { open, seal } from "./crypto";
+import type { EgressFrom } from "./egress";
 import { discoverTools } from "./mcp-discover";
 import type { GatewayStore } from "./mcp-gateway";
 import { CALLS_PER_MINUTE, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
@@ -113,7 +114,7 @@ export class McpRegistry implements GatewayStore {
    * 中継してよいかを決め、よければ上流の URL とトークンを Worker の中継にだけ渡す。
    * 道具の呼び出しは上流へ送る前に記録するので、中継が途中で切れても、呼んだことは残る
    */
-  async mcpOpen(name: string, tool: string | null): Promise<McpGrant> {
+  async mcpOpen(name: string, tool: string | null, from: EgressFrom): Promise<McpGrant> {
     const now = Date.now();
     if (tool !== null) {
       if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
@@ -125,7 +126,7 @@ export class McpRegistry implements GatewayStore {
     const reason = refuseMcp(s, runs, tool);
     const call = tool === null ? null : crypto.randomUUID();
     if (call && tool !== null) {
-      const rec: McpCall = { id: call, at: now, server: name, tool, runs, outcome: reason ? "refused" : "started", bytes: null };
+      const rec: McpCall = { id: call, at: now, server: name, tool, runs, container: from.container, outcome: reason ? "refused" : "started", bytes: null };
       await this.kv.put("mcpCalls", [rec, ...(await this.calls())].slice(0, KEEP_CALLS));
     }
     if (reason) return { ok: false, reason };

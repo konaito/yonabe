@@ -35,8 +35,11 @@ export type SignIn = {
   expiresAt: number | null;
   target: OAuthTarget;
 };
-/** runs は、その時に動いていた API の run。スレッドと run は見分けられないので、断定しない（docs/07） */
-export type McpCall = { id: string; at: number; server: string; tool: string; runs: string[]; outcome: "started" | "ok" | "error" | "refused"; bytes: number | null };
+/**
+ * runs は、その時に動いていた API の run。同じコンテナの中のスレッドと run は見分けられないので、断定しない（docs/07）。
+ * container は、要求を出したコンテナの id。読めなかったときは null で、入れる前の記録には無い
+ */
+export type McpCall = { id: string; at: number; server: string; tool: string; runs: string[]; container?: string | null; outcome: "started" | "ok" | "error" | "refused"; bytes: number | null };
 /** rev は OAuth のサーバだけが持つ。固定のトークンは更新できないので null */
 export type McpGrant = { ok: true; url: string; token: string; rev: string | null; allow: string[]; call: string | null } | { ok: false; reason: string };
 

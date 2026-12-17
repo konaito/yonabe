@@ -3,21 +3,21 @@
 // Sandbox の Durable Object が intercept に渡した入口だけが props を持つ。外から来た要求は props が無いので次へ回る
 import { defineMiddleware } from "void";
 import { workspace } from "../durable-objects/workspace";
-import { relay } from "../lib/egress";
-import { EGRESS_PROP } from "../lib/egress-intercept";
+import { egressFrom, relay, type EgressFrom } from "../lib/egress";
 import { gateway } from "../lib/mcp-gateway";
 import { MCP_GATEWAY_HOST } from "../lib/mcp-servers";
 
-function fromSandbox(c: { executionCtx: unknown }): boolean {
+function fromSandbox(c: { executionCtx: unknown }): EgressFrom | null {
   try {
-    return (c.executionCtx as { props?: Record<string, unknown> } | undefined)?.props?.[EGRESS_PROP] === 1;
+    return egressFrom((c.executionCtx as { props?: unknown } | undefined)?.props);
   } catch {
-    return false;
+    return null;
   }
 }
 
 export default defineMiddleware(async (c, next) => {
-  if (!fromSandbox(c)) return next();
-  if (new URL(c.req.url).hostname === MCP_GATEWAY_HOST) return gateway(c.req.raw, workspace(), (p) => c.executionCtx.waitUntil(p));
-  return relay(c.req.raw, () => workspace().egressSecrets());
+  const from = fromSandbox(c);
+  if (!from) return next();
+  if (new URL(c.req.url).hostname === MCP_GATEWAY_HOST) return gateway(c.req.raw, from, workspace(), (p) => c.executionCtx.waitUntil(p));
+  return relay(c.req.raw, from, (f) => workspace().egressSecrets(f));
 });

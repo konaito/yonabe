@@ -8,11 +8,12 @@
 // 通すのは initialize、ping、tools/list、tools/call と、その通知だけ。resources と prompts は道具の許可リストの外なので通さない。
 // GET の SSE は 405 で断る（仕様で許されている）。つないだままの応答がコンテナの自動停止を妨げるかを確かめていないため
 import { createParser } from "eventsource-parser";
+import type { EgressFrom } from "./egress";
 import { isToolName, type McpCall, type McpGrant } from "./mcp-servers";
 import { refusedAgain, type Credential } from "./mcp-sign-in";
 
 export interface GatewayStore {
-  mcpOpen(server: string, tool: string | null): Promise<McpGrant>;
+  mcpOpen(server: string, tool: string | null, from: EgressFrom): Promise<McpGrant>;
   mcpRenew(server: string, rev: string): Promise<Credential>;
   mcpDone(call: string, outcome: McpCall["outcome"], bytes: number): Promise<void>;
 }
@@ -148,7 +149,7 @@ function relayEvents(body: ReadableStream<Uint8Array>, g: Extract<McpGrant, { ok
 }
 
 /** 中継の本体。Worker の入口が、Sandbox の Durable Object から渡した props の付いた要求だけをここへ回す */
-export async function gateway(req: Request, store: GatewayStore, waitUntil: (p: Promise<unknown>) => void, send: typeof fetch = fetch): Promise<Response> {
+export async function gateway(req: Request, from: EgressFrom, store: GatewayStore, waitUntil: (p: Promise<unknown>) => void, send: typeof fetch = fetch): Promise<Response> {
   const name = /^\/([a-z0-9-]{1,32})\/?$/.exec(new URL(req.url).pathname)?.[1];
   if (!name) return refused(404, "no such MCP server");
   if (req.method !== "POST" && req.method !== "DELETE") return refused(405, "this endpoint has no event stream", { allow: "POST, DELETE" });
@@ -171,7 +172,7 @@ export async function gateway(req: Request, store: GatewayStore, waitUntil: (p: 
   const id = message?.id ?? null;
   const fail = (text: string) => (id === null ? refused(502, text) : rpcError(id, -32000, `Yonabe: ${text}`));
 
-  let g = await store.mcpOpen(name, message?.tool ?? null);
+  let g = await store.mcpOpen(name, message?.tool ?? null, from);
   if (!g.ok) return id === null ? new Response(null, { status: message ? 202 : 405 }) : rpcError(id, -32000, g.reason);
   const { url, call } = g;
   let finished = false;

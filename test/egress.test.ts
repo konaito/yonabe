@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { parseClaudeAuth } from "../lib/claude-auth";
-import { authorize, CLAUDE_PLACEHOLDER, claudeLaunchEnv, claudePlaceholderEnv, EGRESS_HOSTS, githubPlaceholder, relay, settingsChange, type EgressSecrets } from "../lib/egress";
+import { authorize, CLAUDE_PLACEHOLDER, claudeLaunchEnv, claudePlaceholderEnv, EGRESS_HOSTS, egressFrom, egressProps, githubPlaceholder, relay, settingsChange, type EgressFrom, type EgressSecrets } from "../lib/egress";
 
+const MAIN: EgressFrom = { container: "main" };
 const GH_ANY = "ghp_" + "A".repeat(36);
 const GH_OCTO = "github_pat_" + "B".repeat(40);
 const API_KEY = "sk-ant-api03-" + "C".repeat(40);
@@ -135,11 +136,11 @@ test("断った要求は Anthropic へ送らず、method と道だけをログ�
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
   const warned = spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const refused = await relay(req(`${ANTHROPIC}/v1/mcp_servers?limit=1000`, placeholderHeaders), async () => secrets());
+    const refused = await relay(req(`${ANTHROPIC}/v1/mcp_servers?limit=1000`, placeholderHeaders), MAIN, async () => secrets());
     expect(refused.status).toBe(403);
     expect(fetched).not.toHaveBeenCalled();
     expect(warned.mock.calls).toEqual([["egress refused: GET api.anthropic.com/v1/mcp_servers"]]);
-    const passed = await relay(req(`${ANTHROPIC}/v1/messages?beta=true`, placeholderHeaders, { method: "POST", body: "{}" }), async () => secrets());
+    const passed = await relay(req(`${ANTHROPIC}/v1/messages?beta=true`, placeholderHeaders, { method: "POST", body: "{}" }), MAIN, async () => secrets());
     expect(await passed.text()).toBe("upstream");
     expect((fetched.mock.calls[0][0] as Request).headers.get("x-api-key")).toBe(API_KEY);
   } finally {
@@ -152,7 +153,7 @@ test("設定で止められず、Claude Code が目印を付けて呼ぶ道は�
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
   const warned = spyOn(console, "warn").mockImplementation(() => {});
   const send = (url: string, method: string, extra: Record<string, string> = {}) =>
-    relay(req(url, { ...placeholderHeaders, ...extra }, { method, body: method === "POST" ? "{}" : undefined }), async () => secrets());
+    relay(req(url, { ...placeholderHeaders, ...extra }, { method, body: method === "POST" ? "{}" : undefined }), MAIN, async () => secrets());
   try {
     for (const [method, path] of [
       ["GET", "/api/claude_cli/bootstrap"],
@@ -205,10 +206,33 @@ test("設定で止められず、Claude Code が目印を付けて呼ぶ道は�
   }
 });
 
+test("中継は、要求を出したコンテナの id で値を読む。どの id でも付ける値は同じ", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
+  const seen: EgressFrom[] = [];
+  try {
+    for (const container of ["main", "b1", null])
+      await relay(req("https://api.github.com/user", { authorization: `token ${githubPlaceholder(null)}` }), { container }, async (f) => (seen.push(f), secrets()));
+    expect(seen).toEqual([{ container: "main" }, { container: "b1" }, { container: null }]);
+    expect(fetched.mock.calls.map(([r]) => (r as Request).headers.get("authorization"))).toEqual([`token ${GH_ANY}`, `token ${GH_ANY}`, `token ${GH_ANY}`]);
+  } finally {
+    fetched.mockRestore();
+  }
+});
+
+test("入口は props の印とコンテナの id だけを読む。印の無いものは中継に回さず、形の合わない id は不明にする", () => {
+  for (const props of [undefined, null, {}, { yonabeEgress: "1" }, { yonabeEgress: 2 }, { yonabeContainer: "main" }]) expect(egressFrom(props)).toBeNull();
+  expect(egressFrom({ yonabeEgress: 1 })).toEqual({ container: null });
+  for (const id of ["container:b1", "Main", "", "-a", "a".repeat(64), 1, null]) expect(egressFrom({ yonabeEgress: 1, yonabeContainer: id })).toEqual({ container: null });
+  expect(egressFrom(egressProps("main"))).toEqual({ container: "main" });
+  expect(egressFrom(egressProps("b1"))).toEqual({ container: "b1" });
+  expect(egressFrom(egressProps(undefined))).toEqual({ container: null });
+  expect(egressProps("b1")).toMatchObject({ yonabeEgress: 1 });
+});
+
 test("目印の無い要求は、知っている道でも断らずにそのまま送る", async () => {
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("upstream")) as unknown as typeof fetch);
   try {
-    const r = await relay(req(`${ANTHROPIC}/api/event_logging/v2/batch`, { authorization: "Bearer sk-ant-oat01-users-own-login" }, { method: "POST", body: "{}" }), async () => secrets());
+    const r = await relay(req(`${ANTHROPIC}/api/event_logging/v2/batch`, { authorization: "Bearer sk-ant-oat01-users-own-login" }, { method: "POST", body: "{}" }), MAIN, async () => secrets());
     expect(await r.text()).toBe("upstream");
     expect((fetched.mock.calls[0][0] as Request).headers.get("authorization")).toBe("Bearer sk-ant-oat01-users-own-login");
   } finally {
@@ -306,6 +330,10 @@ test("Void の Sandbox のクラスは VoidPlatformSandbox を継承し、start 
   expect(setup.indexOf("await this.beforeStart()")).toBeLessThan(setup.indexOf("this.container.start("));
   const sandbox = readFileSync(`${dist}/runtime/sandbox/index.mjs`, "utf8");
   expect(sandbox).toMatch(/var VoidPlatformSandbox = class extends SandboxContainer \{\s*async beforeStart\(\)/);
+  // Sandbox の名前をコンテナの id として中継に渡すので、getSandbox が id を小文字にしてそのまま名前で引くことも見る
+  const resolve = sandbox.slice(sandbox.indexOf("async function getSandbox("));
+  expect(resolve).toContain("if (normalizeId) id = id.toLowerCase();");
+  expect(resolve).toContain(".getByName(id);");
 });
 
 test("コンテナに GitHub のトークンと Claude の鍵の値を渡す道が無い", () => {
