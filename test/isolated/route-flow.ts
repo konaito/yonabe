@@ -1,0 +1,196 @@
+// 画面の要求を、Worker と同じ中継（lib/relay.ts）から、台帳と台の Durable Object を通して流す（#58）
+import { beforeEach, expect, test } from "bun:test";
+import { alarmOf, api, boxOf, clock, dropAlarm, endTurn, github, MIN, node, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
+import type { Lang } from "../../lib/messages";
+import type { Run } from "../../lib/runs";
+
+const { containerOf } = await import("../../lib/container");
+const { relay } = await import("../../lib/relay");
+
+type Ledger = {
+  startEnvironment(env: string): Promise<{ ok: boolean; error?: { code: string; args?: Record<string, unknown> } }>;
+  environmentView(env: string): Promise<{ phase: string } | null>;
+  openSession(threadId: string): Promise<{ ok: boolean; path?: string | null; unit?: boolean; error?: { code: string } }>;
+};
+const ledger = api as unknown as Ledger;
+const ORIGIN = "https://yonabe.example.com";
+const UNKNOWN = [8, 4, 4, 4, 12].map((n) => "1".repeat(n)).join("-");
+const deps = (lang: Lang = "en") =>
+  ({
+    lang,
+    ledger: node("main"),
+    unit: (id: string) => node(`container:${id}`),
+    sandbox: (id: string) => containerOf(id).openSandbox(),
+  }) as unknown as Parameters<typeof relay>[1];
+const page = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document", ...headers } });
+const call = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "application/json", "sec-fetch-dest": "empty", ...headers } });
+const socket = (path: string) => new Request(`${ORIGIN}${path}`, { headers: { upgrade: "websocket", origin: ORIGIN } });
+const seen = async (res: Response) => {
+  const body = await res.text();
+  const m = /<script>(\{.*?\})<\/script>/.exec(body);
+  return JSON.parse(m ? m[1] : body) as { box: string; path: string; authorization: string | null; mark: string | null };
+};
+const envOf = (box: string) => boxOf(box).home.environment;
+const units = () => Object.keys(stored<Record<string, unknown>>("boxes") ?? {});
+const running = (id: string) => until(`${id} running`, () => run(id).state === "running");
+async function finish(r: Run) {
+  github.pulls.push({ number: 100 + github.pulls.length, branch: run(r.id).branch });
+  endTurn(threadOf(run(r.id)));
+  await until(`${r.id} ended`, () => !["queued", "starting", "running"].includes(run(r.id).state));
+}
+const stopped = (box: string) => until(`${box} stopped`, () => phaseOf(`container:${box}`) === "stopped" && !units().includes(box));
+async function mainUp() {
+  expect((await api.start()).ok).toBe(true);
+  await until("main running", () => phaseOf("main") === "running");
+}
+/** run の台を1台起こし、run が終わって止まるまで進める */
+async function stoppedUnit() {
+  const r = await post();
+  await running(r.id);
+  await finish(r);
+  await stopped(r.container!);
+  return r;
+}
+
+beforeEach(() => reset({ MAX_CONTAINERS: "3" }));
+
+test("台の environmentId の道は台へ、印は台へ、印の無いページは入口（main）へ送る。足した印は t3 に渡さない", async () => {
+  const r = await post();
+  await running(r.id);
+  await mainUp();
+  const unit = r.container!;
+  const path = `/threads/${envOf(unit)}/${run(r.id).threadId}`;
+
+  const res = await relay(page(path), deps());
+  expect(res.status).toBe(200);
+  expect(await seen(res.clone())).toMatchObject({ box: unit, path, authorization: `Bearer token-${unit}` });
+  expect(res.headers.get("set-cookie")).toContain(`yonabe-env=${envOf(unit)}`);
+  expect(res.headers.get("etag")).toBeNull();
+  expect(await res.text()).toContain("pinEnvironment");
+
+  expect(await seen(await relay(call("/api/x", { "x-yonabe-env": envOf(unit) }), deps()))).toMatchObject({ box: unit, mark: null });
+  expect(await seen(await relay(call("/api/x", { cookie: `yonabe-env=${envOf(unit)}` }), deps()))).toMatchObject({ box: unit });
+
+  const entry = await relay(page("/"), deps());
+  expect(await seen(entry.clone())).toMatchObject({ box: "main", authorization: "Bearer token-main" });
+  expect(entry.headers.get("set-cookie")).toContain(`yonabe-env=${envOf("main")}`);
+});
+
+test("止まった台への要求は台を起こさない。ページには起こす画面を出し、fetch と /ws は 503", async () => {
+  const r = await stoppedUnit();
+  await mainUp();
+  const unit = r.container!;
+  const boots = boxOf(unit).boots;
+  rpc.length = 0;
+  const res = await relay(page(`/threads/${envOf(unit)}/${run(r.id).threadId}`), deps("ja"));
+  expect(res.status).toBe(503);
+  const body = await res.text();
+  expect(body).toContain('data-unit-phase="stopped"');
+  expect(body).toContain(envOf(unit));
+  expect((await relay(call("/api/x", { "x-yonabe-env": envOf(unit) }), deps())).status).toBe(503);
+  expect((await relay(socket(`/ws?yonabe-env=${envOf(unit)}`), deps())).status).toBe(503);
+  expect([boxOf(unit).up, boxOf(unit).boots, units()]).toEqual([false, boots, []]);
+  expect(rpc.filter((c) => c.startsWith(`container:${unit}.`))).toEqual([]);
+});
+
+test("起こす画面のボタンで台を起こす。人が起こした台は、main と同じ止めるまでの時間（IDLE_MINUTES）で止まる", async () => {
+  const r = await stoppedUnit();
+  const unit = r.container!;
+  const env = envOf(unit);
+  expect(await ledger.environmentView(env)).toMatchObject({ phase: "stopped" });
+  expect(await ledger.startEnvironment(env)).toEqual({ ok: true });
+  await until("unit running", () => phaseOf(`container:${unit}`) === "running");
+  expect(await ledger.environmentView(env)).toMatchObject({ phase: "running" });
+  expect(await seen(await relay(page(`/threads/${env}/${run(r.id).threadId}`), deps()))).toMatchObject({ box: unit });
+  const up = clock();
+  await stopped(unit);
+  expect(clock() - up).toBeGreaterThan(14 * MIN);
+  expect(clock() - up).toBeLessThanOrEqual(16 * MIN);
+
+  redeploy({ IDLE_MINUTES: "30" });
+  expect(await ledger.startEnvironment(env)).toEqual({ ok: true });
+  await until("unit running again", () => phaseOf(`container:${unit}`) === "running");
+  const again = clock();
+  await stopped(unit);
+  expect(clock() - again).toBeGreaterThan(29 * MIN);
+});
+
+test("同時の台数の上限に当たると、台を起こさず理由を返す。ほかの台を止めない", async () => {
+  const r = await stoppedUnit();
+  const unit = r.container!;
+  await mainUp();
+  const other = await post();
+  await running(other.id);
+  const boots = boxOf(unit).boots;
+  expect(await ledger.startEnvironment(envOf(unit))).toEqual({ ok: false, error: { code: "container_limit", args: { max: 3 } } });
+  expect([boxOf(unit).boots, phaseOf("main"), phaseOf(`container:${other.container}`)]).toEqual([boots, "running", "running"]);
+  const opened = await ledger.openSession(run(r.id).threadId!);
+  expect(opened).toMatchObject({ ok: false, error: { code: "container_limit" } });
+  expect(boxOf(unit).boots).toBe(boots);
+
+});
+
+test("台数を1に戻した後、main が動いていると台を起こさず理由を返す", async () => {
+  const r = await stoppedUnit();
+  redeploy({ MAX_CONTAINERS: "1" });
+  await mainUp();
+  expect(await ledger.startEnvironment(envOf(r.container!))).toEqual({ ok: false, error: { code: "container_limit", args: { max: 1 } } });
+  expect(boxOf(r.container!).up).toBe(false);
+});
+
+test("履歴の台の行を開くと、台を起こしてその会話の道を返す。動いている run だけの台は、人が開くと IDLE_MINUTES で止まる形に変わる", async () => {
+  const r = await stoppedUnit();
+  const unit = r.container!;
+  const threadId = run(r.id).threadId!;
+  expect(await ledger.openSession(threadId)).toEqual({ ok: true, path: `/threads/${envOf(unit)}/${threadId}`, phase: "starting", unit: true });
+  await until("unit running", () => phaseOf(`container:${unit}`) === "running");
+
+  const busy = await post();
+  await running(busy.id);
+  expect(stored<{ apiOnly: boolean }>("session", `container:${busy.container}`)?.apiOnly).toBe(true);
+  await finish(busy);
+  expect(await ledger.openSession(run(busy.id).threadId!)).toMatchObject({ ok: true, unit: true });
+  expect(stored<{ apiOnly: boolean }>("session", `container:${busy.container}`)?.apiOnly).toBe(false);
+  await pass(5 * MIN);
+  expect(phaseOf(`container:${busy.container}`)).toBe("running");
+});
+
+test("知らない environmentId はページに 404 の画面、fetch に 404。main の id をまだ読めていなければ main へ送る", async () => {
+  const r = await post();
+  await running(r.id);
+  const unknown = UNKNOWN;
+  await mainUp();
+  const res = await relay(page(`/${unknown}/t`), deps());
+  expect(res.status).toBe(404);
+  expect(await res.text()).toContain('data-unit-phase="missing"');
+  expect((await relay(call("/api/x", { "x-yonabe-env": unknown }), deps())).status).toBe(404);
+
+  const envs = stored<Record<string, string>>("environments")!;
+  put("environments", Object.fromEntries(Object.entries(envs).filter(([, id]) => id !== "main")));
+  expect(await seen(await relay(page(`/${unknown}/t`), deps()))).toMatchObject({ box: "main" });
+});
+
+test("動いている台の alarm が無くなっていたら、中継が予約し直す。30秒に1回まで", async () => {
+  const r = await post();
+  await running(r.id);
+  const name = `container:${r.container}`;
+  const path = `/threads/${envOf(r.container!)}/${run(r.id).threadId}`;
+  dropAlarm(name);
+  expect(alarmOf(name)).toBeNull();
+  await relay(call(path), deps());
+  expect(alarmOf(name)).not.toBeNull();
+});
+
+test("振り分けを通さない導入（台の対応が main だけ）では、応答は今と同じ。Cookie もスクリプトも足さず、ETag も残す", async () => {
+  await reset();
+  await mainUp();
+  expect(Object.values(stored<Record<string, string>>("environments") ?? {})).toEqual(["main"]);
+  rpc.length = 0;
+  const res = await relay(page(`/${envOf("main")}/t`, { cookie: `yonabe-env=${UNKNOWN}` }), deps());
+  expect(res.status).toBe(200);
+  expect(res.headers.get("set-cookie")).toBeNull();
+  expect(res.headers.get("etag")).toBe('"t3"');
+  expect(await res.text()).not.toContain("pinEnvironment");
+  expect(await seen(await relay(call("/api/x", { "x-yonabe-env": UNKNOWN }), deps()))).toMatchObject({ box: "main" });
+  expect(rpc.filter((c) => !c.startsWith("main."))).toEqual([]);
+});
