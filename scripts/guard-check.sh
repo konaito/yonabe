@@ -7,12 +7,13 @@
 # 起こしたコンテナは、終わったときに名前で消す
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 IMAGE=yonabe:guard
 C="yonabe-guard-$$"
 if [ "${1:-}" != --no-build ]; then
   docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
 fi
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 # 本番のコンテナの Seccomp は 0（docs/09）。Docker の既定の seccomp では、下の as_sandbox が名前空間を分けられない
 docker run -d --platform linux/amd64 --security-opt seccomp=unconfined --name "$C" "$IMAGE" >/dev/null
 
@@ -375,4 +376,4 @@ out=$(echo 'not json' | docker exec -i "$C" /opt/agent-cloud/hooks/guard.sh 2>&1
 [[ "$out" == *"rc=2" ]] && ok "壊れた入力は止まる" || { ng "壊れた入力は止まる"; echo "    $out"; }
 
 if [ "$bad" = 0 ]; then echo "全部 ok"; else echo "FAIL があります"; fi
-exit $bad
+finish "$bad"

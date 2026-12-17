@@ -6,10 +6,11 @@
 # 起こしたコンテナは、終わったときに名前で消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 IMAGE=yonabe:project-link
 C="yonabe-project-link-$$"
 [ "${1:-}" = --no-build ] || docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
 
 bad=0
@@ -92,3 +93,4 @@ has "スレッドの link の道は /threads/<環境>/<スレッド>" "/threads/
 has "無いスレッドを読むと thread_not_found で断る（lib/links.ts の saysNoThread が読む code）" '\"code\":\"thread_not_found\"' "$(ex "node /tmp/mcp.mjs t3_thread_read '{\"threadId\":\"mcp:none\",\"limit\":1,\"runLimit\":1}'")"
 
 [ "$bad" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }
+finish

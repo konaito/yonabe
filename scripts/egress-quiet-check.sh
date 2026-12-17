@@ -16,6 +16,7 @@
 # env の欄は、claude と t3 serve のプロセスに届いた、送信を止める環境変数の名前
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 IMAGE="${EQ_IMAGE:-yonabe:egress-quiet}"
 BUILD=1
 [ "${1:-}" = --no-build ] && { BUILD=0; shift; }
@@ -28,7 +29,7 @@ mkdir -p "$OUT"
 
 UP="$(mktemp -d)"
 C=""
-trap '[ -n "$C" ] && docker rm -f "$C" >/dev/null 2>&1; rm -rf "$UP"' EXIT
+on_exit '[ -n "$C" ] && docker rm -f "$C" >/dev/null 2>&1; rm -rf "$UP"'
 bun build --target node --outfile "$UP/upstream.mjs" scripts/egress-quiet/upstream.ts >/dev/null
 AUTH="${EQ_AUTH:-setup-token}"
 case "$AUTH" in setup-token | api-key) ;; *) echo "EQ_AUTH は setup-token か api-key" >&2; exit 2 ;; esac
@@ -87,3 +88,4 @@ for i in $(seq 1 "$TIMES"); do
   ' "$f" "$LABEL-$i" "$status" "$envs"
 done
 echo "記録: $OUT"
+finish

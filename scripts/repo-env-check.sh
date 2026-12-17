@@ -9,6 +9,7 @@
 # 起こしたコンテナは、終わったときに名前で消す
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 IMAGE=yonabe:repo-env
 C="yonabe-repo-env-$$"
 BUILD=1
@@ -26,7 +27,7 @@ if [ "$BUILD" = 1 ]; then
 fi
 RUNARGS=()
 [ -n "$CLAUDE_ENV" ] && RUNARGS=(--env-file "$CLAUDE_ENV")
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" ${RUNARGS[@]+"${RUNARGS[@]}"} "$IMAGE" >/dev/null
 
 bad=0
@@ -220,4 +221,4 @@ if [ -n "$CLAUDE_ENV" ]; then
 fi
 
 if [ "$bad" = 0 ]; then echo "全部 ok"; else echo "FAIL があります"; fi
-exit $bad
+finish "$bad"

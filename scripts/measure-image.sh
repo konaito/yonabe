@@ -5,10 +5,11 @@
 # open は start-t3.sh を呼んでから t3 が 200 を返すまで、mem と rss は開いて30秒後、save は動いたままの保存の大きさ
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 BEFORE=$1 AFTER=$2 N=${3:-5}
 SCRIPT=$(bun -e 'import { T3_DEFAULTS_SCRIPT } from "./lib/t3-settings"; process.stdout.write(T3_DEFAULTS_SCRIPT)')
 C=""
-trap '[ -n "$C" ] && docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit '[ -n "$C" ] && docker rm -f "$C" >/dev/null 2>&1 || true'
 
 one() { # <ラベル> <イメージ> <Yonabe の既定を書くか>
   C="yonabe-measure-$$-$RANDOM"
@@ -34,3 +35,4 @@ for i in $(seq "$N"); do
   one after "$AFTER" yes
   one after-enabled "$AFTER" no
 done
+finish

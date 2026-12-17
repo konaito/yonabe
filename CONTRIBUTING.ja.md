@@ -55,3 +55,7 @@ rg -n -g '*.ts' -e 'setAlarm\(' -e 'async alarm\(' -e 'set(Interval|Timeout)\(' 
 - ループの中で、上限なしに保存先を1行ずつ読み書きしないでください
 
 確かめたことは、PRの「Runaway cost」の欄に書いてください。
+
+### 台本の後始末
+
+`scripts/`の台本で後始末を登録するときは、`trap ... EXIT`でなく`scripts/on-exit.sh`の`on_exit`を使ってください。成功で抜けるところでは、`exit 0`でなく`finish`を呼んでください。macOSの`/bin/bash`（3.2）では、`set -eu`と`EXIT`のtrapを持つ台本が未定義の変数で止まると、終了コードが0になることがあります。`on_exit`は、`finish`を通らずに終わった台本の終了コードを1にします。この決まりは`bun test`が確かめます。

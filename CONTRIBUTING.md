@@ -55,3 +55,7 @@ rg -n -g '*.ts' -e 'setAlarm\(' -e 'async alarm\(' -e 'set(Interval|Timeout)\(' 
 - A loop does not read or write storage row by row without a limit
 
 Write what you checked in the pull request, under "Runaway cost".
+
+### Cleanup in scripts
+
+In `scripts/`, register cleanup with `on_exit` from `scripts/on-exit.sh` instead of `trap ... EXIT`. Where a script succeeds, call `finish` instead of `exit 0`. On macOS, `/bin/bash` (3.2) can return exit code 0 when a script with `set -eu` and an `EXIT` trap stops on an unset variable. `on_exit` makes a script that ends without `finish` return 1. `bun test` checks these rules.
