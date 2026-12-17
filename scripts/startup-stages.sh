@@ -2,11 +2,12 @@
 # 退避の大きさを変えて、起動の段ごとの時間を手元の Docker で測る（#3）。Cloudflare にも Anthropic にも触らない。
 # 本番の起動（lib/lifecycle.ts の boot）と同じ順に、Worker の exec の形（scripts/prod-shape.sh）で流す。
 #   scripts/startup-stages.sh prepare <置き場>                   退避を作る（small、projects、elsewhere）
+#   scripts/startup-stages.sh with-project <置き場>              small、projects、elsewhere に t3 のプロジェクトを足した small-p、projects-p、elsewhere-p を作る
 #   scripts/startup-stages.sh prepare-db <置き場>                small から、t3 のスレッドを偽のモデル（scripts/fake-model.ts）で作った退避 db を作る
 #   scripts/startup-stages.sh trial <置き場> <腕> <cpus|0>        1試行。1行の JSON を出す
 #   scripts/startup-stages.sh rounds <置き場> <回数> <cpus|0> <腕>...   腕を交互に回す。1巡の間 /tmp/yonabe-docker.lock を取る
 # 腕: small（0.6MB 前後）、projects（合成の会話300件を ~/.claude/projects に置く）、
-#     settle（projects を戻した後に sync して30秒置いてから t3 を立てる）、elsewhere（同じ300件を ~/work/blob に置く）、
+#     settle（projects を戻した後に sync して30秒置いてから t3 を立てる。settle-p は projects-p を使う）、elsewhere（同じ300件を ~/work/blob に置く）、
 #     db（small に t3 のスレッドを DB_THREADS 本、返事 DB_REPLY_KB ずつで足し、~/.claude/projects は空に戻す）
 # cpus は docker の --cpus。0 なら絞らない。本番の standard-1 は 1/2 vCPU
 # UI=1 なら、ready の後に scripts/routing-relay.ts を挟んで agent-browser で t3 の画面を開き、ボタンが出るまで（scripts/cloud.sh start と同じ印）と、
@@ -38,17 +39,19 @@ ui_open() {
   agent-browser --session "$AB_SESSION" open about:blank >/dev/null 2>&1
   t0=$(now)
   js "location.href='http://localhost:$port/';1" >/dev/null
-  until_js "location.port==='$port' && document.querySelectorAll('button').length>0" || { echo "null null null"; return; }
-  tb=$(now)
-  local n last same=0 i
-  last=$(js "document.querySelectorAll('button').length"); te=$tb
-  for ((i = 0; i < 600 && same < 10; i++)); do
-    sleep 0.1; n=$(js "document.querySelectorAll('button').length")
-    if [ "$n" = "$last" ]; then same=$((same + 1)); else same=0; last=$n; te=$(now); fi
-  done
+  local n last same=0 i result="null null null"
+  if until_js "location.port==='$port' && document.querySelectorAll('button').length>0"; then
+    tb=$(now)
+    last=$(js "document.querySelectorAll('button').length"); te=$tb
+    for ((i = 0; i < 600 && same < 10; i++)); do
+      sleep 0.1; n=$(js "document.querySelectorAll('button').length")
+      if [ "$n" = "$last" ]; then same=$((same + 1)); else same=0; last=$n; te=$(now); fi
+    done
+    result="$(ms "$t0" "$tb") $(ms "$t0" "$te") $last"
+  fi
   mkdir -p "$out/shots"; agent-browser --session "$AB_SESSION" screenshot "$out/shots/$3-$(date +%H%M%S).png" >/dev/null 2>&1 || true
-  echo "$(ms "$t0" "$tb") $(ms "$t0" "$te") $last"
   kill "$RELAY" 2>/dev/null; RELAY=""; rm -f "$out/relay-$$.jsonl" "$out/relay-$$.log"
+  echo "$result"
 }
 start_t3() { worker_exec none "$1" sh -c 'exec env -i PATH="$PATH" /opt/agent-cloud/start-t3.sh' >/dev/null; }
 wait_t3() { docker exec "$1" sh -c 'i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && exit 1; sleep 0.2; done'; }
@@ -78,6 +81,22 @@ prepare() {
   save_as "$c" "$key" "$out" elsewhere
 }
 
+with_project() {
+  local out=$1 c="yonabe-i3-proj-$$" key name
+  key=$(cat "$out/key")
+  for name in small projects elsewhere; do
+    CLEAN=$c
+    up "$c" ""
+    docker cp "$out/$name.bin" "$c:/tmp/agent-cloud/restore.bin" >/dev/null
+    docker exec -u root "$c" chown node:node /tmp/agent-cloud/restore.bin
+    worker_exec values -e AGENT_CLOUD_BACKUP_KEY="$key" "$c" node /opt/agent-cloud/state.mjs restore >/dev/null
+    start_t3 "$c"; wait_t3 "$c"
+    docker exec "$c" t3 project add /home/node/work/demo >/dev/null
+    save_as "$c" "$key" "$out" "$name-p"
+    docker rm -f "$c" >/dev/null; CLEAN=""
+  done
+}
+
 prepare_db() {
   local out=$1 n=${DB_THREADS:-300} kb=${DB_REPLY_KB:-100} c="yonabe-i3-db-$$" key port failed
   key=$(cat "$out/key")
@@ -103,7 +122,7 @@ prepare_db() {
 
 trial() {
   local out=$1 arm=$2 cpus=$3 c="yonabe-i3-t-$$" bin=$2 loadStart key bearer t0 t1 t1s t2 t3 t4 t5 r a b d s=0 ok=true err="" auth
-  [ "$arm" = settle ] && bin=projects
+  bin=${arm/settle/projects}
   loadStart=$(load1)
   key=$(cat "$out/key"); bearer=$(cat "$out/bearer")
   [ "$cpus" = 0 ] && cpus=""
@@ -115,7 +134,7 @@ trial() {
   t0=$(now)
   r=$(worker_exec values -e AGENT_CLOUD_BACKUP_KEY="$key" "$c" node /opt/agent-cloud/state.mjs restore) || { ok=false; err=restore; }
   t1=$(now); t1s=$t1
-  if [ "$arm" = settle ]; then docker exec -u root "$c" sync; s=$(ms "$t1" "$(now)"); sleep 30; t1s=$(now); fi
+  if [ "$bin" != "$arm" ]; then docker exec -u root "$c" sync; s=$(ms "$t1" "$(now)"); sleep 30; t1s=$(now); fi
   b=$(cg "$c")
   worker_exec values -e AGENT_CLOUD_GITHUB='{"default":null,"tokens":[]}' "$c" node /opt/agent-cloud/github.mjs apply >/dev/null || { ok=false; err=github; }
   worker_exec none "$c" node /opt/agent-cloud/repo-env.mjs clear >/dev/null || { ok=false; err=repo-env; }
@@ -162,11 +181,12 @@ rounds() {
   done
 }
 
-case "${1:?prepare か prepare-db か trial か rounds}" in
+case "${1:?prepare か with-project か prepare-db か trial か rounds}" in
   prepare) prepare "${2:?置き場}" ;;
   prepare-db) prepare_db "${2:?置き場}" ;;
+  with-project) with_project "${2:?置き場}" ;;
   trial) trial "${2:?置き場}" "${3:?腕}" "${4:?cpus}" ;;
   round) shift; round "$@" ;;
   rounds) shift; rounds "$@" ;;
-  *) echo "prepare、prepare-db、trial、rounds のどれか" >&2; exit 2 ;;
+  *) echo "prepare、with-project、prepare-db、trial、rounds のどれか" >&2; exit 2 ;;
 esac
