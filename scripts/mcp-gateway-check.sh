@@ -12,6 +12,7 @@ URL="${AC_URL:-http://localhost:5291}"
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
 NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
 SERVER=github-check
+SINCE="$(($(date +%s) * 1000))"
 if [ -n "${AC_GH_TOKEN_FILE:-}" ]; then TOKEN="$(cat "$AC_GH_TOKEN_FILE")"; else TOKEN="$(gh auth token)"; fi
 WRONG="ghp_$(printf '0%.0s' $(seq 1 36))"    # 形の合わない値だと、GitHub の MCP は 401 でなく 400 を返すことがある
 [ -n "$TOKEN" ] || { echo "GitHub のトークンが空" >&2; exit 2; }
@@ -96,7 +97,9 @@ docker exec -u node "$C" sh -c "echo $MARK > /tmp/i46-control"
 check "同じ探し方で、置いた目印は見つかる（対照）" "$(printf '%s\n' "$MARK" | scripts/container-scan.sh "$C")" /tmp/i46-control
 
 echo "## 記録と、消した後"
-check "記録は、名前、道具、時刻、run、結果の大きさだけ" "$(api GET mcp | jq -c '.calls|map(keys)|unique')" '[["at","bytes","id","outcome","runs","server","tool"]]'
+mine="$(api GET mcp | jq -c --arg s "$SERVER" --argjson t "$SINCE" '[.calls[]|select(.server==$s and .at>=$t)]')"
+check "記録は、名前、道具、時刻、run、コンテナ、結果の大きさだけ" "$(jq -c 'map(keys)|unique' <<<"$mine")" '[["at","bytes","container","id","outcome","runs","server","tool"]]'
+check "記録のコンテナは、要求を出した main" "$(jq -c 'map(.container)|unique' <<<"$mine")" '["main"]'
 api GET mcp | jq -r '.calls[]|"    \(.tool) \(.outcome) \(.bytes)"' | head -8
 api DELETE mcp "{\"name\":\"$SERVER\"}" >/dev/null
 check "消すと、動いているコンテナからもすぐ断る" "$(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_me","arguments":{}}}' "$S" | jq -r '.error.message|test("no such MCP server")')" true

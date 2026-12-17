@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { FakeOAuth } from "../scripts/fake-oauth";
 import { browserCookie, browserOf, callbackUrl } from "../lib/connect-flow";
+import type { EgressFrom } from "../lib/egress";
 import { gateway } from "../lib/mcp-gateway";
 import { McpRegistry } from "../lib/mcp-registry";
 import { managedMcp, MAX_SERVERS, parseClient, PRESETS } from "../lib/mcp-servers";
@@ -80,9 +81,10 @@ const finish = (q: URLSearchParams, over: Partial<Parameters<McpRegistry["finish
   reg.finishConnect({ state: q.get("state"), code: q.get("code"), iss: q.get("iss"), error: q.get("error"), browser, redirectUri: CALLBACK, ...over });
 const signIn = async (over: Partial<Parameters<McpRegistry["connect"]>[0]> = {}) => finish(answer(await start(over)));
 const codeOf = (r: { ok: boolean; error?: { code: string } }) => (r.ok ? "ok" : r.error!.code);
+const MAIN: EgressFrom = { container: "main" };
 const call = async (tool = "fake-search", server = "notes") => {
   const req = new Request(`https://mcp-gateway.internal/${server}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: {} } }) });
-  const res = await gateway(req, reg, (p) => void waiting.push(p), send);
+  const res = await gateway(req, MAIN, reg, (p) => void waiting.push(p), send);
   const m = (await res.json()) as { result?: { content: { text: string }[] }; error?: { message: string } };
   await settle();
   return { status: res.status, text: m.result?.content[0].text ?? null, error: m.error?.message ?? null };
@@ -166,8 +168,8 @@ test("前の登録を読んだまま待っていた呼び出しも、更新の�
     }
     return [];
   }, (p) => void waiting.push(p), send);
-  const late = slow.mcpOpen("notes", "fake-search");
-  expect(await slow.mcpOpen("notes", "fake-search")).toMatchObject({ ok: true });
+  const late = slow.mcpOpen("notes", "fake-search", MAIN);
+  expect(await slow.mcpOpen("notes", "fake-search", MAIN)).toMatchObject({ ok: true });
   release();
   expect(await late).toMatchObject({ ok: true, token: [...fake.grants[0].access].at(-1) });
   expect(fake.tokenCalls("refresh_token").length).toBe(1);
@@ -417,7 +419,7 @@ test("固定のトークンか別の URL に入れ替えると、前のログイ
   await settle();
   expect(fake.revoked).toEqual([last]);
   expect((await view())[0].auth).toBe("token");
-  expect(await reg.mcpOpen("notes", null)).toMatchObject({ ok: true, token: "fixed-token-value", rev: null });
+  expect(await reg.mcpOpen("notes", null, MAIN)).toMatchObject({ ok: true, token: "fixed-token-value", rev: null });
 });
 
 test("道具を読めなければ保存せず、受け取ったログインを取り消す。つなぎ直しのときは前のログインを残す", async () => {

@@ -157,7 +157,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 
 作りは次のとおりである。
 
-- SandboxのDurable Objectが、コンテナをstartする前に`ctx.container.interceptOutboundHttps()`で4つのホストを登録する。受け手はWorkerの入口（`ctx.exports.default`）で、propsに印を付ける。`middleware/00.egress.ts`は、Accessの検査より前で、印のある要求だけを中継に回す。外から来た要求にはpropsが無い
+- SandboxのDurable Objectが、コンテナをstartする前に`ctx.container.interceptOutboundHttps()`で4つのホストを登録する。受け手はWorkerの入口（`ctx.exports.default`）で、propsに印と、Sandboxの名前（コンテナのid）を付ける。`middleware/00.egress.ts`は、Accessの検査より前で、印のある要求だけを中継に回し、コンテナのidを中継の判定に渡す。外から来た要求にはpropsが無い
 - Void 1.16が作るSandboxのクラスには、差し込む口が無い。そこで`void/sandbox`の`VoidPlatformSandbox`の`beforeStart`を包む（`lib/egress-intercept.ts`）。`test/egress.test.ts`は、Voidの生成コードがこの形のままかを見る
 - interceptが作るCA（`/etc/cloudflare/certs/cloudflare-containers-ca.crt`）は、起動のたびに作り直される。Workerがrootのexecで、OSの置き場に入れる（`lib/container.ts`の`trustEgressCa`）。git、gh、curl、Claude Codeはこれを読む。t3とnodeには`NODE_EXTRA_CA_CERTS`も渡す。CAが無いときは、interceptが登録されていないので起動を止める
 - 値はWorkspaceのDurable Objectから要求ごとに読む。中継の要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。interceptに別の料金があるという記述は、文書に見つからなかった
@@ -481,7 +481,7 @@ capabilityを外すと、会話が`chmod 000`にしたファイルが1つある�
 ## 残っている危険
 
 - 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。どの会話も同じ利用者で動き、目印も秘密ではないためである。なので、runのスレッドでも、預けた全部のトークンが届く範囲を使える。Workerが断るのはrepoの設定の変更だけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
-- runを1件ずつ別のコンテナで動かせるようになれば、propsにコンテナのIDを入れ、そのrunのrepoのトークンだけを使わせられる
+- propsにはコンテナのidが入り、Workerはどのコンテナからの要求かを見分けられる。いまは全部のコンテナに同じトークンを付ける。runを1件ずつ別のコンテナで動かし、コンテナとrepoの対応を台帳に持てば、そのrunのrepoのトークンだけを使わせられる（#4の案の7と9）
 - Claudeの値も、許した4つの道ではコンテナのどのコマンドからも使える。推論を呼んで利用枠や料金を使うことと、organizationがClaude Codeに配る設定を読むことはできる
 - `/v1/messages`の本文には、Filesのファイル、コードを実行するコンテナ、会話のスレッドのIDを書ける。同じworkspaceのIDを知っていれば、その中身を推論に使えるおそれがある。一覧を取る道は断っているが、本文は調べていない。確かめてもいない
 - MCP connectorは、呼ぶ側が書いたURLとトークンでつなぐ機能で、文書にはclaude.aiのコネクタをIDで指す方法が無い。ただし、setup-tokenのときだけ使える項目が本文にあるかは確かめていない
