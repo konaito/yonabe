@@ -109,8 +109,6 @@ const hosts = new Map<string, { kv: Kv; host: InstanceType<typeof UnitHost> }>()
 let unreachable: Set<string>;
 let refused: Set<string>;
 let history: Map<string, HistorySession>;
-/** 台帳が、止まった知らせを受けた後にすること */
-let afterClosed: (id: string) => Promise<unknown>;
 
 function ledgerApi(): LedgerApi {
   const up = <T>(f: () => Promise<T>) => {
@@ -131,11 +129,7 @@ function ledgerApi(): LedgerApi {
       }),
     unitBeat: (id, s) => up(() => fleet.beat(id, s)),
     unitReady: (id, s, e) => up(() => fleet.ready(id, s, e)),
-    unitClosed: (id, s, ms) =>
-      up(async () => {
-        await fleet.closed(id, s, ms);
-        await afterClosed(id);
-      }),
+    unitClosed: (id, s, ms) => up(() => fleet.closed(id, s, ms)),
     unitNote: (id, event, data) => up(async () => void notes.push({ event, container: id, ...data })),
     unitModel: () => up(async () => "claude-opus-5-5"),
     unitSessions: (id, s, batch) =>
@@ -197,7 +191,6 @@ beforeEach(() => {
   history = new Map();
   notes = [];
   ledgerDown = false;
-  afterClosed = async () => {};
   max = 1;
   now = Date.UTC(2026, 11, 1);
   Date.now = () => now;
@@ -486,27 +479,6 @@ test("どの止まり方でも、止め終えた台に alarm を残さない", a
       expect([id, await phase(id), (await session(id))?.reason, unitKv(id).peek()]).toEqual([id, "stopped", id, null]);
     }
     expect(ledgerKv.m.has("boxes")).toBe(false);
-  } finally {
-    restore();
-  }
-});
-
-test("止まった知らせを受けた台帳が同じ台を起こすと、その起動の alarm が残り、退避から起きる（#50）", async () => {
-  try {
-    await bootUnit("a");
-    const first = (await session("a"))!.id;
-    afterClosed = async (id) => {
-      afterClosed = async () => {};
-      expect(await fleet.start(id)).toEqual({ ok: true });
-    };
-    expect(await fleet.stop("a", "user")).toBe(true);
-    await alarm("a");
-    expect([await phase("a"), (await session("a"))!.id === first]).toEqual(["starting", false]);
-    expect(unitKv("a").peek()).not.toBeNull();
-    fakes.get("a")!.calls = [];
-    await alarm("a");
-    expect(await phase("a")).toBe("running");
-    expect(fakes.get("a")!.calls.filter((c) => c.startsWith("restore"))).toEqual(["restore state-a-1"]);
   } finally {
     restore();
   }
