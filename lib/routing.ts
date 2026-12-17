@@ -1,5 +1,5 @@
 // ブラウザの要求を、どのコンテナの t3 へ送るかを決める。見分けるのは t3 の environmentId（会話の URL の1つ目の区切り）。
-// まだどこからも呼ばない。コンテナが会話ごとに分かれたら routes/[...path].ts から使う
+// lib/relay.ts が、routes/[...path].ts の中継から使う
 import source from "../client/environment.js?raw";
 import { isWebSocket } from "./proxy";
 
