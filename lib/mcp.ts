@@ -150,7 +150,7 @@ function server(backend: RunsBackend & MetaBackend, who: Caller, origin: string,
     {
       title: "Get container and limit status",
       description:
-        "Read whether the container is running and when it will stop next (idle, max session or monthly limit; the idle time moves later while a turn or run is active, and a container started only by runs stops sooner after they end, 3 minutes by default), this month's container time, runs running and queued, until when Claude's usage limit holds runs back, and the default model. Times are Unix ms. Never starts the container.",
+        "Read whether the container is running and when it will stop next (idle, max session or monthly limit; the idle time moves later while a turn or run is active, and a container started only by runs stops sooner after they end, 3 minutes by default), this month's container time, runs running and queued, how many separate containers are working on runs (runContainers, left out when none), until when Claude's usage limit holds runs back, and the default model. Times are Unix ms. Never starts the container.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

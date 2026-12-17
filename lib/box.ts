@@ -1,7 +1,8 @@
 // main 以外の台（同じ Workspace のクラスの、container:<id> という名前の Durable Object）と、台帳との呼び合い（#32、docs/10-containers.md）。
 // 台帳から台へ（UnitApi）の中で台は台帳を呼ばず、台から台帳へ（LedgerApi）は台の alarm の中からだけ呼ぶ。呼び合いを輪にせず、互いに待たないため。
 // 台のコンテナを触るのは台だけにする。台帳が値を置くときに、止めた台のコンテナを起こさないため。
-// run、つなぎ、repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main の run とつなぎが失敗になる。
+// つなぎと、画面から repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main のつなぎが失敗になる。
+// run は、その台に割り当てた分だけを台が進める（lib/run-driver.ts）。記録と判断は台帳が持ち、止まったときに失敗にするのも台帳である（#50）
 // 履歴は、台が自分の t3 の一覧を台帳へ送り、台帳がその台の行として控える（#42）
 import type { Container } from "./container";
 import { open, seal } from "./crypto";
@@ -9,8 +10,9 @@ import { isUnitId, unitName, type UnitState } from "./fleet";
 import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } from "./history";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
-import { AppError, msg } from "./messages";
+import { msg } from "./messages";
 import { message } from "./redact";
+import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
 
 const MAIN = "main";
 export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev"];
@@ -27,10 +29,14 @@ export type LedgerApi = {
   unitPayload(id: string, what: Pushed): Promise<Payload>;
   unitBeat(id: string, session: string): Promise<{ stop: StopReason | null; limits: Limits; used: number }>;
   unitReady(id: string, session: string, environment: string | null): Promise<string | null>;
-  unitClosed(id: string, session: string, ranMs: number): Promise<void>;
+  unitClosed(id: string, session: string, ranMs: number, reason: StopReason): Promise<void>;
   unitNote(id: string, event: string, data?: Record<string, unknown>): Promise<void>;
   unitModel(): Promise<string>;
   unitSessions(id: string, session: string, batch: { list: T3List; details?: Record<string, T3Thread> }): Promise<{ read: string[] }>;
+  unitRunFiles(id: string): Promise<Record<string, string>>;
+  unitEnvReports(id: string, session: string, raw: unknown): Promise<void>;
+  /** RunLedger の1つを、この台の run に対して呼ぶ */
+  unitRun(id: string, session: string, op: string, args: unknown[]): Promise<unknown>;
 };
 export type UnitStart = { id: string; session: string; apiOnly: boolean; limits: Limits; used: number };
 export type Applied = { ok: true; applied: boolean } | { ok: false; error: string; stopped: boolean };
@@ -39,6 +45,8 @@ export type UnitApi = {
   unitStop(reason: StopReason): Promise<{ ok: boolean }>;
   unitCheck(): Promise<UnitState>;
   unitApply(p: Payload): Promise<Applied>;
+  unitWake(): Promise<void>;
+  unitStopThread(threadId: string): Promise<void>;
 };
 
 /** 名前（ctx.id.name）は alarm の中で読めないことがある。名前は、読めたときに食い違いを断るのにだけ使い、役は container のキーで決める */
@@ -51,12 +59,13 @@ export function roleOf(name: string | undefined, key: string | undefined): Role 
 }
 
 type Unsettled = { session: string; ranMs: number };
-const unauthorized = (e: unknown) => e instanceof AppError && typeof e.msg !== "string" && e.msg.code === "t3_mcp_unauthorized";
 const none = async () => {};
 const no = async () => false;
 
 export class Box {
   readonly life: Lifecycle;
+  private readonly runLedger: RunLedger;
+  private readonly runs: RunDriver;
   private limits: Limits;
   private used = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -69,6 +78,8 @@ export class Box {
     private readonly ledger: LedgerApi,
   ) {
     this.limits = readLimits(env);
+    this.runLedger = remoteRunLedger(async (op, args) => ledger.unitRun(id, (await this.life.session())!.id, op, args));
+    this.runs = new RunDriver({ container, token: () => this.t3Token(), dropToken: () => this.dropT3Token(), ledger: this.runLedger, note: (event, data) => this.note(event, data) });
     this.life = new Lifecycle(ctx, env, container, this.asLedger(), this.asUnit());
   }
 
@@ -93,14 +104,18 @@ export class Box {
     await this.put(await this.ledger.unitPayload(this.id, what));
   }
 
-  private async t3(): Promise<T3Call> {
+  private async t3Token(): Promise<string> {
     const box = await this.ctx.storage.get<string>("mcpToken");
-    let token: string;
-    if (box) token = await open(box, this.env.AGENT_CLOUD_SECRET, "t3-mcp");
-    else {
-      token = await this.container.issueMcpToken();
-      await this.ctx.storage.put("mcpToken", await seal(token, this.env.AGENT_CLOUD_SECRET, "t3-mcp"));
-    }
+    if (box) return open(box, this.env.AGENT_CLOUD_SECRET, "t3-mcp");
+    const token = await this.container.issueMcpToken();
+    await this.ctx.storage.put("mcpToken", await seal(token, this.env.AGENT_CLOUD_SECRET, "t3-mcp"));
+    return token;
+  }
+  private dropT3Token() {
+    return this.ctx.storage.delete("mcpToken");
+  }
+  private async t3(): Promise<T3Call> {
+    const token = await this.t3Token();
     return (tool, args) => this.container.mcpTool(token, tool, args);
   }
 
@@ -111,8 +126,8 @@ export class Box {
     try {
       let call = await this.t3();
       const list = await listThreads(call).catch(async (e) => {
-        if (!unauthorized(e)) throw e;
-        await this.ctx.storage.delete("mcpToken");
+        if (!t3Unauthorized(e)) throw e;
+        await this.dropT3Token();
         call = await this.t3();
         return listThreads(call);
       });
@@ -129,7 +144,10 @@ export class Box {
     return {
       note: (event, data) => this.note(event, data),
       limits: async () => this.limits,
-      rewriteRunFiles: none,
+      rewriteRunFiles: async () => {
+        const files = await this.ledger.unitRunFiles(this.id);
+        if (Object.keys(files).length) await this.container.writeRunFiles(files);
+      },
       applyGitHub: () => this.fetchAndPut("github"),
       githubChanged: async () => {
         try {
@@ -141,7 +159,9 @@ export class Box {
       },
       applyMcp: () => this.fetchAndPut("mcp").catch((e) => this.note("mcp-apply-failed", { error: message(e) })),
       writeAllEnv: () => this.fetchAndPut("env").catch((e) => this.note("env-write-failed", { error: message(e) })),
-      ingestEnvReports: none,
+      ingestEnvReports: async (raw) => {
+        if (Array.isArray(raw) && raw.length) await this.ledger.unitEnvReports(this.id, (await this.life.session())!.id, raw);
+      },
       applyT3Defaults: async () => applyT3Defaults(this.ctx.storage, this.container, await this.ledger.unitModel(), (event, data) => this.note(event, data)),
       writeLinks: none,
       writeClues: none,
@@ -151,8 +171,12 @@ export class Box {
       failLink: none,
       dropLostTargets: none,
       runRepoJob: no,
-      runTick: no,
-      canStartRun: no,
+      runTick: async () => {
+        const r = await this.runs.tick();
+        if (r.started) this.life.startedRun = true;
+        return r.holding;
+      },
+      canStartRun: async () => (await this.runLedger.next()) !== null,
       failActiveRuns: none,
       syncSessions: () => this.syncSessions(),
       pruneWorktrees: none,
@@ -176,9 +200,9 @@ export class Box {
         await this.ctx.storage.put("lastError", msg("environment_conflict", { other }));
         return "env-conflict";
       },
-      closed: async (s, ranMs) => {
+      closed: async (s, ranMs, reason) => {
         try {
-          await this.ledger.unitClosed(this.id, s.id, ranMs);
+          await this.ledger.unitClosed(this.id, s.id, ranMs, reason);
           await this.ctx.storage.delete("unsettled");
         } catch (e) {
           console.error(`unit ${this.id} closed: ${message(e)}`);
@@ -191,7 +215,13 @@ export class Box {
     };
   }
 
-  start(a: UnitStart) {
+  /** 前の起動が止まり終えていなければ断る。ok を返すと、台帳は起きない台の枠を取り続ける（#50） */
+  async start(a: UnitStart): Promise<Result> {
+    const s = await this.life.session();
+    if (s && s.phase !== "stopped" && s.id !== a.session) {
+      await this.check();
+      return { ok: false, error: msg("container_stopping") };
+    }
     this.limits = a.limits;
     this.used = a.used;
     return this.life.start(a.apiOnly, a.session);
@@ -205,7 +235,16 @@ export class Box {
     const s: Session | undefined = await this.life.session();
     if (!s) return { phase: "none", session: null, unsettled: null };
     if (s.phase !== "stopped" && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
-    return { phase: s.phase, session: s.id, unsettled: (await this.ctx.storage.get<Unsettled>("unsettled")) ?? null };
+    const unsettled = await this.ctx.storage.get<Unsettled>("unsettled");
+    return { phase: s.phase, session: s.id, unsettled: unsettled ? { ...unsettled, reason: s.reason } : null };
+  }
+
+  async wake() {
+    if ((await this.life.session())?.phase === "running") await this.ctx.storage.setAlarm(Date.now());
+  }
+  /** 止めた台のコンテナを起こさないよう、動いているときだけ触る */
+  async stopThread(threadId: string) {
+    if ((await this.life.session())?.phase === "running" && (await this.container.running())) await this.container.stopThread(threadId);
   }
 
   /** 起動の途中の台には置かない。起動の終わりに rev を比べて置き直す（lib/lifecycle.ts の boot） */
@@ -272,5 +311,11 @@ export class UnitHost {
   }
   async apply(p: Payload): Promise<Applied> {
     return (await this.unit())?.apply(p) ?? { ok: true, applied: false };
+  }
+  async wake(): Promise<void> {
+    await (await this.unit())?.wake();
+  }
+  async stopThread(threadId: string): Promise<void> {
+    await (await this.unit())?.stopThread(threadId);
   }
 }

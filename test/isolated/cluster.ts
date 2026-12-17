@@ -1,0 +1,320 @@
+// 台帳（main）と run の台を、別々の Durable Object として動かす土台（#50）。保存先、alarm、コンテナ、T3 Code は1台ごとに分ける。
+// Durable Object の呼び出しは、引数と結果を写して渡し、例外は文だけを伝える。mock.module は同じプロセスの試験の全部に効くので、別のプロセスで流す
+import { mock, setSystemTime } from "bun:test";
+import { seal } from "../../lib/crypto";
+import type { Run } from "../../lib/runs";
+
+const SECRET = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+export const MIN = 60_000;
+
+// ---- 時計
+
+let now = 0;
+const setNow = (t: number) => setSystemTime((now = t));
+export const clock = () => now;
+
+// ---- Durable Object
+
+type Store = Map<string, unknown>;
+type Node = { name: string; store: Store; alarm: number | null; instance: Record<string, (...a: unknown[]) => Promise<unknown>>; busy: boolean };
+const nodes = new Map<string, Node>();
+export const pendingWork: Promise<unknown>[] = [];
+/** 名前の Durable Object に届かない呼び出し。`main.unitClosed` のように書く */
+export const cut = new Set<string>();
+export const rpc: string[] = [];
+let startsToCut = 0;
+/** 台を起こす次の呼び出しを、何回か届かなくする */
+export const cutStarts = (n: number) => void (startsToCut = n);
+let env: Record<string, unknown>;
+
+function storageOf(n: Node) {
+  const read = (k: string) => structuredClone(n.store.get(k));
+  return {
+    get: async (k: string | string[]) => (Array.isArray(k) ? new Map(k.filter((x) => n.store.has(x)).map((x) => [x, read(x)])) : read(k)),
+    put: async (k: string | Record<string, unknown>, v?: unknown) => {
+      for (const [key, value] of typeof k === "string" ? [[k, v] as const] : Object.entries(k)) n.store.set(key, structuredClone(value));
+    },
+    delete: async (k: string) => n.store.delete(k),
+    list: async ({ prefix }: { prefix: string }) => new Map([...n.store.keys()].filter((k) => k.startsWith(prefix)).map((k) => [k, read(k)])),
+    getAlarm: async () => n.alarm,
+    setAlarm: async (t: number) => void (n.alarm = t),
+    deleteAlarm: async () => void (n.alarm = null),
+  };
+}
+let Workspace: new (ctx: unknown, env: unknown) => Node["instance"];
+function nodeOf(name: string): Node {
+  let n = nodes.get(name);
+  if (!n) {
+    n = { name, store: new Map(), alarm: null, instance: {}, busy: false };
+    nodes.set(name, n);
+    n.instance = new Workspace({ storage: storageOf(n), id: { name }, waitUntil: (p: Promise<unknown>) => void pendingWork.push(p) }, env);
+  }
+  return n;
+}
+const stub = (name: string) =>
+  new Proxy({} as Record<string, (...a: unknown[]) => Promise<unknown>>, {
+    get: (_t, op: string) =>
+      op === "then"
+        ? undefined
+        : async (...args: unknown[]) => {
+            rpc.push(`${name}.${op}${op === "unitRun" ? `:${args[2]}` : ""}`);
+            if (cut.has(`${name}.${op}`) || (op === "unitStart" && startsToCut > 0 && startsToCut--)) throw new Error(`${name} is unreachable`);
+            const sent = structuredClone(args);
+            try {
+              return structuredClone(await nodeOf(name).instance[op](...sent));
+            } catch (e) {
+              throw new Error(e instanceof Error ? e.message : String(e));
+            }
+          },
+  });
+
+// ---- コンテナと T3 Code
+
+export type Thread = { threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number };
+type Home = { environment: string; threads: Record<string, Thread>; repos: string[] };
+export type Box = { id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[] };
+export const boxes = new Map<string, Box>();
+let ids = 0;
+const freshHome = (): Home => ({ environment: `env-${++ids}`, threads: {}, repos: [] });
+export function boxOf(id: string): Box {
+  let b = boxes.get(id);
+  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [] }));
+  return b;
+}
+/** コンテナが落ちる。保存していないホームは無くなる */
+export const crash = (id: string) => void (boxOf(id).up = false);
+/** 次のターンが終わった形にする。PR を出したことにするときは pr を渡す */
+export function endTurn(t: Thread, how: { status?: string; reply?: string; failure?: string } = {}) {
+  Object.assign(t, { status: "completed", reply: "", failure: "", updatedAt: now }, how);
+}
+
+const bytes = (s: string) => new TextEncoder().encode(s).buffer;
+async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): Promise<string> {
+  const line = argv.join(" ");
+  const said = /node \/opt\/agent-cloud\/(\S+) (\S+)/.exec(line);
+  const name = said ? `${said[1]} ${said[2]}` : /t3 thread (start|send)|start-t3|stop-t3|session issue|pgrep|mkdir|update-ca/.exec(line)?.[0] ?? "";
+  if (!b.up) {
+    Object.assign(b, { up: true, home: freshHome(), boots: b.boots + 1, runFiles: {}, tmp: new Map() });
+    b.log.push("boot");
+  }
+  b.log.push(name);
+  const failure = [...b.fail].find((f) => f === name || f.startsWith(`${name}: `));
+  if (failure) throw new Error(failure === name ? `${name} failed` : failure);
+  await b.during.get(name)?.();
+  if (name === "github.mjs open") {
+    const repo = argv.at(-1)!;
+    const cloned = !b.home.repos.includes(repo);
+    if (cloned) b.home.repos.push(repo);
+    return JSON.stringify({ path: `/home/node/work/${repo}`, cloned, added: cloned });
+  }
+  if (name === "t3 thread start") {
+    const [, , branch, title] = argv.slice(argv.indexOf("sh", argv.indexOf("-c")) + 1);
+    const threadId = `mcp:${++ids}`;
+    b.home.threads[threadId] = { threadId, title, branch, status: "running", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: now };
+    return JSON.stringify({ threadId, projectId: "p", runId: "run:1" });
+  }
+  if (name === "t3 thread send") {
+    const t = b.home.threads[argv.at(-2)!];
+    if (!t) throw new Error("t3 thread send (exit 1): thread not found");
+    t.sent.push(b.tmp.get(argv.at(-1)!) ?? "");
+    Object.assign(t, { status: "running", runCount: t.runCount + 1, updatedAt: now });
+    return "{}";
+  }
+  if (name === "pgrep") {
+    const t = b.home.threads[argv.at(-1)!];
+    if (t) Object.assign(t, { status: "failed", failure: "Claude Code process exited with code 143", killed: t.killed + 1, updatedAt: now });
+    return "1";
+  }
+  if (name === "state.mjs turns") {
+    const envNeed = line.includes("--env") ? b.envNeed.splice(0) : undefined;
+    return JSON.stringify({ active: Object.values(b.home.threads).filter((t) => t.status === "running").length, waiting: 0, completed: 0, failed: 0, envNeed, projectStarts: [] });
+  }
+  if (name === "state.mjs save") {
+    const body = JSON.stringify(b.home);
+    b.tmp.set("/tmp/agent-cloud/save.bin", body);
+    return JSON.stringify({ path: "/tmp/agent-cloud/save.bin", size: body.length, ms: 1, live: line.includes("--live") });
+  }
+  if (name === "state.mjs restore") {
+    b.home = JSON.parse(b.tmp.get("/tmp/agent-cloud/restore.bin")!);
+    return JSON.stringify({ ms: 1, size: 1 });
+  }
+  if (name === "state.mjs runfiles") {
+    Object.assign(b.runFiles, JSON.parse(b.tmp.get("/tmp/agent-cloud/runfiles.json")!));
+    return JSON.stringify({ written: 1 });
+  }
+  if (name === "repo-env.mjs take") return JSON.stringify(b.envNeed.splice(0));
+  if (name === "session issue") return `token-${b.id}`;
+  if (line.includes("YONABE_T3_DEFAULTS_SCRIPT")) return JSON.stringify({ written: false, current: "claude-opus-5-5", disabled: [] });
+  return "{}";
+}
+function tool(b: Box, name: string, args: Record<string, any>) {
+  const head = (t: Thread) => ({
+    threadId: t.threadId, projectId: "p", title: t.title, branch: t.branch, status: t.status, runCount: t.runCount, latestRunId: "run:1", itemCount: 1, pendingRequestCount: 0,
+    worktreePath: `/home/node/.t3/worktrees/app/${t.threadId}`, link: `http://localhost:3780/threads/${b.home.environment}/${t.threadId}`, updatedAt: new Date(t.updatedAt).toISOString(), createdAt: new Date(t.updatedAt).toISOString(),
+  });
+  if (name === "t3_thread_list") return { threads: Object.values(b.home.threads).filter((t) => !args.titleContains || t.title.includes(args.titleContains)).map(head), nextCursor: null };
+  if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }] };
+  const t = b.home.threads[args.threadId];
+  if (name !== "t3_thread_read" || !t) return null;
+  const items = [...(t.failure ? [{ type: "error", text: t.failure, runId: "run:1", position: 0 }] : []), { type: "assistant_message", text: t.reply, runId: "run:1", position: 1 }];
+  return { thread: head(t), items: args.view === "activity" ? items : [] };
+}
+async function port(b: Box, req: Request) {
+  if (!b.up) throw new Error("the container is not running");
+  const path = new URL(req.url).pathname;
+  if (path === "/.well-known/t3/environment") return Response.json({ environmentId: b.home.environment });
+  if (path === "/api/auth/session") return Response.json({ authenticated: true });
+  const m = (await req.json()) as { id: number; method: string; params: { name: string; arguments: Record<string, unknown> } };
+  const value = m.method === "tools/call" ? tool(b, m.params.name, m.params.arguments) : {};
+  return Response.json({ jsonrpc: "2.0", id: m.id, result: value ? { structuredContent: value } : { isError: true, content: [{ text: "thread not found" }] } });
+}
+async function getSandbox(id: string) {
+  const b = boxOf(id);
+  return {
+    running: async () => b.up,
+    destroy: async () => void (b.log.push("destroy"), (b.up = false)),
+    run: async (argv: string[], o: { env?: Record<string, string> }) => {
+      try {
+        return { exitCode: 0, stdout: bytes(await exec(b, argv, o.env)), stderr: new ArrayBuffer(0) };
+      } catch (e) {
+        return { exitCode: 1, stdout: new ArrayBuffer(0), stderr: bytes((e as Error).message) };
+      }
+    },
+    fetch: (_port: number, req: Request) => port(b, req),
+    files: {
+      writeFile: async (path: string, body: string | ReadableStream) => {
+        const text = typeof body === "string" ? body : await new Response(body).text();
+        const file = /^\/tmp\/agent-cloud\/runs\/(.+)$/.exec(path)?.[1];
+        if (file) b.runFiles[file] = text;
+        else b.tmp.set(path, text);
+      },
+      readFile: async (path: string) => new Response(b.tmp.get(path)),
+    },
+  };
+}
+
+// ---- R2、GitHub
+
+export const bucket = new Map<string, string>();
+export const github = { pulls: [] as { number: number; branch: string }[], comments: [] as { issue: number; body: string }[], closed: new Set<number>() };
+const pull = (p: { number: number; branch: string }) => ({
+  number: p.number, html_url: `https://github.com/octo/app/pull/${p.number}`, title: `PR ${p.number}`, body: "", state: "open", merged_at: null, head: { ref: p.branch, sha: "abc", repo: { full_name: "octo/app" } }, base: { ref: "main" },
+});
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  const at = (re: RegExp) => re.exec(url.pathname)?.[1];
+  const commented = req.method === "POST" && at(/^\/repos\/octo\/app\/issues\/(\d+)\/comments$/);
+  if (commented) {
+    github.comments.push({ issue: Number(commented), body: ((await req.json()) as { body: string }).body });
+    return Response.json({ id: 1 }, { status: 201 });
+  }
+  if (url.pathname === "/repos/octo/app") return Response.json({ full_name: "octo/app", private: true, default_branch: "main", archived: false });
+  const issue = at(/^\/repos\/octo\/app\/issues\/(\d+)$/);
+  if (issue) return Response.json({ number: Number(issue), title: `issue ${issue}`, body: "b", state: github.closed.has(Number(issue)) ? "closed" : "open", comments: 0, author_association: "OWNER", user: { login: "octo" } });
+  const one = github.pulls.find((p) => p.number === Number(at(/^\/repos\/octo\/app\/pulls\/(\d+)$/)));
+  if (one) return Response.json(pull(one));
+  if (url.pathname === "/repos/octo/app/pulls") return Response.json(github.pulls.filter((p) => url.searchParams.get("head") === `octo:${p.branch}`).map(pull));
+  return Response.json({ message: "Not Found" }, { status: 404 });
+}) as typeof fetch;
+export const logs: string[] = [];
+for (const level of ["log", "warn", "error"] as const) console[level] = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+
+(globalThis as { FixedLengthStream?: unknown }).FixedLengthStream ??= class extends TransformStream {
+  constructor(_n: number) {
+    super();
+  }
+};
+mock.module("cloudflare:workers", () => ({ DurableObject: class { constructor(readonly ctx: unknown, readonly env: unknown) {} } }));
+mock.module("void/durable", () => ({ defineDurableObject: (d: { class: typeof Workspace }) => ((Workspace = d.class), { get: stub }) }));
+mock.module("void/storage", () => ({
+  createStorage: () => ({
+    put: async (k: string, b: ReadableStream) => {
+      const t = await new Response(b).text();
+      bucket.set(k, t);
+      return { size: t.length };
+    },
+    get: async (k: string) => (bucket.has(k) ? { body: new Blob([bucket.get(k)!]).stream() } : null),
+    delete: async (k: string) => void bucket.delete(k),
+  }),
+}));
+mock.module("void/sandbox", () => ({ VoidPlatformSandbox: class {}, getSandbox }));
+await import("../../durable-objects/workspace");
+
+// ---- 試験から使う口
+
+/** 全部を空にして始める。vars は Worker の変数 */
+export async function reset(vars: Record<string, string> = {}) {
+  env = { AGENT_CLOUD_SECRET: SECRET, STORAGE: {}, ...vars };
+  for (const m of [nodes, boxes, bucket]) m.clear();
+  for (const s of [cut, github.closed]) s.clear();
+  startsToCut = 0;
+  for (const a of [rpc, logs, github.pulls, github.comments, pendingWork]) a.length = 0;
+  setNow(Date.UTC(2026, 11, 16, 3));
+  put("githubTokens", [{ owner: null, kind: "pat", user: { id: 1, login: "octo", name: null }, box: await seal("ghp_fake", SECRET, "github-token"), savedAt: 1 }]);
+  put("apiTokens", [{ id: "t_1", name: "check", repo: null, hash: "", createdAt: 1, lastUsedAt: null, allow: ["*"], text: true }]);
+}
+/** 設定を変えてデプロイし直す。保存と予約した alarm は残る */
+export function redeploy(vars: Record<string, string>) {
+  env = { ...env, ...vars };
+  for (const n of nodes.values()) n.instance = new Workspace({ storage: storageOf(n), id: { name: n.name }, waitUntil: (p: Promise<unknown>) => void pendingWork.push(p) }, env);
+}
+export const put = (key: string, v: unknown, node = "main") => void nodeOf(node).store.set(key, structuredClone(v));
+export const stored = <T>(key: string, node = "main") => structuredClone(nodes.get(node)?.store.get(key)) as T | undefined;
+export const alarmOf = (node: string) => nodes.get(node)?.alarm ?? null;
+export const phaseOf = (node: string) => stored<{ phase: string }>("session", node)?.phase ?? "none";
+
+/** waitUntil に渡した仕事を、増えなくなるまで待つ */
+export async function idle() {
+  while (pendingWork.length) await Promise.allSettled(pendingWork.splice(0));
+}
+let fired = 0;
+export async function countAlarms(f: () => Promise<void>) {
+  const before = fired;
+  await f();
+  return fired - before;
+}
+/** 予約の一番早い alarm を1つ動かす。予約が無ければ false */
+async function step(until: number): Promise<boolean> {
+  const due = [...nodes.values()].filter((n) => n.alarm !== null).sort((a, b) => a.alarm! - b.alarm!)[0];
+  if (!due || due.alarm! > until) return false;
+  setNow(Math.max(now, due.alarm!));
+  due.alarm = null;
+  fired++;
+  await due.instance.alarm();
+  await idle();
+  return true;
+}
+/** その時間だけ進め、届いた alarm を全部動かす。終わらない予約は投げる */
+export async function pass(ms: number) {
+  const end = now + ms;
+  await idle();
+  for (let i = 0; await step(end); i++) if (i > 5_000) throw new Error("alarms do not settle");
+  setNow(Math.max(now, end));
+}
+/** 条件を満たすまで、alarm を1つずつ動かす */
+export async function until(what: string, f: () => boolean, ms = 60 * MIN) {
+  const end = now + ms;
+  await idle();
+  while (!f()) if (!(await step(end))) throw new Error(`${what}: not reached. ${[...nodes.values()].map((n) => `${n.name}=${phaseOf(n.name)}@${n.alarm}`).join(" ")} ${JSON.stringify(stored("log")).slice(0, 1500)}`);
+}
+
+type Api = {
+  createRun(req: object, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
+  sendMessage(id: string, text: string | null, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
+  cancelRun(id: string, tokenId: string): Promise<{ ok: boolean; run?: Run }>;
+  start(apiOnly?: boolean): Promise<{ ok: boolean; error?: { code: string } }>;
+  stop(reason?: string): Promise<{ ok: boolean }>;
+  status(): Promise<{ phase: string; runContainers: number; usage: { usedMs: number } }>;
+  setRepoEnv(repo: string, name: string, value: string): Promise<{ ok: boolean; continued: number }>;
+  history(q: object): Promise<{ sessions: { threadId: string; container?: string; runId: string | null }[] }>;
+};
+export const api = stub("main") as unknown as Api;
+export const run = (id: string) => stored<Run>(`run:${id}`)!;
+let issue = 0;
+export async function post(n = ++issue): Promise<Run> {
+  const r = await api.createRun({ repo: "octo/app", issue: n, source: null, model: null }, "t_1", null);
+  if (r.status !== 202) throw new Error(JSON.stringify(r));
+  return r.run!;
+}
+export const threadOf = (r: Run) => boxOf(r.container ?? "main").home.threads[r.threadId!];

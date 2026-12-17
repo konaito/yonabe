@@ -40,7 +40,7 @@ export type Session = {
 // lib/container の MAIN_CONTAINER と同じ値。lib/container を読むと、client/ の型の確かめに Workers の型が混ざる
 const MAIN = "main";
 export const ownerOf = (s: Pick<Session, "container">) => s.container ?? MAIN;
-/** main のコンテナを呼ぶ所（worktree の片付け、run の続き、引き継ぎ、開く）が使ってよい行か */
+/** main のコンテナを呼ぶ所（worktree の片付け、引き継ぎ、開く）が使ってよい行か */
 export const inMain = (s: Pick<Session, "container">) => ownerOf(s) === MAIN;
 
 // ---- t3 の一覧から控えを作る
@@ -253,7 +253,7 @@ export function refuseOpen(s: Session): Msg | null {
 
 // ---- PR からセッションを探す
 
-/** run か控えの中から、その PR を出したスレッド。run の記録を先に見る。無ければ PR のブランチで控えを探す。見つからなければ null */
+/** run か控えの中から、その PR を出したスレッド。どの台のものでもよい。run の記録を先に見る。無ければ PR のブランチで控えを探す。見つからなければ null */
 export function findByPr(
   runs: { repo: string; prNumber?: number; threadId?: string; updatedAt: number }[],
   sessions: Session[],
@@ -264,7 +264,7 @@ export function findByPr(
   const same = (r: string | null) => r?.toLowerCase() === repo.toLowerCase();
   const run = runs.filter((r) => same(r.repo) && r.prNumber === pr && r.threadId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
   if (run?.threadId) return run.threadId;
-  const live = sessions.filter((s) => !s.gone && inMain(s) && same(s.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const live = sessions.filter((s) => !s.gone && same(s.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
   return live.find((s) => s.pr?.number === pr)?.threadId ?? (head ? live.find((s) => s.branch === head)?.threadId ?? null : null);
 }
 

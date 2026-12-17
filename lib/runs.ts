@@ -78,7 +78,15 @@ export type Run = {
   envResumed?: string;
   /** 続きの run でも PR を確かめる（元が issue の run の続き） */
   expectPr?: boolean;
+  /** この run を動かす台の id。無ければ main。同じ会話の続きは、同じ台で動かす（docs/10） */
+  container?: string;
 };
+
+// lib/container の MAIN_CONTAINER と同じ値。lib/container を読むと、client/ の型の確かめに Workers の型が混ざる
+const MAIN = "main";
+export const placeOf = (r: Pick<Run, "container">) => r.container ?? MAIN;
+/** 会話の台の id。会話を始めた run の id から作る。台の id に _ は使えない（lib/fleet.ts の isUnitId） */
+export const containerIdOf = (run: string) => `run-${run.replace(/^r_/, "")}`;
 
 export const STATES = ["queued", "starting", "running", "done", "failed", "cancelled"] as const satisfies readonly RunState[];
 export const ACTIVE: RunState[] = ["queued", "starting", "running"];
@@ -317,10 +325,10 @@ export function nextStep(run: Run, t: ThreadView, now: number, limits: Limits, p
 }
 
 /**
- * 次に始める run。active は古い順。待ちの間隔が過ぎた queued のうち一番古いもの。
+ * 次に始める run。active は全部の台の分で、古い順。待ちの間隔が過ぎた queued のうち、here に当たる一番古いもの。
  * 同じスレッドの続きは、そのスレッドで動いている run と、前に並んだ続きが終わるまで始めない
  */
-export function pickNext(active: Run[], now: number, parallel: number): Run | null {
+export function pickNext(active: Run[], now: number, parallel: number, here: (r: Run) => boolean = () => true): Run | null {
   const started = active.filter((r) => r.state !== "queued");
   if (started.length >= parallel) return null;
   const busy = new Set(started.flatMap((r) => (r.threadId ? [r.threadId] : [])));
@@ -330,7 +338,7 @@ export function pickNext(active: Run[], now: number, parallel: number): Run | nu
       if (busy.has(r.threadId)) continue;
       busy.add(r.threadId);
     }
-    if ((r.waitUntil ?? 0) > now) continue;
+    if ((r.waitUntil ?? 0) > now || !here(r)) continue;
     return r;
   }
   return null;
@@ -440,9 +448,12 @@ export function bearerOf(header: string | null): string | null {
   return m && TOKEN_RE.test(m[1]) ? m[1] : null;
 }
 
-/** API が返す run。トークンの id と冪等の鍵は返さない。error の code は文の名前で、以前の版の記録には無い（null） */
+/**
+ * API が返す run。トークンの id と冪等の鍵は返さない。error の code は文の名前で、以前の版の記録には無い（null）。
+ * 画面の中継が届くのは main だけなので、ほかの台のスレッドの URL は返さない（#4 の案の8で開けるようにする）
+ */
 export function publicRun(r: Run, origin: string | null, lang: Lang) {
   const { tokenId: _t, idempotencyKey: _k, sentRunCount: _s, startTries: _st, background: _b, waitUntil, error, questions, ...rest } = r;
   const shown = error && { ...error, message: render(error.message, lang), code: typeof error.message === "string" ? null : (error.message.code satisfies Code), ...(questions ? { questions } : {}) };
-  return { ...rest, ...(shown ? { error: shown } : {}), waitUntil: waitUntil ?? null, threadUrl: r.threadPath && origin ? `${origin}${r.threadPath}` : null };
+  return { ...rest, ...(shown ? { error: shown } : {}), waitUntil: waitUntil ?? null, threadUrl: r.threadPath && origin && placeOf(r) === MAIN ? `${origin}${r.threadPath}` : null };
 }

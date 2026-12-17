@@ -302,12 +302,12 @@ test("同じ会話を別の台が名乗っても、先に控えた台の行を�
   expect(sync(of("main", [t]), byId(moved[0]))).toEqual([]);
 });
 
-test("main のコンテナを呼ぶ所は、main の行だけを見る。worktree の片付け、PR から続きのスレッドを探す所", () => {
+test("worktree の片付けは main の行だけを見る。PR から続きのスレッドを探す所は、どの台の行も見る（#50）", () => {
   const merged = session({ pr: { number: 34, url: "u", state: "merged" } });
   expect(prunable(merged, new Set())).toBe(true);
   expect(prunable({ ...merged, container: "b" }, new Set())).toBe(false);
-  expect(findByPr([], [session({ threadId: "in-b", container: "b" })], "octo/app", 34, null)).toBeNull();
-  expect(findByPr([], [session({ threadId: "in-b", container: "b", pr: null })], "octo/app", 34, "yonabe/issue-12-abc123")).toBeNull();
+  expect(findByPr([], [session({ threadId: "in-b", container: "b" })], "octo/app", 34, null)).toBe("in-b");
+  expect(findByPr([], [session({ threadId: "in-b", container: "b", pr: null })], "octo/app", 34, "yonabe/issue-12-abc123")).toBe("in-b");
   expect(findByPr([], [session({ threadId: "old" })], "octo/app", 34, null)).toBe("old");
 });
 

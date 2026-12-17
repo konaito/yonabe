@@ -7,7 +7,7 @@ export type Limits = {
   idleMs: number;
   /** API の run が起こしたコンテナで、run が全部終わり、ターンも無いときに止めるまで */
   apiIdleMs: number;
-  /** 同時に動かす run の数 */
+  /** 同時に動かす run の数。全部の台を合わせて数える */
   parallelRuns: number;
   /** run 1件の時間の上限 */
   runMs: number;
@@ -36,7 +36,7 @@ export type Overrides = Partial<LimitValues>;
  *   - monthlyHours 744: 31日 × 24時間。1台が1か月動き続けても届かない値で、これより上は歯止めにならない
  *   - sessionHours 24: 1日。放っておかれたまま日をまたいで動き続けないようにする
  *   - idleMinutes 240、apiIdleMinutes 60: ターンの無いコンテナが動き続ける時間を数時間に抑える。下は alarm の間隔の1分
- *   - parallelRuns 4: 設定ファイルと同じ。1台のコンテナで同時に動かす数
+ *   - parallelRuns 4: 設定ファイルと同じ。全部のコンテナを合わせて、同時に動かす数
  *   - runMinutes 360: 既定の sessionHours（6時間）と同じ。下の5分は repo を開くのにかかる時間
  */
 export const LIMIT_RANGE: Record<LimitKey, { min: number; max: number; integer: boolean }> = {
@@ -90,6 +90,12 @@ export function readLimits(env: Record<string, unknown>, o?: Overrides): Limits 
 
 /** 同時に動かすコンテナの数。設定ファイル（limits.containers）にだけ置き、画面からは変えない */
 export const containerLimit = (env: Record<string, unknown>) => Math.max(1, Math.floor(num(env.MAX_CONTAINERS, 1)));
+
+/**
+ * 同時に動かす、run の台の数。1台は、いつも入口の main のために空けておく。run が枠を使い切ると、人が画面を開けないため（docs/10）。
+ * 0 なら、新しい run は今までどおり main で動かす。main で始める道は移行の間だけのもので、#4 の案の10で消す
+ */
+export const runContainerLimit = (env: Record<string, unknown>) => containerLimit(env) - 1;
 
 /**
  * 画面から届いた値を確かめる。範囲の外は直さずに断る。null は「設定ファイルの値を使う」。

@@ -19,7 +19,7 @@ export type UnitEntry = {
 export type Units = Record<string, UnitEntry>;
 /** T3 Code の environmentId からコンテナの id へ。止まった台の会話を開いたときに起こす台を探すので、台を止めても残す */
 export type Environments = Record<string, string>;
-export type UnitState = { phase: Session["phase"] | "none"; session: string | null; unsettled: { session: string; ranMs: number } | null };
+export type UnitState = { phase: Session["phase"] | "none"; session: string | null; unsettled: { session: string; ranMs: number; reason?: StopReason } | null };
 
 export const STALE_MS = 3 * 60_000;
 const TICK_MS = 60_000;
@@ -85,6 +85,8 @@ export type FleetDeps = {
   max: number;
   unit(id: string): UnitApi;
   note(event: string, data: Record<string, unknown>): Promise<void>;
+  /** 台の起動が1つ終わった。枠を外す前に呼ぶので、この中では同じ台が起き直さない */
+  stopped(id: string, reason: StopReason): Promise<void>;
   waitUntil(p: Promise<unknown>): void;
 };
 
@@ -121,18 +123,18 @@ export class Fleet {
     return { ...admit({ id, now, usage, main, units, limits, max: this.d.max }), now, usage, main, units, limits };
   }
 
-  async start(id: string): Promise<Result> {
+  async start(id: string, apiOnly = false): Promise<Result> {
     if (!isUnitId(id)) return { ok: false, error: msg("container_id_invalid") };
     await this.check(await this.units(), Date.now());
     const r = await this.serial(async () => {
       const a = await this.admission(id);
       if (!a.ok || a.running) return a;
-      const start: UnitStart = { id, session: crypto.randomUUID(), apiOnly: false, limits: a.limits, used: usedBy({ ...a, except: id }) };
+      const start: UnitStart = { id, session: crypto.randomUUID(), apiOnly, limits: a.limits, used: usedBy({ ...a, except: id }) };
       await this.putUnits({ ...a.units, [id]: { session: start.session, startedAt: a.now, seenAt: a.now } });
       return { ok: true as const, start };
     });
     if (!r.ok) return { ok: false, error: r.error };
-    if (!("start" in r)) return { ok: true };
+    if (!("start" in r)) return this.alreadyUp(id);
     try {
       const started = await this.d.unit(id).unitStart(r.start);
       if (!started.ok) await this.serial(() => this.release(id, r.start.session));
@@ -141,6 +143,16 @@ export class Fleet {
       return started;
     } catch (e) {
       await this.d.note("unit-start-failed", { container: id, error: message(e) });
+      return { ok: false, error: msg("container_unreachable") };
+    }
+  }
+
+  /** 台帳が数えている台。止めている途中なら、起きないので断る。止まり終えた知らせ（closed）の後なら起きる */
+  private async alreadyUp(id: string): Promise<Result> {
+    try {
+      return (await this.d.unit(id).unitCheck()).phase === "stopping" ? { ok: false, error: msg("container_stopping") } : { ok: true };
+    } catch (e) {
+      await this.d.note("unit-check-failed", { container: id, error: message(e) });
       return { ok: false, error: msg("container_unreachable") };
     }
   }
@@ -159,6 +171,14 @@ export class Fleet {
     return u !== undefined && this.serial(() => this.patch(id, u.session, { stop: reason }));
   }
 
+  /** 続きの run が並んだことを、動いている台に知らせる。届かなくても、台の次の見回りが拾う */
+  async wake(id: string): Promise<void> {
+    await this.d.unit(id).unitWake().catch((e) => this.d.note("unit-wake-failed", { container: id, error: message(e) }));
+  }
+  async stopThread(id: string, threadId: string): Promise<void> {
+    if (id in (await this.units())) await this.d.unit(id).unitStopThread(threadId);
+  }
+
   /** 保存していない作業が消えるので、台帳からはコンテナを消さない。台の alarm が無ければ台が予約し直す */
   check(units: Units, now: number): Promise<void> {
     const ids = staleUnits(units, now);
@@ -173,6 +193,8 @@ export class Fleet {
           await this.d.note("unit-check-failed", { container: id, error: message(e) });
           continue;
         }
+        const seen = (await this.units())[id];
+        if (seen && state.phase === "stopped" && state.session === seen.session) await this.d.stopped(id, state.unsettled?.reason ?? "lost");
         await this.serial(async () => {
           const cur = await this.units();
           const u = cur[id];
@@ -248,8 +270,9 @@ export class Fleet {
     await this.known(id, session);
     return this.environment(id, environment);
   }
-  closed(id: string, session: string, ranMs: number): Promise<void> {
-    return this.serial(async () => {
+  async closed(id: string, session: string, ranMs: number, reason: StopReason = "lost"): Promise<void> {
+    if ((await this.units())[id]?.session === session) await this.d.stopped(id, reason);
+    await this.serial(async () => {
       await this.settle(await this.units(), id, session, ranMs);
     });
   }

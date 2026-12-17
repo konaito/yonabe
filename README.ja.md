@@ -219,6 +219,8 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 
 止まっているコンテナは起動します。APIだけで起動したコンテナは、runが終わって3分で止まります。1件は30分までで、送るターンは3回までです。最初の依頼、Claudeが質問したときの答え1回、PRが出ないときの催促1回です。runが失敗したときは、Yonabeがissueに失敗の種類を1回書きます。人が止めたものと中止したものには書きません。同時に動くのは2件で、残りは20件まで順番を待ちます。
 
+runは、ふだんは画面の会話と同じコンテナで動きます。`limits.containers`を2以上にすると、runは会話ごとに専用のコンテナで動きます。1台は画面のために空けておくので、同時に動くrunのコンテナは`limits.containers`より1つ少ない数までです。空きが無ければ、空くまで待ちます。専用のコンテナのセッションは、まだT3 Codeの画面で開けません。続きはAPIで頼めます。費用は動いている台数だけかかります。
+
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
 | `access.runsAud` | なし | `/api/runs`のAccessアプリのAUD。無ければ、ログインできる人だけが`/api/runs`に届きます |
@@ -315,7 +317,7 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 | `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
-| `limits.containers` | `1` | 同時に動かすコンテナの数。画面からは変えません |
+| `limits.containers` | `1` | 同時に動かすコンテナの数。2以上にすると、APIのrunが専用のコンテナで動きます。画面からは変えません |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |
@@ -410,7 +412,7 @@ Workers Paidのプラン、Zero Trustのチーム、One-time PINのログイン�
 
 ## 制限
 
-- 1つの導入につき、コンテナは1台、作業場所は1つです
+- 1つの導入につき、画面で使うコンテナは1台、作業場所は1つです
 - 保存するのは`~/work`、T3 Codeのデータとworktree、`~/.claude`、`~/.codex`（Codexのバイナリ、一時ファイル、ログと、起動のたびにChatGPTのアカウントから取り直すpluginを除く）、`~/.gitconfig`だけです。ほかの場所に入れた道具は、止めると消えます
 - コンテナの中の会話と端末では、rootの権限が要る操作はできません。`apt-get install`と、T3 Codeの設定の「Update」でClaude Codeの版を上げる操作は使えません。`npm install -g`は使えます
 - Codexのログインは、使ううちに更新されます。古い退避から戻したときなどに切れることがあります。そのときは入り直してください（[docs/09](docs/09-codex-agy.md)）

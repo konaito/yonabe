@@ -242,6 +242,7 @@ const ERRORS = {
   unknown_reason: ["Unknown reason", "理由は分かりません"],
   run_timeout: ["Stopped at the limit for one run ({minutes} minutes)", "1件の上限（{minutes}分）に届いたので止めました"],
   run_timeout_unreadable: ["Reached the time limit for one run while its thread could not be read: {reason}", "スレッドを読めないまま1件の上限の時間に届きました: {reason}"],
+  run_queue_timeout: ["Could not start within {hours} hours, because the containers were in use", "コンテナが空かず、{hours}時間以内に始められませんでした"],
   run_needs_input: ["Stopped because it kept waiting for an answer. Open the thread to continue", "人の答えを待つ状態が続いたので止めました。スレッドを開けば続きを頼めます"],
   run_needs_env: [
     "Stopped because these repository environment variables are not set: {names}. Save them on the Yonabe page and the run continues in the same thread",
@@ -530,6 +531,7 @@ const SCRIPT = {
   dot: [" · ", "・"],
   failed: ["Failed ({status})", "失敗しました（{status}）"],
   status_failed: ["Could not read the state. If you have been signed out, reload this page", "状態を読めませんでした。ログインが切れていれば、このページを読み込み直してください"],
+  run_containers: ["Containers working on API runs: {count}", "API の run で動いているコンテナ: {count}台"],
   starting_for: ["{sec}s elapsed", "{sec}秒経ちました"],
   turn_active: ["A turn is running", "ターンが動いています"],
   stops_at: ["Stops at {time} unless a turn starts", "{time} までにターンが始まらなければ止まります"],
