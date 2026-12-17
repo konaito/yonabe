@@ -461,15 +461,16 @@ export class Lifecycle {
     await this.kv.put("usage", { month: monthOf(now), ms: usedMs(await this.kv.get<Usage>("usage"), now) + ranMs } satisfies Usage);
     await this.kv.delete("destroyTries");
     await this.patch({ phase: "stopped", reason, turnActive: false, tries: 0 });
+    // 下の台帳や GitHub への呼び出しの間に、もう一度起こされることがある。その起動の予約を消したり遅らせたりしないよう、先に済ませる（#48）。
+    // 見回りを1回だけ予約する（alarm() の最後の枝。そこでは次を予約しない）
+    if (!this.unit || this.unit.strayCheck) await this.kv.setAlarm(now + 2 * TICK_MS);
+    // 止めている途中に届いた stop() が予約した分も消す。前の版のコードは、どの名前の Durable Object の alarm でも main のコンテナを扱う（docs/10）
+    else await this.kv.deleteAlarm();
     await this.unit?.closed(s, ranMs);
     const job = await this.kv.get<RepoJob>("repoJob");
     if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
     await this.ledger.failActiveRuns(reason);
     for (const l of await this.ledger.activeLinks()) await this.ledger.failLink(l.id, msg("link_stopped"));
     await this.note("stopped", { reason, ranMs });
-    // 見回りを1回だけ予約する（alarm() の最後の枝。そこでは次を予約しない）
-    if (!this.unit || this.unit.strayCheck) await this.kv.setAlarm(now + 2 * TICK_MS);
-    // 止めている途中に届いた stop() が予約した分も消す。前の版のコードは、どの名前の Durable Object の alarm でも main のコンテナを扱う（docs/10）
-    else await this.kv.deleteAlarm();
   }
 }

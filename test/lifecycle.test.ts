@@ -68,6 +68,7 @@ const ledger = new Proxy({} as LifecycleArgs[3], {
   get: (_t, name: string) => async (arg: unknown) => {
     calls.push(`ledger.${name}`);
     if (name === "failActiveRuns") runsFailed.push(arg);
+    await hook(`ledger.${name}`);
     if (name === "limits") return readLimits({});
     if (name === "activeLinks") return [];
     if (name === "linkTick" || name === "runTick" || name === "runRepoJob" || name === "canStartRun") return false;
@@ -229,6 +230,22 @@ test("起動に失敗して消している途中に人が止めても、戻し�
     await alarm();
     expect([(await life.session())?.phase, (await life.session())?.reason, up]).toEqual(["stopped", "boot-failed", false]);
     expect(calls).not.toContain("save");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("止めた後の片付けの間に main を起こし直しても、起動を2分待たせない（#48）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    await life.stop();
+    during["ledger.failActiveRuns"] = async () => expect(await life.start()).toEqual({ ok: true });
+    await alarm();
+    expect((await life.session())?.phase).toBe("starting");
+    const before = now;
+    await alarm();
+    expect([(await life.session())?.phase, now]).toEqual(["running", before]);
   } finally {
     Date.now = realNow;
   }

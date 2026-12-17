@@ -112,6 +112,7 @@ const hosts = new Map<string, { kv: Kv; host: InstanceType<typeof UnitHost> }>()
 let unreachable: Set<string>;
 let refused: Set<string>;
 let beforeStart: (() => Promise<unknown>) | undefined;
+let afterClosed: (() => Promise<unknown>) | undefined;
 let history: Map<string, HistorySession>;
 
 function ledgerApi(): LedgerApi {
@@ -130,7 +131,11 @@ function ledgerApi(): LedgerApi {
       }),
     unitBeat: (id, s) => up(() => fleet.beat(id, s)),
     unitReady: (id, s, e) => up(() => fleet.ready(id, s, e)),
-    unitClosed: (id, s, ms) => up(() => fleet.closed(id, s, ms)),
+    unitClosed: (id, s, ms) =>
+      up(async () => {
+        await fleet.closed(id, s, ms);
+        await afterClosed?.();
+      }),
     unitNote: (id, event, data) => up(async () => void notes.push({ event, container: id, ...data })),
     unitModel: () => up(async () => "claude-opus-5-5"),
     unitSessions: (id, s, batch) =>
@@ -192,6 +197,7 @@ beforeEach(() => {
   refused = new Set();
   history = new Map();
   beforeStart = undefined;
+  afterClosed = undefined;
   notes = [];
   ledgerDown = false;
   max = 1;
@@ -658,6 +664,27 @@ test("start が台に届く前に止めても、台は動き続けない（#48�
     await settleUnit("a");
     expect([await phase("a"), (await session("a"))?.reason, boxes()]).toEqual(["stopped", "user", undefined]);
     expect(fakes.get("a")!.calls).not.toContain("boot");
+  } finally {
+    restore();
+  }
+});
+
+test("止まった知らせを受けた台帳が同じ台をすぐ起こしても、起動の予約が消えない（#48）", async () => {
+  try {
+    await bootUnit("a");
+    const first = (await session("a"))!.id;
+    let again: unknown;
+    afterClosed = async () => {
+      afterClosed = undefined;
+      again = await fleet.start("a");
+    };
+    expect(await fleet.stop("a", "user")).toBe(true);
+    await alarm("a");
+    expect(again).toEqual({ ok: true });
+    expect((await session("a"))!.id).not.toBe(first);
+    expect([await phase("a"), unitKv("a").peek()]).toEqual(["starting", now]);
+    await alarm("a");
+    expect([await phase("a"), fakes.get("a")!.up]).toEqual(["running", true]);
   } finally {
     restore();
   }
