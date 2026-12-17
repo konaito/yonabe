@@ -117,7 +117,10 @@ for (const main of [false, true])
     await pass(10 * MIN);
     expect([state(b.id), units()]).toEqual(["queued", [a.container!]]);
     await finish(a.id);
+    await until("a stopped", () => phaseOf(`container:${a.container}`) === "stopped");
+    const freed = clock();
     await running(b.id);
+    expect(clock() - freed).toBeLessThanOrEqual(MIN);
     expect(units()).toEqual([b.container!]);
     await finish(b.id);
     expect([state(a.id), state(b.id)]).toEqual(["done", "done"]);
@@ -236,6 +239,14 @@ test("足りない環境変数で終わった run は、値がそろうと同じ
   expect(next.container).toBe(a.container!);
   await running(next.id);
   expect(threadOf(next).sent[0]).toContain("API_KEY");
+});
+
+test("ターンの途中で知らせた足りない環境変数は、台の1分ごとの見回りが台帳へ送る", async () => {
+  const a = await post();
+  await running(a.id);
+  boxOf(a.container!).envNeed.push({ repo: "octo/app", names: ["API_KEY"], thread: run(a.id).threadId });
+  await pass(2 * MIN);
+  expect([state(a.id), run(a.id).envNeeded]).toEqual(["running", ["API_KEY"]]);
 });
 
 test("質問への答え、催促、やり直しを台が送る。間隔を待つ間も台は止まらない", async () => {
