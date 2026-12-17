@@ -34,7 +34,7 @@
 
 ### 流れ
 
-1. 画面の「Notion をつなぐ」を押すか、名前とURLを入れ、トークンを空にして「つなぐ」を押す。「Gmail をつなぐ」は、先にIDとsecretの欄を出す（下の「IDとsecretを貼るサービス」）
+1. 画面の「Notion をつなぐ」を押すか、名前とURLを入れ、トークンを空にして「つなぐ」を押す。「Gmail をつなぐ」は、先に名前、ID、secretの欄を出す（下の「IDとsecretを貼るサービス」）
 2. DOが、サーバの文書からログインの先を探し、Yonabeを登録するか貼ったクライアントを使い、同意の画面のURLを作る（`lib/mcp-oauth.ts`）
 3. ブラウザがサービスの画面に移り、本人が許可する
 4. サービスが`https://<自分のホスト>/yonabe/oauth/callback`に戻す。この道はAccessのログインの内側にある
@@ -118,7 +118,18 @@ Google Workspaceのように登録の口（`registration_endpoint`）が無い�
 - つなぎ直すときは、前に貼ったクライアントを使う。戻り先のURLが変わっても使い続ける。Yonabeは登録し直せないので、新しいURLはサービスの側で足してもらう
 - 交換で`invalid_client`が返ると、IDかsecretが違うと画面に出す。更新で`invalid_client`が返ると、保存したクライアントを捨てる。次に「つなぎ直す」を押すと欄が出るので、作り直したクライアントを貼る
 - 登録のURLが`lib/mcp-servers.ts`の`PRESETS`にあれば、そこに書いたscopeを求める。無ければ、今までどおり`401`の応答か保護リソースの文書の値を使う
-- 認可サーバごとに同意のURLへ足す値は、`lib/mcp-oauth.ts`の`AUTHORIZE_EXTRA`に置く。いまはGoogleの`access_type=offline`と`prompt=consent`だけである
+- 認可サーバごとに同意のURLへ足す値は、`lib/mcp-oauth.ts`の`AUTHORIZE_EXTRA`に置く。いまはGoogleの`access_type=offline`と`prompt=consent select_account`だけである
+
+### Gmailの複数のアカウント
+
+登録は名前ごとなので、同じURLのサーバを、別の名前でいくつも持てる。トークン、クライアント、許す道具、更新、取り消しは、名前ごとに分かれる（`test/mcp-sign-in.test.ts`）。
+
+- Gmailのボタンは、Gmailをつないだ後も「別の Gmail のアカウントをつなぐ」として残る。Notionのボタンは、つなぐと消える。押すとすぐにログインへ進み、名前を決める欄が無いためである
+- 名前は、Claude Codeの道具の名前（`mcp__<名前>__search_threads`）に入る。どのアカウントの道具かは、この名前でしか分からない。道具の説明はどのアカウントでも同じで、YonabeはGmailのアドレスを読まない
+- 1つ目の名前の欄には`gmail`を入れておく。2つ目からは`gmail-`を入れておき、`gmail-work`のように続きを打ってもらう。`-`で終わる名前は登録できないので、続きが無いまま送られることはない
+- いまある名前は、画面が送る前に止める。同じ名前で登録すると、前のログインが置き換わるためである。止めるのはこの欄だけで、下の欄とAPIでは、同じ名前での登録は入れ直しとして通る
+- Personal modeのクライアントでログインできるのは、作ったアカウントだけである。クライアントはアカウントごとに作る
+- Googleの同意のURLには、アカウントを選ぶ画面を出す`select_account`をいつも付ける。ブラウザに複数のアカウントがログインしていると、1つ目をつなぐときにも要るためである
 
 ### Gmailについて調べたこと
 
@@ -134,7 +145,8 @@ Google Workspaceのように登録の口（`registration_endpoint`）が無い�
 | トークン無しの応答 | `initialize`は200で答える。偽のトークンでは、`tools/list`と`tools/call`が401になり、`error="invalid_token"`が付く | つないだ後に道具の一覧を読むことで、トークンを確かめられる |
 | scope | 保護リソースの文書は、送信と削除を含む20個を挙げる。読むだけの7個の道具（`search_threads`、`get_thread`、`get_message`、`list_labels`、`list_drafts`、`get_draft`、`list_filters`）は、どれも`gmail.readonly`で足りる（道具ごとの文書） | `gmail.readonly`だけを求める |
 | 読むだけの印 | 25個のうち、上の7個に`readOnlyHint: true`が付いている | はじめに許すのは7個 |
-| refresh token | Web applicationのクライアントは、`access_type=offline`のときだけrefresh tokenを返す。前に許したクライアントでは、`prompt=consent`が無いと返さないことがある。1つのクライアントで100個を超えると、古いものから使えなくなる。6か月使わないか、パスワードを変えると切れる（[OAuthの文書](https://developers.google.com/identity/protocols/oauth2/web-server)） | 同意のURLに2つとも付ける |
+| refresh token | Web applicationのクライアントは、`access_type=offline`のときだけrefresh tokenを返す。前に許したクライアントでは、`prompt`に`consent`が無いと返さないことがある。1つのクライアントで100個を超えると、古いものから使えなくなる。6か月使わないか、パスワードを変えると切れる（[OAuthの文書](https://developers.google.com/identity/protocols/oauth2/web-server)） | 同意のURLに2つとも付ける |
+| アカウントを選ぶ画面 | `prompt`は空白で区切る一覧で、`select_account`はアカウントを選ぶ画面を出す。ほかの値と組めないのは`none`だけである。`consent`と並べた例は、文書に無い（[OAuthの文書](https://developers.google.com/identity/protocols/oauth2/web-server)） | `consent select_account`を付ける |
 | 更新 | 更新の応答に新しいrefresh tokenが入るかは、文書で確かめていない | 入っていればそれを使い、無ければ前のrefresh tokenを使い続ける。SDKの`refreshAuthorization`が、応答に無いときは前の値を残す |
 | 取り消し | `POST`で`token`を送る | RFC 7009の形で送る。`token_type_hint`とクライアントの認証も付く |
 
@@ -243,8 +255,10 @@ viteとDocker、偽の認可サーバ兼MCPのサーバ（`scripts/fake-oauth.ts
 | 貼ったsecretとトークンを探す（rootで全部のファイルと全プロセスの環境変数と引数、APIの応答とページ、viteのログ） | 0件 |
 | つなぎ直す | IDとsecretを聞かずにサービスの画面に移った。戻った後も呼べ、クライアントは増えなかった |
 | 消す | サービスの側のログインも取り消された |
+| `gmail`の名前で偽物につないだ後に、Gmailのボタンを押す | ボタンは残り、名前の欄に`gmail-`が入った。`gmail-`と`gmail`では送れず、`gmail-work`は送れる名前だった。どこへも送らなかった |
+| `gmail`と`gmail-work`を、別のクライアントで偽物に並べてつなぐ | 1つ目のログインは残り、コンテナの中から、どちらの道具もcurlで呼べた。片方を消しても、もう片方は呼べた |
 
-Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type=offline`と`prompt=consent`）は、発行者を`https://accounts.google.com`にした偽物で、`test/mcp-sign-in.test.ts`で見た。手元の名前の偽物では、Yonabeはこの2つを付けない。
+Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type=offline`と`prompt=consent select_account`）は、発行者を`https://accounts.google.com`にした偽物で、`test/mcp-sign-in.test.ts`で見た。手元の名前の偽物では、Yonabeはこの2つを付けない。
 
 ### 本番
 
@@ -284,6 +298,8 @@ Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type
 - NotionにつないだClaude Codeが、中継を通して道具を呼べること
 - Notion以外のサービスで、同じ形のままログインできるか
 - 本物のGmailでのログイン、道具の呼び出し、更新、取り消し。偽の認可サーバでは通った
+- `prompt=consent select_account`で、本物のGoogleがアカウントを選ぶ画面を出し、refresh tokenも返すか
+- 2つ以上の本物のGmailのアカウントを並べて使うこと。Claude Codeが、名前からアカウントを選び分けられるか
 - Googleが、同意とトークンの要求に付けた`resource`を受けるか。文書には書いていない
 - Googleの戻りに、実際に`iss`が付くか。メタデータは付けると書いている。付かなければ`mcp_oauth_issuer_mismatch`で止まる
 - Googleの取り消しの口が、`token_type_hint`とクライアントの認証を付けた要求を受けるか

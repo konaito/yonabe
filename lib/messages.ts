@@ -338,6 +338,10 @@ const HTML = {
   ],
   mcp_google_open: ["In the Google Cloud console, open", "Google Cloud のコンソールで、次の画面を開く:"],
   mcp_google_link: ["Personal mode setup", "Personal mode の設定"],
+  mcp_google_account: [
+    "Check that the console is signed in to the Google account whose Gmail you want to connect.",
+    "コンソールにログインしているアカウントが、つなぎたい Gmail のアカウントであることを確かめる。",
+  ],
   mcp_google_project: ["Select a project, or create one.", "プロジェクトを選ぶか、作る。"],
   mcp_google_redirect: [
     "Keep Web application as the application type. Under Authorized redirect URIs, press + Add URI and paste the redirect URI below.",
@@ -347,8 +351,13 @@ const HTML = {
   mcp_google_continue: ["Agree to the Google API Services User Data Policy and press Continue.", "Google API Services User Data Policy に同意し、Continue を押す。"],
   mcp_google_paste: ["Copy the Client ID and the Client Secret that appear, and paste them below.", "出てきた Client ID と Client Secret を、下に貼る。"],
   mcp_google_note: [
-    "In Personal mode, only the Google account that created the client can sign in. The names above are from Google's English documentation.",
-    "Personal mode では、クライアントを作った Google のアカウントだけがログインできます。上の画面の名前は、Google の英語の文書のものです。",
+    "In Personal mode, only the Google account that created the client can sign in. To connect several accounts, create a client in each account. The names above are from Google's English documentation.",
+    "Personal mode では、クライアントを作った Google のアカウントだけがログインできます。複数のアカウントをつなぐときは、クライアントをアカウントごとに作ってください。上の画面の名前は、Google の英語の文書のものです。",
+  ],
+  mcp_client_name: ["Name", "名前"],
+  mcp_client_name_note: [
+    "Claude Code sees this name in the names of the tools. To connect several accounts, use a name that tells you which account it is, such as gmail-work. To change the name later, delete the server and connect again.",
+    "この名前は、Claude Code が使う道具の名前に入ります。複数のアカウントをつなぐときは、どのアカウントか分かる名前にしてください（例: gmail-work）。後で名前を変えるには、消してつなぎ直します。",
   ],
   mcp_client_redirect: ["Redirect URI", "戻り先の URL"],
   mcp_copy: ["Copy", "コピー"],
@@ -498,6 +507,12 @@ const SCRIPT = {
   mcp_add: ["Add", "足す"],
   mcp_connect: ["Connect", "つなぐ"],
   mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
+  mcp_connect_another: ["Connect another {name} account", "別の {name} のアカウントをつなぐ"],
+  mcp_name_taken: ["{name} is already connected. Enter another name", "{name} は、もうつないであります。別の名前を入れてください"],
+  mcp_name_unfinished: [
+    "Use lowercase letters, digits and hyphens, and end with a letter or a digit, such as gmail-work",
+    "英小文字、数字、ハイフンを使い、英小文字か数字で終わる名前にしてください（例: gmail-work）",
+  ],
   mcp_connecting: ["Opening the sign-in page of the service", "サービスのログインの画面を開いています"],
   mcp_client_scope: ["Yonabe asks the service only for the permission {scope}.", "Yonabe がサービスに求める権限は {scope} だけです。"],
   mcp_copied: ["Copied the redirect URI", "戻り先の URL をコピーしました"],

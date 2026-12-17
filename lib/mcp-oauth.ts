@@ -49,9 +49,9 @@ const MIN_RENEW_MS = 30_000;
 const NO_BODY = new Set([204, 205, 304]);
 /**
  * 認可サーバごとに、同意の URL に足す値。Google は access_type=offline のときだけ refresh token を返し、
- * 2回目からの許可でも返させるには prompt=consent も要る（developers.google.com/identity/protocols/oauth2/web-server）
+ * 2回目からの許可でも返させるには prompt に consent も要る。select_account は、アカウントを選ぶ画面を出す（developers.google.com/identity/protocols/oauth2/web-server）
  */
-const AUTHORIZE_EXTRA: Record<string, Record<string, string>> = { "https://accounts.google.com": { access_type: "offline", prompt: "consent" } };
+const AUTHORIZE_EXTRA: Record<string, Record<string, string>> = { "https://accounts.google.com": { access_type: "offline", prompt: "consent select_account" } };
 /** 同じ要求を送り直しても通らないもの（RFC 6749 の 5.2、RFC 8707 の 2） */
 const FINAL = new Set(["invalid_grant", "invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_request", "invalid_scope", "invalid_target", "access_denied"]);
 
