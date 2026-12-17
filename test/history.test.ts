@@ -1,7 +1,7 @@
 // 履歴の決まり。一覧の控え、絞り込みと検索、PR からセッションを探す、続きの依頼の文、順番、worktree の片付け
 import { expect, test } from "bun:test";
 import type { Feedback } from "../lib/github";
-import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, matches, parseText, prPreamble, prunable, sessionOf, stateOf, textPrompt, type Session } from "../lib/history";
+import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, listThreads, matches, parseText, prPreamble, prunable, readThreads, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
 import { classifyFailure, nextStep, pickNext, type Run, type ThreadView } from "../lib/runs";
 import { readLimits } from "../lib/limits";
 
@@ -218,4 +218,53 @@ test("worktree を片付けるのは、PR が終わり、動いておらず、t3
   expect(prunable({ ...merged, gone: true }, new Set())).toBe(false);
   expect(prunable({ ...merged, worktreePath: "/home/node/work/octo/app" }, new Set())).toBe(false);
   expect(prunable({ ...merged, worktreePath: null }, new Set())).toBe(false);
+});
+
+// ---- 見回り
+
+const iso = (t: number) => new Date(t).toISOString();
+const listed = (threads: T3Thread[], complete = true): ThreadList => ({ threads, repos: { p: "octo/app" }, complete });
+const byId = (...xs: Session[]) => new Map(xs.map((x) => [x.threadId, x]));
+const sync = (list: ThreadList, prev: Map<string, Session>, details: Record<string, T3Thread> = {}, runs: Record<string, RunLink> = {}) =>
+  syncedSessions({ list, details, prev, now, runOf: (id) => runs[id] });
+
+test("一覧と前の控えから、書き直す行だけを返す。一覧を最後まで読めたときだけ、見えなくなった行に印を付ける", () => {
+  const a = session({ threadId: "a" });
+  const b = session({ threadId: "b" });
+  const same = { threadId: "a", projectId: "p", title: a.title, status: a.status, createdAt: iso(a.createdAt), updatedAt: iso(a.updatedAt), link: `https://x.example.com${a.threadPath}`, pullRequests: [{ repository: "octo/app", number: 34, url: a.pr!.url, state: "open" }] };
+  expect(sync(listed([same]), byId(a, b))).toEqual([{ ...b, gone: true }]);
+  expect(sync(listed([same], false), byId(a, b))).toEqual([]);
+  expect(sync(listed([same]), byId(a, { ...b, gone: true }))).toEqual([]);
+  const back = sync(listed([{ ...same, threadId: "b" }]), byId({ ...b, gone: true }));
+  expect(back).toHaveLength(1);
+  expect(back[0].gone).toBeUndefined();
+});
+
+test("詳しく読むのは、新しい会話、動いた会話、消えた印の付いた会話だけで、一覧の順に上限まで", () => {
+  const a = session({ threadId: "a" });
+  const g = session({ threadId: "g", gone: true });
+  const list = listed([
+    { threadId: "a", updatedAt: iso(a.updatedAt) },
+    { threadId: "moved", updatedAt: iso(now) },
+    { threadId: "g", updatedAt: iso(g.updatedAt) },
+    { threadId: "new" },
+  ]);
+  const prev = byId(a, g, session({ threadId: "moved" }));
+  expect(toRead(list, prev, now, 30)).toEqual(["moved", "g", "new"]);
+  expect(toRead(list, prev, now, 2)).toEqual(["moved", "g"]);
+});
+
+test("読んだブランチと worktree を控えに入れる。初めて写す会話は run の記録と結びつける", () => {
+  const [s] = sync(listed([{ threadId: "n", projectId: "p", updatedAt: iso(now) }]), new Map(), { n: { threadId: "n", branch: "yonabe/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x" } }, { n: { id: "r_1", issue: 7, state: "failed", error: { message: { code: "run_timeout" } } } });
+  expect(s).toMatchObject({ threadId: "n", repo: "octo/app", branch: "yonabe/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x", runId: "r_1", issue: 7, source: "api", error: { code: "run_timeout" } });
+});
+
+test("一覧の取り方。子のスレッドは入れず、続きがあれば最後まで読めていない", async () => {
+  const call = async (tool: string) =>
+    tool === "t3_thread_list"
+      ? { threads: [{ threadId: "a", projectId: "p" }, { threadId: "child", parentThreadId: "a" }, null], nextCursor: "c" }
+      : { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "q", repositoryIdentity: null }] };
+  expect(await listThreads(call)).toEqual({ threads: [{ threadId: "a", projectId: "p" }], repos: { p: "octo/app", q: null }, complete: false });
+  const reads = await readThreads(async (_t, args) => (args.threadId === "bad" ? Promise.reject(new Error("x")) : { thread: { threadId: args.threadId, branch: "b" } }), ["ok", "bad"]);
+  expect(reads).toEqual({ ok: { threadId: "ok", branch: "b" } });
 });

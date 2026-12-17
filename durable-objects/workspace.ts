@@ -27,7 +27,23 @@ import {
   type Repo,
   type RepoClue,
 } from "../lib/github";
-import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
+import {
+  changed,
+  feedbackPrompt,
+  findByPr,
+  hasFeedback,
+  listThreads,
+  prunable,
+  pushToHead,
+  readThreads,
+  sessionsView,
+  syncedSessions,
+  textPrompt,
+  toRead,
+  type HistoryQuery,
+  type T3Call,
+  type Session as HistoryEntry,
+} from "../lib/history";
 import { githubPlaceholder, type EgressSecrets } from "../lib/egress";
 import { Fleet, unitName, usedBy } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
@@ -1827,43 +1843,14 @@ class WorkspaceObject extends DurableObject<Env> {
   private async syncSessions() {
     try {
       const token = await this.mcpToken();
-      const list = (await container.mcpTool(token, "t3_thread_list", { allProjects: true, limit: 1000 })) as { threads?: T3Thread[]; nextCursor?: string | null };
-      const projects = (await container.mcpTool(token, "t3_project_list", { limit: 500 })) as {
-        projects?: { id: string; workspaceRoot?: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
-      };
-      const repos = new Map<string, string | null>();
-      for (const p of projects.projects ?? []) {
-        const id = p.repositoryIdentity;
-        repos.set(p.id, id?.provider === "github" && id.owner && id.name ? `${id.owner}/${id.name}` : null);
-      }
+      const call: T3Call = (tool, args) => container.mcpTool(token, tool, args);
+      const list = await listThreads(call);
       const prev = new Map((await this.sessionList()).map((x) => [x.threadId, x]));
       const now = Date.now();
-      const seen = new Set<string>();
-      let reads = 0;
-      // 初めて写すスレッドは、run の記録と結びつける（この仕組みより前に作った run のスレッドも、API のものとして出す）。
+      const details = await readThreads(call, toRead(list, prev, now, SYNC_READS));
       // runs は新しい順なので、同じスレッドでは一番古い run（issue の run）が残る
-      let byThread: Map<string, Run> | null = null;
-      for (const t of list.threads ?? []) {
-        if (!t?.threadId || t.parentThreadId) continue;
-        seen.add(t.threadId);
-        const p = prev.get(t.threadId);
-        let next = sessionOf(t, (id) => repos.get(id) ?? null, p, now);
-        // ブランチと worktree は一覧に無いので、新しいものと動いたものだけ読む
-        if ((!p || p.updatedAt !== next.updatedAt || p.gone) && reads < SYNC_READS) {
-          reads++;
-          const one = (await container.mcpTool(token, "t3_thread_read", { threadId: t.threadId, limit: 1, runLimit: 1 }).catch(() => null)) as { thread?: T3Thread } | null;
-          if (one?.thread) next = sessionOf({ ...t, ...one.thread }, (id) => repos.get(id) ?? null, p, now);
-        }
-        delete next.gone;
-        if (!p) {
-          byThread ??= new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : [])));
-          const r = byThread.get(t.threadId);
-          if (r) Object.assign(next, { runId: r.id, issue: (r.kind ?? "issue") === "issue" ? r.issue : null, source: "api", error: r.state === "failed" ? r.error?.message ?? null : null });
-        }
-        if (changed(p, next)) await this.putSession(next);
-      }
-      // 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
-      if (!list.nextCursor) for (const p of prev.values()) if (!seen.has(p.threadId) && !p.gone) await this.putSession({ ...p, gone: true });
+      const byThread = list.threads.some((t) => !prev.has(t.threadId)) ? new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : []))) : new Map<string, Run>();
+      for (const s of syncedSessions({ list, details, prev, now, runOf: (id) => byThread.get(id) })) await this.putSession(s);
     } catch (e) {
       if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });

@@ -98,6 +98,70 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
 /** 書き直す要るか。同じなら DO に書かない */
 export const changed = (a: Session | undefined, b: Session) => !a || JSON.stringify(a) !== JSON.stringify(b);
 
+// ---- 見回り。1台の t3 の一覧を控えに突き合わせる
+
+export type ThreadList = { threads: T3Thread[]; repos: Record<string, string | null>; complete: boolean };
+export type T3Call = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
+export type RunLink = { id: string; issue: number; kind?: string; state: string; error?: { message: Text } };
+
+/** t3_thread_list と t3_project_list。投げたら何も控えに写さない */
+export async function listThreads(call: T3Call): Promise<ThreadList> {
+  const list = (await call("t3_thread_list", { allProjects: true, limit: 1000 })) as { threads?: T3Thread[]; nextCursor?: string | null };
+  const projects = (await call("t3_project_list", { limit: 500 })) as {
+    projects?: { id: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
+  };
+  const repos: Record<string, string | null> = {};
+  for (const p of projects.projects ?? []) {
+    const id = p.repositoryIdentity;
+    repos[p.id] = id?.provider === "github" && id.owner && id.name ? `${id.owner}/${id.name}` : null;
+  }
+  return { threads: (list.threads ?? []).filter((t) => t?.threadId && !t.parentThreadId), repos, complete: !list.nextCursor };
+}
+
+/** ブランチと worktree は一覧に無いので、1件ずつ読む。読めなかったものは入れない */
+export async function readThreads(call: T3Call, ids: string[]): Promise<Record<string, T3Thread>> {
+  const out: Record<string, T3Thread> = {};
+  for (const threadId of ids) {
+    const one = (await call("t3_thread_read", { threadId, limit: 1, runLimit: 1 }).catch(() => null)) as { thread?: T3Thread } | null;
+    if (one?.thread) out[threadId] = one.thread;
+  }
+  return out;
+}
+
+const fromList = (t: T3Thread, list: ThreadList, prev: Session | undefined, now: number) => sessionOf(t, (id) => list.repos[id] ?? null, prev, now);
+
+/** 詳しく読む会話。新しいもの、動いたもの、消えた印の付いたもの。一覧の順に max 件まで */
+export function toRead(list: ThreadList, prev: Map<string, Session>, now: number, max: number): string[] {
+  const out: string[] = [];
+  for (const t of list.threads) {
+    if (out.length >= max) break;
+    const p = prev.get(t.threadId);
+    if (!p || p.updatedAt !== fromList(t, list, p, now).updatedAt || p.gone) out.push(t.threadId);
+  }
+  return out;
+}
+
+/**
+ * 書き直す控え。初めて写すスレッドは run の記録と結びつける（この仕組みより前に作った run のスレッドも、API のものとして出す）。
+ * 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
+ */
+export function syncedSessions(a: { list: ThreadList; details: Record<string, T3Thread>; prev: Map<string, Session>; now: number; runOf: (threadId: string) => RunLink | undefined }): Session[] {
+  const out: Session[] = [];
+  const seen = new Set<string>();
+  for (const t of a.list.threads) {
+    seen.add(t.threadId);
+    const p = a.prev.get(t.threadId);
+    const full = a.details[t.threadId];
+    const next = fromList(full ? { ...t, ...full } : t, a.list, p, a.now);
+    delete next.gone;
+    const r = p ? undefined : a.runOf(t.threadId);
+    if (r) Object.assign(next, { runId: r.id, issue: (r.kind ?? "issue") === "issue" ? r.issue : null, source: "api", error: r.state === "failed" ? r.error?.message ?? null : null });
+    if (changed(p, next)) out.push(next);
+  }
+  if (a.list.complete) for (const p of a.prev.values()) if (!seen.has(p.threadId) && !p.gone) out.push({ ...p, gone: true });
+  return out;
+}
+
 // ---- 一覧の絞り込みと検索
 
 export type SessionState = "running" | "waiting" | "failed" | "open" | "merged" | "closed" | "idle";
