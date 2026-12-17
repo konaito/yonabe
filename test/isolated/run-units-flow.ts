@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
+import { stateOf, type Session } from "../../lib/history";
 import { msg } from "../../lib/messages";
 import type { Run } from "../../lib/runs";
 import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, MIN, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
@@ -183,6 +184,27 @@ test("1台が落ちても、ほかの台の run と main は動き続ける。�
   expect(await post(a.issue)).toMatchObject({ issue: a.issue });
   await finish(b.id);
   expect(state(b.id)).toBe("done");
+});
+
+test("途中で止まった台の会話は、履歴に動いているまま残らない。続きで台が起きれば、T3 Code の状態に戻る", async () => {
+  const shown = (id: string) => stateOf(stored<Session>(`sess:${run(id).threadId}`)!);
+  const a = await post();
+  await running(a.id);
+  await pass(11 * MIN);
+  expect(shown(a.id)).toBe("running");
+  crash(a.container!);
+  await until("a failed", () => state(a.id) === "failed");
+  expect([shown(a.id), stored<Session>(`sess:${run(a.id).threadId}`)!.error]).toEqual(["failed", { code: "stopped_lost" }]);
+  const b = await post();
+  await running(b.id);
+  await pass(2 * MIN);
+  await api.stop();
+  await until("b failed", () => state(b.id) === "failed");
+  expect(shown(b.id)).toBe("failed");
+  const next = (await api.sendMessage(a.id, "続けて", "t_1", null)).run!;
+  await running(next.id);
+  await pass(2 * MIN);
+  expect(shown(next.id)).toBe("running");
 });
 
 test("台の起動に失敗した run は、起動の失敗で終わる。待っていた run は続けて始まる", async () => {

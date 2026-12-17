@@ -40,6 +40,7 @@ import {
   readThreads,
   refuseOpen,
   sessionsView,
+  stateOf,
   textPrompt,
   type HistoryQuery,
   type T3Call,
@@ -1976,6 +1977,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const now = Date.now();
     // 控えの run は、スレッドを起こした run（issue か pr）。続きの run では変えない
     const origin = r.kind !== "follow-up";
+    // 止まった台の一覧は、次に起きるまで届かない。動いているままの表示を残さない。台が動いていれば、次の見回りが t3 の状態に直す
+    const cut = r.container !== undefined && (r.state === "failed" || r.state === "cancelled") && (!prev || stateOf({ ...prev, pr: null, error: null }) === "running");
     const next: HistoryEntry = {
       threadId: r.threadId,
       title: prev?.title || `#${r.issue} ${r.title}`.slice(0, 200),
@@ -1983,7 +1986,7 @@ class WorkspaceObject extends DurableObject<Env> {
       branch: prev?.branch ?? r.branch,
       worktreePath: prev?.worktreePath ?? r.worktreePath ?? null,
       threadPath: prev?.threadPath ?? r.threadPath ?? null,
-      status: prev?.status ?? "running",
+      status: cut ? "failed" : prev?.status ?? "running",
       createdAt: prev?.createdAt ?? now,
       updatedAt: Math.max(prev?.updatedAt ?? 0, r.updatedAt),
       pr: r.prNumber && r.prUrl && (!prev?.pr || prev.pr.number <= r.prNumber) ? { number: r.prNumber, url: r.prUrl, state: prev?.pr?.number === r.prNumber ? prev.pr.state : "open" } : prev?.pr ?? null,
