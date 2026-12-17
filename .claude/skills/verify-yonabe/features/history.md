@@ -12,7 +12,7 @@
 ```sh
 scripts/cloud.sh stop                                         # 止めた状態から始める
 scripts/cloud.sh history | jq '.sessions[]|{threadId,title,pr,status}'   # 止まっていても開く。run のスレッドが PR つきで出る
-scripts/cloud.sh open-session <threadId>                      # 起こして t3 のそのスレッドに移る
+scripts/cloud.sh open-session <threadId>                      # 起こして t3 のそのスレッドに移る。main 以外の台の行は、止まった台の画面（data-unit-phase）が消えるまで待つ
 scripts/cloud.sh turn 'ファイルの2行目に world を足して push して。最初の issue の番号も答えて'
 gh pr view <番号> -R <owner/repo> --json commits               # コミットが1つ増える
 ```

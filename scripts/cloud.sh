@@ -219,11 +219,17 @@ case "$cmd" in
     jq -nc --argjson s "$(since "$T")" --arg w "$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .)" '{turnSeconds:$s, shown:$w}' ;;
   history) # [検索の語] 一覧の JSON。止まっていても読める
     on_panel; api "history?q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;
-  open-session) # <threadId> 一覧の行を押し、t3 のそのスレッドの画面に移るまで待つ
+  open-session) # <threadId> 一覧の行を押し、t3 のそのスレッドの画面に移るまで待つ。main 以外の台の行は、止まった台の画面（docs/10）が t3 を読み込み直すまで待つ
     on_panel; ab wait '#history-list li' >/dev/null; T=$(now)
     ab click "#history-list li[data-thread=\"$1\"] button" >/dev/null || die "一覧に $1 がありません"
-    for _ in $(seq 200); do
-      case "$(ab get url)" in *"$(jq -rn --arg t "$1" '$t|@uri')"*|*"$1"*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
+    for _ in $(seq 400); do
+      case "$(ab get url)" in *"$(jq -rn --arg t "$1" '$t|@uri')"*|*"$1"*)
+        unit=$(js "document.querySelector('main[data-unit-phase]')?.dataset.unitPhase ?? ''" | jq -r .) || unit=loading
+        case "$unit" in
+          "") jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;;
+          waited | stopped | missing) die "会話のコンテナの画面のまま止まりました（${unit}）" ;;
+        esac ;;
+      esac
       sleep 1.5
     done
     die "スレッドの画面に移りませんでした" ;;
