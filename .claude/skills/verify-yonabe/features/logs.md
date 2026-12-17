@@ -37,7 +37,7 @@ scripts/cloud.sh status | scripts/logs-check.sh 2    # 直近2時間を突き合
 
 ## Gotchas
 - Workers Logsへの反映は、Cloudflareの文書では[15〜60秒ほど](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)。持ち主の環境では、書いてから10〜22分たった行が5件届いていないことがあった。約20分後に同じ範囲を引き直すと、全部あった（2026-12-17、1回）。この5件が遅れた理由は分かっていない（#55）
-- `intercept`の行は、もっと遅れる。Durable Objectの`console`の行は、そのとき動いているリクエストの記録に付き、リクエストが終わってから送られる。コンテナを起こすのは最初のexecのRPCで、その戻り値にはstubが入る。[stubを放すまでRPCは終わらない](https://developers.cloudflare.com/workers/runtime-apis/rpc/lifecycle/)が、Void 1.16の`sandbox.run()`は放さず、呼ぶ側からも放せない。持ち主の環境では、コンテナを最後に止めてから約15分後に、3回分の起動のRPCが一度に終わった（2026-12-17、1回）
+- `intercept`の行は、もっと遅れる。Durable Objectの`console`の行は、そのとき動いているリクエストの記録に付き、リクエストが終わってから送られる。コンテナを起こすのは最初のexecのRPCで、その戻り値にはstubが入る。[stubを放すまでRPCは終わらない](https://developers.cloudflare.com/workers/runtime-apis/rpc/lifecycle/)が、Void 1.16の`sandbox.run()`は放さず、呼ぶ側からも放せない。持ち主の環境では、コンテナを最後に止めた時点で、3回分の起動のRPCがどれもまだ開いていた。終わりは、記録の時刻では停止の2分後、行の時刻にRPCの長さを足すと停止の15分後になる（2026-12-17、1回）
 - #43を確かめるときは`intercept`の行を待たず、MCPの記録の`container`を見る（`features/mcp-gateway.md`の「どのコンテナからの要求か」）。呼び出しの直後に読める
 - alarmの中で書いた行の`$workers.eventType`が、`alarm`でなく`jsrpc`になることがある。行は書いた処理ではなく、一番新しく届いたリクエストに付くため（[workerdの`getCurrentIncomingRequest`](https://github.com/cloudflare/workerd/blob/v1.20261208.1/src/workerd/io/io-context.h#L1672-L1686)）。画面が`status`を読み続けている間は、多くの行がこの形になる
 - 2つの版を比べるときは、記録を書いてから引くまでの時間をそろえる
