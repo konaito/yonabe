@@ -7,17 +7,8 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { CHAT_PATH, chatScript } from "../lib/chat-script";
 import type { Environments } from "../lib/fleet";
 import { isWebSocket, upstreamRequest } from "../lib/proxy";
-import type { RelayDeps } from "../lib/relay";
+import { plan, relay, type RelayDeps } from "../lib/relay";
 import { ENV_HEADER, ENV_QUERY, isEnvironmentId, route, withEnvironment, withoutMark } from "../lib/routing";
-
-// lib/relay.ts が引く lib/container.ts は void/sandbox を読み、void/sandbox は Workers の外に無い cloudflare:workers を読む
-Bun.plugin({
-  name: "no-sandbox",
-  setup(build) {
-    build.module("void/sandbox", () => ({ exports: { VoidPlatformSandbox: class {}, getSandbox: () => Promise.reject(new Error("no sandbox outside Workers")) }, loader: "object" }));
-  },
-});
-const { plan, relay } = await import("../lib/relay");
 
 type Live = { name: string; port: number; bearer: string; env: string };
 type Peer = { target: Live | null; path: string; protocol: string; up?: WebSocket; queue: (string | Uint8Array<ArrayBuffer>)[] };
