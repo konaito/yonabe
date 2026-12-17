@@ -383,6 +383,15 @@ test("別の台の名前の退避は戻さない。workspaces/ の外の名前�
   expect(await run("main", "old/x.bin")).toEqual([1, ["restore state-old"]]);
 });
 
+test("main 以外の台は、workspaces/ の外の名前の退避も戻さない（#44）", async () => {
+  bucket.set("old/x.bin", "state-old");
+  const kv = fakeStorage();
+  kv.m.set("backups", [{ object: "old/x.bin", keyBox: await seal(btoa("x".repeat(32)), SECRET, "backup-key"), size: 9, at: 1, live: false }]);
+  const b = new Backups(kv.storage, env, "a", fakeContainer("a"), async () => {});
+  expect(await b.restoreLatest().catch((e: Error) => e.message)).toBe("Could not restore any backup (tried 1): Backup old/x.bin belongs to another container");
+  expect(fakes.get("a")!.calls).toEqual([]);
+});
+
 // ---- 止め終えた台に残すもの（前の版に戻す前提）
 
 test("止め終えた台には、動いている session も alarm も残らない。止めている途中にもう一度止めても同じ", async () => {
@@ -443,6 +452,54 @@ test("別の台が控えている environmentId を知らせた台は、上書�
     expect(notes.some((n) => n.event === "environment-conflict" && n.container === "a" && n.other === "main")).toBe(true);
     await settleUnit("a");
     expect([await phase("a"), (await session("a"))?.reason, unitKv("a").peek()]).toEqual(["stopped", "env-conflict", null]);
+  } finally {
+    restore();
+  }
+});
+
+test("起動で environmentId を読めなかった台は、見回りで読み直して控える。読めない間も記録は1回だけで、控えた後は読まない（#44）", async () => {
+  try {
+    max = 2;
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    hostOf("a");
+    const f = fakes.get("a")!;
+    f.fail.add("environmentId");
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+    expect(ledgerKv.m.get("environments")).toBeUndefined();
+    await alarm("a");
+    expect(ledgerKv.m.get("environments")).toBeUndefined();
+    f.fail.delete("environmentId");
+    await alarm("a");
+    expect(ledgerKv.m.get("environments")).toEqual({ "env-a": "a" });
+    expect(notes.filter((n) => n.event === "environment-unread")).toHaveLength(1);
+    const before = f.calls.length;
+    await alarm("a");
+    expect(f.calls.slice(before)).not.toContain("environmentId");
+    expect(await phase("a")).toBe("running");
+  } finally {
+    restore();
+  }
+});
+
+test("見回りで読み直した environmentId が別の台のものなら、上書きせずに env-conflict で止める（#44）", async () => {
+  try {
+    max = 2;
+    await fleet.environment("main", "env-x");
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    hostOf("a");
+    const f = fakes.get("a")!;
+    f.fail.add("environmentId");
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+    f.fail.delete("environmentId");
+    f.env = "env-x";
+    await alarm("a");
+    expect(await phase("a")).toBe("stopping");
+    expect(unitKv("a").m.get("lastError")).toEqual({ code: "environment_conflict", args: { other: "main" } });
+    await settleUnit("a");
+    expect([await phase("a"), (await session("a"))?.reason, unitKv("a").peek()]).toEqual(["stopped", "env-conflict", null]);
+    expect(ledgerKv.m.get("environments")).toEqual({ "env-x": "main" });
   } finally {
     restore();
   }

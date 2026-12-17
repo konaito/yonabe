@@ -1,6 +1,6 @@
 // 退避。コンテナの中の保存したものを暗号化したまま R2 に置き、起こすときに新しいものから戻す
 import { createStorage } from "void/storage";
-import type { Container } from "./container";
+import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal, toB64 } from "./crypto";
 import { AppError, msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
@@ -12,6 +12,8 @@ export type RestoreFallback = { at: number; from: number; skipped: number; error
 
 const KEEP_BACKUPS = 3;
 export const backupPrefix = (id: string) => `workspaces/${id}/`;
+const MAIN: typeof MAIN_CONTAINER = "main";
+const ownBackup = (id: string, object: string) => object.startsWith(backupPrefix(id)) || (id === MAIN && !object.startsWith("workspaces/"));
 
 export class Backups {
   constructor(
@@ -36,8 +38,8 @@ export class Backups {
     const errors: Text[] = [];
     for (const b of usable) {
       try {
-        // 別の台の退避を戻すと、2台が同じ T3 Code の environmentId を名乗る（#32）。workspaces/ の外の名前は、それより前の main のもの
-        if (b.object.startsWith("workspaces/") && !b.object.startsWith(backupPrefix(this.id))) throw new AppError(msg("backup_other_container", { object: b.object }));
+        // 別の台の退避を戻すと、2台が同じ T3 Code の environmentId を名乗る（#32、#44）。workspaces/ の外の名前は、それより前の main のもの
+        if (!ownBackup(this.id, b.object)) throw new AppError(msg("backup_other_container", { object: b.object }));
         const obj = await createStorage(this.env.STORAGE).get(b.object);
         if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
         await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));

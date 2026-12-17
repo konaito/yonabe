@@ -117,6 +117,8 @@ export class Lifecycle {
   private readonly backups: Backups;
   /** この alarm で run を1件始めたか。next() が読んで戻す */
   startedRun = false;
+  /** environmentId を台帳に控えた session の id。3780番への通信は失敗することがあり（#2）、読めなかった起動は見回りで読み直す（#44） */
+  private reportedEnvironment: string | null = null;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -265,7 +267,7 @@ export class Lifecycle {
       await this.container.waitForT3();
       await mark("t3");
       await this.ensureBearer();
-      if (this.unit) conflict = await this.unit.ready(s, await this.container.environmentId().catch(() => null));
+      conflict = await this.reportEnvironment(s, true);
       await this.ledger.dropLostTargets(savedAt);
       await mark("ready");
     } catch (e) {
@@ -297,6 +299,16 @@ export class Lifecycle {
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
+  /** 台帳の記録（log）は60件までなので、読めなかったことを台帳に知らせるのは起動のときの1回だけにする */
+  private async reportEnvironment(s: Session, booting: boolean): Promise<StopReason | null> {
+    if (!this.unit || this.reportedEnvironment === s.id) return null;
+    const environment = await this.container.environmentId().catch(() => null);
+    if (!environment && !booting) return null;
+    const conflict = await this.unit.ready(s, environment);
+    if (environment) this.reportedEnvironment = s.id;
+    return conflict;
+  }
+
   /** t3 の bearer は退避の中の DB に行があるので、戻した後も同じものが通る。通らないときだけ発行する */
   private async ensureBearer() {
     const b = await this.kv.get<Bearer>("bearer");
@@ -322,6 +334,8 @@ export class Lifecycle {
       await this.kv.put("lastError", msg("container_lost"));
       return this.close("lost");
     }
+    const conflict = await this.reportEnvironment(s, false);
+    if (conflict) return this.beginStop(conflict);
     // 開いた直後は、ターンが無くても止める時刻を延ばす
     if (await this.ledger.runRepoJob()) s = { ...s, lastTurnAt: Date.now() };
     // No project の会話から頼まれた repo で始める
