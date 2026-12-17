@@ -277,7 +277,7 @@ export class Lifecycle {
     } catch (e) {
       return this.failBoot(e);
     }
-    // t3 を起こした後に止める指示が来ていた。t3 は起動するだけで Codex のログインなどを書き換えるので、保存してから止める
+    // t3 が起きると、Codex などがログインを書き換えうる。止める指示が来ていても、保存してから止める
     if (!(await booting())) return this.patch({ tries: 0 });
     const now = Date.now();
     await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });

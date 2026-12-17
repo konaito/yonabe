@@ -16,5 +16,5 @@
 
 ## Gotchas
 - コンテナが動いている間に変えると止まる。`status` の `reason` が `key-changed` になる
-- 起動している途中に変えたときは、起動し終えてから止まる
+- 起動している途中に変えたときも止まる。`phase` はすぐ `stopping` になり、T3 Code を起こす前なら残りの起動をやめる
 - T3 Code の「Authenticated」は、偽の setup-token でも出る。動くことはターンで確かめる
