@@ -60,37 +60,40 @@ type Kv = ReturnType<typeof fakeStorage>;
 const ctxOf = (kv: Kv) => ({ storage: kv.storage, waitUntil: () => {} }) as unknown as DurableObjectState;
 
 /** 台ごとの偽物のコンテナ。保存した中身は id と回数で決まる */
-type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread> };
+type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread>; active: number; during: Record<string, () => Promise<unknown>> };
 const fakes = new Map<string, Fake>();
-function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set(), threads: [], details: {} }): Container {
+function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set(), threads: [], details: {}, active: 0, during: {} }): Container {
   fakes.set(id, f);
-  const call = (name: string) => {
+  const call = async (name: string) => {
     f.calls.push(name);
+    const during = f.during[name];
+    delete f.during[name];
+    await during?.();
     if (f.fail.has(name)) throw new Error(`${name} failed`);
   };
   return {
-    running: async () => (call("running"), f.up),
-    destroy: async () => void (call("destroy"), (f.up = false)),
-    boot: async () => void (call("boot"), (f.up = true)),
-    trustEgressCa: async () => void call("trustEgressCa"),
-    restore: async (body: ReadableStream) => void call(`restore ${await new Response(body).text()}`),
-    applyGitHub: async () => void call("applyGitHub"),
-    applyMcp: async () => void call("applyMcp"),
-    clearRepoEnv: async () => (call("clearRepoEnv"), { cleared: true }),
-    putRepoEnv: async () => (call("putRepoEnv"), { names: 1 }),
-    applyT3Defaults: async () => (call("applyT3Defaults"), { written: true, current: null, disabled: [] }),
-    startT3: async () => void call("startT3"),
-    waitForT3: async () => void call("waitForT3"),
-    issueBearer: async () => (call("issueBearer"), "bearer-1"),
-    bearerWorks: async () => (call("bearerWorks"), true),
-    environmentId: async () => (call("environmentId"), f.env),
-    turns: async () => (call("turns"), { active: 0, waiting: 0, completed: 0, failed: 0 }),
-    stopT3: async () => void call("stopT3"),
-    save: async () => (call("save"), f.saves++, { path: "/tmp/save.bin", size: `state-${id}-${f.saves}`.length, ms: 1, live: false }),
-    readSaved: async () => (call("readSaved"), new Blob([`state-${id}-${f.saves}`]).stream()),
-    issueMcpToken: async () => (call("issueMcpToken"), `mcp-${id}`),
+    running: async () => (await call("running"), f.up),
+    destroy: async () => void (await call("destroy"), (f.up = false)),
+    boot: async () => void (await call("boot"), (f.up = true)),
+    trustEgressCa: async () => void (await call("trustEgressCa")),
+    restore: async (body: ReadableStream) => void (await call(`restore ${await new Response(body).text()}`)),
+    applyGitHub: async () => void (await call("applyGitHub")),
+    applyMcp: async () => void (await call("applyMcp")),
+    clearRepoEnv: async () => (await call("clearRepoEnv"), { cleared: true }),
+    putRepoEnv: async () => (await call("putRepoEnv"), { names: 1 }),
+    applyT3Defaults: async () => (await call("applyT3Defaults"), { written: true, current: null, disabled: [] }),
+    startT3: async () => void (await call("startT3")),
+    waitForT3: async () => void (await call("waitForT3")),
+    issueBearer: async () => (await call("issueBearer"), "bearer-1"),
+    bearerWorks: async () => (await call("bearerWorks"), true),
+    environmentId: async () => (await call("environmentId"), f.env),
+    turns: async () => (await call("turns"), { active: f.active, waiting: 0, completed: 0, failed: 0 }),
+    stopT3: async () => void (await call("stopT3")),
+    save: async () => (await call("save"), f.saves++, { path: "/tmp/save.bin", size: `state-${id}-${f.saves}`.length, ms: 1, live: false }),
+    readSaved: async () => (await call("readSaved"), new Blob([`state-${id}-${f.saves}`]).stream()),
+    issueMcpToken: async () => (await call("issueMcpToken"), `mcp-${id}`),
     mcpTool: async (token: string, name: string, args: { threadId?: string }) => {
-      call(`${name}${args.threadId ? ` ${args.threadId}` : ""}`);
+      await call(`${name}${args.threadId ? ` ${args.threadId}` : ""}`);
       if (token !== `mcp-${id}`) throw new AppError(msg("t3_mcp_unauthorized"));
       if (name === "t3_thread_list") return { threads: f.threads, nextCursor: null };
       if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: id } }] };
@@ -108,6 +111,7 @@ let max: number;
 const hosts = new Map<string, { kv: Kv; host: InstanceType<typeof UnitHost> }>();
 let unreachable: Set<string>;
 let refused: Set<string>;
+let beforeStart: (() => Promise<unknown>) | undefined;
 let history: Map<string, HistorySession>;
 
 function ledgerApi(): LedgerApi {
@@ -153,7 +157,10 @@ function unitApi(id: string): UnitApi {
     return hostOf(id).host;
   };
   return {
-    unitStart: async (a) => (refused.has(id) ? { ok: false, error: { code: "disabled" } } : h().start(a)),
+    unitStart: async (a) => {
+      await beforeStart?.();
+      return refused.has(id) ? { ok: false, error: { code: "disabled" } } : h().start(a);
+    },
     unitStop: async (r) => h().stop(r),
     unitCheck: async () => h().check(),
     unitApply: async (p) => h().apply(p),
@@ -184,6 +191,7 @@ beforeEach(() => {
   unreachable = new Set();
   refused = new Set();
   history = new Map();
+  beforeStart = undefined;
   notes = [];
   ledgerDown = false;
   max = 1;
@@ -473,6 +481,151 @@ test("どの止まり方でも、止め終えた台に alarm を残さない", a
       expect([id, await phase(id), (await session(id))?.reason, unitKv(id).peek()]).toEqual([id, "stopped", id, null]);
     }
     expect(ledgerKv.m.has("boxes")).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+// ---- 止める指示（#48）
+
+const boxes = () => ledgerKv.m.get("boxes");
+
+test("起動を頼んだ直後に止めると、コンテナを起こさずに止まる（#48）", async () => {
+  try {
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    expect(await phase("a")).toBe("starting");
+    expect(await fleet.stop("a", "user")).toBe(true);
+    await settleUnit("a");
+    expect([await phase("a"), (await session("a"))?.reason, unitKv("a").peek(), boxes()]).toEqual(["stopped", "user", null, undefined]);
+    expect(fakes.get("a")!.calls).not.toContain("boot");
+  } finally {
+    restore();
+  }
+});
+
+test("t3 を起こす前に止めると、残りの起動をやめ、退避を増やさずにコンテナを消す（#48）", async () => {
+  try {
+    await bootUnit("a");
+    await fleet.stop("a", "user");
+    await settleUnit("a");
+    const kept = [...bucket.keys()];
+    expect(kept).toHaveLength(1);
+    const f = fakes.get("a")!;
+    for (const step of ["boot", "restore state-a-1", "applyGitHub", "applyT3Defaults"]) {
+      now += MIN;
+      f.calls = [];
+      expect(await fleet.start("a")).toEqual({ ok: true });
+      let told: boolean | undefined;
+      f.during[step] = async () => (told = await fleet.stop("a", "user"));
+      await alarm("a");
+      await settleUnit("a");
+      expect([step, told, await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual([step, true, "stopped", "user", false, null, undefined]);
+      expect([step, f.calls.filter((c) => c === "startT3" || c === "save")]).toEqual([step, []]);
+      expect([...bucket.keys()]).toEqual(kept);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("t3 を起こした後に止めると、起動を終えてから、保存して止める（#48）", async () => {
+  try {
+    for (const step of ["startT3", "waitForT3", "environmentId"]) {
+      now += MIN;
+      bucket.clear();
+      expect(await fleet.start("a")).toEqual({ ok: true });
+      hostOf("a");
+      const f = fakes.get("a")!;
+      f.calls = [];
+      let told: boolean | undefined;
+      f.during[step] = async () => (told = await fleet.stop("a", "user"));
+      await alarm("a");
+      await settleUnit("a");
+      expect([step, told, await phase("a"), (await session("a"))?.reason, f.up, unitKv("a").peek(), boxes()]).toEqual([step, true, "stopped", "user", false, null, undefined]);
+      expect(f.calls.slice(-4)).toEqual(["stopT3", "save", "readSaved", "destroy"]);
+      expect(bucket.size).toBe(1);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("起動の途中に止めた台の起動が失敗しても、台は止まる（#48）", async () => {
+  try {
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    hostOf("a");
+    const f = fakes.get("a")!;
+    f.fail.add("waitForT3");
+    f.during.waitForT3 = () => fleet.stop("a", "user");
+    await alarm("a");
+    await settleUnit("a");
+    expect([await phase("a"), f.up, unitKv("a").peek(), boxes()]).toEqual(["stopped", false, null, undefined]);
+    expect(f.calls).not.toContain("save");
+  } finally {
+    restore();
+  }
+});
+
+test("もう止めている途中の台を止めると true を返し、やり直しの予約は早めない（#48）", async () => {
+  try {
+    await bootUnit("a");
+    fakes.get("a")!.fail.add("save");
+    expect(await fleet.stop("a", "user")).toBe(true);
+    await alarm("a");
+    const at = unitKv("a").peek();
+    expect(at).toBe(now + 15_000);
+    expect(await fleet.stop("a", "user")).toBe(true);
+    expect(unitKv("a").peek()).toBe(at);
+    await settleUnit("a");
+    expect([await phase("a"), (await session("a"))?.reason, boxes()]).toEqual(["stopped", "user", undefined]);
+  } finally {
+    restore();
+  }
+});
+
+test("止まっている台と、起こしたことの無い台を止めると false を返す", async () => {
+  try {
+    expect(await fleet.stop("a", "user")).toBe(false);
+    expect(boxes()).toBeUndefined();
+    await bootUnit("a");
+    await fleet.stop("a", "user");
+    await settleUnit("a");
+    expect(await fleet.stop("a", "user")).toBe(false);
+    expect(unitKv("a").peek()).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
+test("台に届かなかった止める指示は台帳が控え、次の見回りで止める。次の起動には残さない（#48）", async () => {
+  try {
+    await bootUnit("a");
+    unreachable.add("a");
+    expect(await fleet.stop("a", "user")).toBe(true);
+    expect(notes.some((n) => n.event === "unit-stop-failed" && n.container === "a")).toBe(true);
+    unreachable.delete("a");
+    expect(await phase("a")).toBe("running");
+    await alarm("a");
+    expect([await phase("a"), (await session("a"))?.reason]).toEqual(["stopping", "user"]);
+    await settleUnit("a");
+    expect([await phase("a"), boxes()]).toEqual(["stopped", undefined]);
+    await bootUnit("a");
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+  } finally {
+    restore();
+  }
+});
+
+test("start が台に届く前に止めても、台は動き続けない（#48）", async () => {
+  try {
+    let told: boolean | undefined;
+    beforeStart = async () => (told = await fleet.stop("a", "user"));
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    expect(told).toBe(true);
+    await settleUnit("a");
+    expect([await phase("a"), (await session("a"))?.reason, boxes()]).toEqual(["stopped", "user", undefined]);
+    expect(now - (await session("a"))!.startedAt).toBeLessThanOrEqual(MIN);
   } finally {
     restore();
   }
