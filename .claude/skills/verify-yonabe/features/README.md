@@ -7,6 +7,7 @@
 | 認証の値をコンテナに入れない | [secret-isolation.md](secret-isolation.md) | `scripts/secret-reach-check.sh` が PASS。目印のまま `gh api user` が通る |
 | GitHub と PR | [github.md](github.md) | 試験用 repo に PR ができ、コミットの名義が noreply。消した後は push が通らない |
 | 起動と停止と復元 | [lifecycle.md](lifecycle.md) | 起こし直した後も、スレッドとファイルが戻る |
+| status の記録と Workers Logs | [logs.md](logs.md) | `scripts/logs-check.sh` の `missing` が空で、終了コードが0 |
 | スレッドとターン | [turn.md](turn.md) | 差分にファイルの変更が出る |
 | 無人での完走と自動停止 | [idle-stop.md](idle-stop.md) | 閉じている間にターンが終わり、15分後に `running` が 0 |
 | issue の番号から PR を出す API | [runs-api.md](runs-api.md) | 止まった状態から POST して、Closes #N の PR が run のブランチにできる |

@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { stateOf, type Session } from "../../lib/history";
 import { msg } from "../../lib/messages";
 import type { Run } from "../../lib/runs";
-import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, MIN, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
+import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, logs, MIN, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
 
 const state = (id: string) => run(id).state;
 const code = (id: string) => (run(id).error?.message as { code: string } | undefined)?.code;
@@ -428,4 +428,21 @@ test("台が持つのは自分の run だけ。ほかの台の run を、id を�
   expect(state(b.id)).toBe("running");
   expect(ledger.unitRun(a.container!, "stale", "look", [])).rejects.toThrow();
   expect(ledger.unitRun(a.container!, s, "constructor", [])).rejects.toThrow("not a run operation");
+});
+
+test("status の記録は、main のものも台のものも、同じ中身で console にも1行ずつ出る（#55）", async () => {
+  const r = await post();
+  await running(r.id);
+  await finish(r.id, 34);
+  await stopped(r.container!);
+  await api.start();
+  await until("main running", () => phaseOf("main") === "running");
+  await api.stop();
+  await until("main stopped", () => phaseOf("main") === "stopped");
+  const notes = stored<Record<string, unknown>[]>("log")!.map(({ at, event, ...data }) => ({ workspace: event, ...data }));
+  expect(notes.length).toBeLessThan(60);
+  const of = (container?: string) => notes.filter((n) => (n as { container?: string }).container === container).map((n) => n.workspace);
+  expect(of(r.container)).toEqual(expect.arrayContaining(["started", "run-started", "saved", "stopped"]));
+  expect(of()).toEqual(expect.arrayContaining(["run-queued", "run-done", "started", "saved", "stopped"]));
+  expect(logs.filter((l) => l.startsWith('{"workspace":')).map((l) => JSON.parse(l) as object).reverse()).toEqual(notes);
 });
