@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { root, sourceFiles } from "./files";
@@ -77,4 +77,35 @@ test("環境変数で値を渡すのに capability を全部外すのは、隠�
 test("コンテナの命令を流す口は、run() の1か所だけ", () => {
   const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/\b(?:sb|sandbox|openSandbox\(\)\))\.(?:run|exec)\(/g)].map((m) => `${f}: ${m[0]}`));
   expect(uses).toEqual(["lib/container.ts: sb.run("]);
+});
+
+/** Sandbox の Durable Object が start の前に intercept を登録するときに、Worker の入口へ渡す props */
+async function interceptProps(name: string | undefined) {
+  const { VoidPlatformSandbox } = await import("void/sandbox");
+  const hosts: string[] = [];
+  const props: unknown[] = [];
+  const ctx = {
+    id: { name },
+    container: { interceptOutboundHttps: async (host: string) => void hosts.push(host) },
+    exports: { default: (o: { props: unknown }) => (props.push(o.props), {}) },
+  };
+  const logged = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await (VoidPlatformSandbox.prototype as unknown as { beforeStart(this: unknown): Promise<void> }).beforeStart.call({ ctx });
+    expect(logged.mock.calls).toEqual([[JSON.stringify({ egress: "intercept", container: name ?? null })]]);
+  } finally {
+    logged.mockRestore();
+  }
+  expect(hosts.length).toBeGreaterThan(0);
+  expect(props.length).toBe(1);
+  return props[0];
+}
+
+test("外向きの要求の入口に、Sandbox の名前（コンテナの id）を渡す。2台からの要求を見分けられる", async () => {
+  const { egressFrom } = await import("../lib/egress");
+  const [main, unit] = [await interceptProps("main"), await interceptProps("b1")];
+  expect(main).not.toEqual(unit);
+  expect(egressFrom(main)).toEqual({ container: "main" });
+  expect(egressFrom(unit)).toEqual({ container: "b1" });
+  expect(egressFrom(await interceptProps(undefined))).toEqual({ container: null });
 });
