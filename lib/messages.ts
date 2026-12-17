@@ -229,6 +229,10 @@ const ERRORS = {
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
     "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
   ],
+  session_other_container: [
+    "This session runs in another container. Opening it from the history is not supported yet",
+    "このセッションは別のコンテナで動いています。履歴からはまだ開けません",
+  ],
 
   // run が終わった理由（run の error）。claude_ の3つは Claude Code が出した文をそのまま見せる
   claude_limit: ["{text}", "{text}"],

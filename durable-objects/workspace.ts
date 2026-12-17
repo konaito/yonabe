@@ -27,7 +27,25 @@ import {
   type Repo,
   type RepoClue,
 } from "../lib/github";
-import { changed, feedbackPrompt, findByPr, hasFeedback, prunable, pushToHead, sessionOf, sessionsView, textPrompt, type HistoryQuery, type Session as HistoryEntry, type T3Thread } from "../lib/history";
+import {
+  changed,
+  feedbackPrompt,
+  findByPr,
+  hasFeedback,
+  ingest,
+  listThreads,
+  prunable,
+  pushToHead,
+  readThreads,
+  refuseOpen,
+  sessionsView,
+  textPrompt,
+  type HistoryQuery,
+  type T3Call,
+  type T3List,
+  type T3Thread,
+  type Session as HistoryEntry,
+} from "../lib/history";
 import { githubPlaceholder, type EgressFrom, type EgressSecrets } from "../lib/egress";
 import { Fleet, unitName, usedBy } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
@@ -276,6 +294,11 @@ class WorkspaceObject extends DurableObject<Env> {
   async unitModel() {
     await this.ledgerOnly();
     return modelFor(null, await this.kv.get<string>("defaultModel"));
+  }
+  async unitSessions(id: string, session: string, batch: { list: T3List; details?: Record<string, T3Thread> }) {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    return { read: await this.ingestSessions(id, batch.list, batch.details) };
   }
 
   // 台帳から台へ（UnitApi）。台の保存と台のコンテナだけを触り、台帳を呼ばない
@@ -1822,6 +1845,7 @@ class WorkspaceObject extends DurableObject<Env> {
       error: r.state === "failed" ? r.error?.message ?? null : r.state === "done" ? null : prev?.error ?? null,
       ...(prev?.worktreeRemoved ? { worktreeRemoved: true } : {}),
       ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
+      ...(prev?.container ? { container: prev.container } : {}),
     };
     if (changed(prev, next)) await this.putSession(next);
   }
@@ -1830,47 +1854,26 @@ class WorkspaceObject extends DurableObject<Env> {
   private async syncSessions() {
     try {
       const token = await this.mcpToken();
-      const list = (await container.mcpTool(token, "t3_thread_list", { allProjects: true, limit: 1000 })) as { threads?: T3Thread[]; nextCursor?: string | null };
-      const projects = (await container.mcpTool(token, "t3_project_list", { limit: 500 })) as {
-        projects?: { id: string; workspaceRoot?: string; repositoryIdentity?: { provider?: string; owner?: string; name?: string } | null }[];
-      };
-      const repos = new Map<string, string | null>();
-      for (const p of projects.projects ?? []) {
-        const id = p.repositoryIdentity;
-        repos.set(p.id, id?.provider === "github" && id.owner && id.name ? `${id.owner}/${id.name}` : null);
-      }
-      const prev = new Map((await this.sessionList()).map((x) => [x.threadId, x]));
-      const now = Date.now();
-      const seen = new Set<string>();
-      let reads = 0;
-      // 初めて写すスレッドは、run の記録と結びつける（この仕組みより前に作った run のスレッドも、API のものとして出す）。
-      // runs は新しい順なので、同じスレッドでは一番古い run（issue の run）が残る
-      let byThread: Map<string, Run> | null = null;
-      for (const t of list.threads ?? []) {
-        if (!t?.threadId || t.parentThreadId) continue;
-        seen.add(t.threadId);
-        const p = prev.get(t.threadId);
-        let next = sessionOf(t, (id) => repos.get(id) ?? null, p, now);
-        // ブランチと worktree は一覧に無いので、新しいものと動いたものだけ読む
-        if ((!p || p.updatedAt !== next.updatedAt || p.gone) && reads < SYNC_READS) {
-          reads++;
-          const one = (await container.mcpTool(token, "t3_thread_read", { threadId: t.threadId, limit: 1, runLimit: 1 }).catch(() => null)) as { thread?: T3Thread } | null;
-          if (one?.thread) next = sessionOf({ ...t, ...one.thread }, (id) => repos.get(id) ?? null, p, now);
-        }
-        delete next.gone;
-        if (!p) {
-          byThread ??= new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : [])));
-          const r = byThread.get(t.threadId);
-          if (r) Object.assign(next, { runId: r.id, issue: (r.kind ?? "issue") === "issue" ? r.issue : null, source: "api", error: r.state === "failed" ? r.error?.message ?? null : null });
-        }
-        if (changed(p, next)) await this.putSession(next);
-      }
-      // 一覧を最後まで読めたときだけ、見えなくなったものに印を付ける。消さない
-      if (!list.nextCursor) for (const p of prev.values()) if (!seen.has(p.threadId) && !p.gone) await this.putSession({ ...p, gone: true });
+      const call: T3Call = (tool, args) => container.mcpTool(token, tool, args);
+      const list = await listThreads(call);
+      const read = await this.ingestSessions(MAIN_CONTAINER, list);
+      if (read.length) await this.ingestSessions(MAIN_CONTAINER, { ...list, threads: list.threads.filter((t) => read.includes(t.threadId)) }, await readThreads(call, read));
     } catch (e) {
       if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });
     }
+  }
+
+  /** 1台の一覧を控えに写す。読んだ結果を写すときは、その会話の行だけを読む */
+  private async ingestSessions(id: string, given: T3List, details?: Record<string, T3Thread>): Promise<string[]> {
+    const list = details ? { ...given, threads: given.threads.slice(0, SYNC_READS) } : given;
+    const rows = details ? [...(await this.kv.get<HistoryEntry>(list.threads.map((t) => `sess:${t.threadId}`))).values()] : await this.sessionList();
+    const prev = new Map(rows.map((x) => [x.threadId, x]));
+    // runs は新しい順なので、同じスレッドでは一番古い run（issue の run）が残る
+    const byThread = list.threads.some((t) => !prev.has(t.threadId)) ? new Map((await this.listRuns({ limit: KEEP_RUNS })).flatMap((r) => (r.threadId ? [[r.threadId, r] as const] : []))) : new Map<string, Run>();
+    const r = ingest({ list: { ...list, container: id }, details, prev, now: Date.now(), max: SYNC_READS, runOf: (t) => byThread.get(t) });
+    for (const s of r.put) await this.putSession(s);
+    return r.read;
   }
 
   /** PR が終わったセッションの worktree を、1回の見回りで3つまで片付ける。消さなかった理由は控えに残し、次からは試さない */
@@ -1940,7 +1943,8 @@ class WorkspaceObject extends DurableObject<Env> {
   async openSession(threadId: string): Promise<{ ok: true; path: string | null; phase: Phase } | { ok: false; error: Text }> {
     const x = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
     if (!x) return { ok: false, error: msg("session_not_found") };
-    if (x.gone) return { ok: false, error: msg("session_gone") };
+    const refused = refuseOpen(x);
+    if (refused) return { ok: false, error: refused };
     const s = await this.session();
     if (s?.phase === "stopping") return { ok: false, error: msg("stopping") };
     if (s?.phase !== "running") {
