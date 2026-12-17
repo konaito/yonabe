@@ -8,6 +8,7 @@
 # 値は出さない。終わったら、登録を消してコンテナを止める。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 URL="${AC_URL:-http://localhost:5291}"
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
 NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
@@ -24,7 +25,7 @@ cleanup() {
   [ -z "$KEYED" ] || api DELETE claude >/dev/null 2>&1 || true
   api POST stop >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+on_exit cleanup
 bad=0
 check() { # <名前> <実際> <期待>
   if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1"; echo "    実際: ${2:0:300}"; echo "    期待: ${3:0:300}"; bad=1; fi
@@ -105,3 +106,4 @@ api DELETE mcp "{\"name\":\"$SERVER\"}" >/dev/null
 check "消すと、動いているコンテナからもすぐ断る" "$(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_me","arguments":{}}}' "$S" | jq -r '.error.message|test("no such MCP server")')" true
 check "消すと、コンテナの設定からも消える" "$(docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null || echo "{}"' | jq --arg n "$SERVER" '(.managedMcpServers//{})|has($n)')" false
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; exit 1; fi
+finish

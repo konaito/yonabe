@@ -7,20 +7,18 @@
 # Docker と agent-browser が要る。起こしたものは、終わったときに自分の分だけ消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 OUT="${1:-}"
 [ -n "${IMAGE:-}" ] || { IMAGE=yonabe:routing; docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; }
 NAME="yonabe-routing-$$"
 W=$(mktemp -d); LOG="$W/relay.jsonl"; RELAY=
 cleanup() {
-  local code=$?
   [ -z "$RELAY" ] || kill "$RELAY" 2>/dev/null || true
   docker rm -f "$NAME-a" "$NAME-b" >/dev/null 2>&1 || true
   for s in "$NAME" "$NAME-nocache"; do agent-browser --session "$s" close >/dev/null 2>&1 || true; done
   rm -rf "$W"
-  # bash 3.2 は set -u で止まったとき、EXIT の trap の最後の終了コードを返す。保たないと、途中で止まっても 0 になる
-  exit "$code"
 }
-trap cleanup EXIT
+on_exit cleanup
 
 free_port() { bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)'; }
 PORT=$(free_port); SOLO=$(free_port); MODEL=$(free_port); O="http://localhost:$PORT"
@@ -167,3 +165,4 @@ is "t3 に渡した要求に、印が1つも残っていない" "$(new 'map(sele
 is "t3 の画面の WebSocket と fetch は、全部が印で決まる" "$(new '[.[]|select(.ws or .dest=="empty")|select(.by!="query" and .by!="header")|.path]|unique|join(" ")')" ""
 [ -z "$OUT" ] || cp "$LOG" "$OUT/relay.jsonl"
 [ "$FAILED" = 0 ] && echo "全部通った" || exit 1
+finish

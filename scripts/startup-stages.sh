@@ -16,9 +16,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
+. scripts/on-exit.sh
 IMAGE="${IMAGE:-yonabe:i3}"
 CLEAN=""
-trap '[ -z "${RELAY:-}" ] || kill "$RELAY" 2>/dev/null; [ -z "$CLEAN" ] || docker rm -f "$CLEAN" >/dev/null 2>&1 || true' EXIT
+on_exit '[ -z "${RELAY:-}" ] || kill "$RELAY" 2>/dev/null; [ -z "$CLEAN" ] || docker rm -f "$CLEAN" >/dev/null 2>&1 || true'
 load1() { sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'; }
 now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 ms() { perl -e "printf '%d', ($2 - $1) * 1000"; }
@@ -103,7 +104,7 @@ prepare_db() {
   port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
   bun scripts/fake-model.ts "$port" "$kb" >"$out/fake-model.log" 2>&1 &
   MODEL=$!
-  trap 'kill "$MODEL" 2>/dev/null; [ -z "$CLEAN" ] || docker rm -f "$CLEAN" >/dev/null 2>&1 || true' EXIT
+  on_exit 'kill "$MODEL" 2>/dev/null; [ -z "$CLEAN" ] || docker rm -f "$CLEAN" >/dev/null 2>&1 || true'
   for _ in $(seq 40); do grep -qs ready "$out/fake-model.log" && break; sleep 0.25; done
   CLEAN=$c
   up "$c" ""
@@ -190,3 +191,4 @@ case "${1:?prepare か with-project か prepare-db か trial か rounds}" in
   rounds) shift; rounds "$@" ;;
   *) echo "prepare、with-project、prepare-db、trial、rounds のどれか" >&2; exit 2 ;;
 esac
+finish

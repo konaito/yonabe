@@ -8,7 +8,7 @@
 #   対象の会話: 最初の文が [Project changed to octo/app](/yonabe/links/l_check) で始まる会話。手元なら `t3 thread start` で起こせる
 #   道は、t3 で開いたときの /<環境>/<会話>
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"; . "$HERE/on-exit.sh"
 SRC="${1:?元の会話の道}"; DST="${2:?対象の会話の道}"; SHOTS="${3:-}"
 URL="${AC_URL:-https://$YONABE_HOST}"
 export AGENT_BROWSER_PROFILE="${AC_PROFILE:-$HOME/.agent-browser/profiles/$YONABE_NAME-verify}"
@@ -43,7 +43,7 @@ AT="(p=>p.endsWith('/'+encodeURIComponent('$DID'))||p.endsWith('/$DID')?'target'
 BACK='[data-yonabe=back]'
 clear_box() { js "document.querySelector('[data-testid=composer-editor]').focus();document.execCommand('selectAll');document.execCommand('delete');1" >/dev/null; }
 center() { js "document.querySelector('.messages-timeline-scroll').dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));document.querySelector('[data-yonabe=changed]').scrollIntoView({block:'center'});1" >/dev/null; ab wait 700 >/dev/null; }
-trap 'ab network unroute >/dev/null || true; ab set media light >/dev/null || true; ab set viewport 1280 800 >/dev/null || true' EXIT
+on_exit 'ab network unroute >/dev/null || true; ab set media light >/dev/null || true; ab set viewport 1280 800 >/dev/null || true'
 
 ab network unroute >/dev/null || true
 ab set viewport 1280 800 >/dev/null
@@ -127,3 +127,4 @@ js "document.querySelector('[data-message-role=user] button[aria-expanded=false]
 see "吹き出しを開くと、戻る画面へのリンクがある" "document.querySelector('[data-user-message-bubble] a[href^=\"/yonabe/links/\"]')?.getAttribute('href')" /yonabe/links/l_check
 [ -z "$SHOTS" ] || { js "document.querySelector('[data-user-message-bubble] a[href^=\"/yonabe/links/\"]').scrollIntoView({block:'center'});1" >/dev/null; ab wait 700 >/dev/null; ab screenshot "$SHOTS/no-script-1280-light.png" >/dev/null; }
 [ "$FAILED" = 0 ] && echo "全部通った" || { echo "通らないものがある"; exit 1; }
+finish

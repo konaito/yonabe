@@ -16,12 +16,13 @@
 #   RUNS_ACCESS_FILE   本番だけ。Access のサービストークンを {"client_id":…,"client_secret":…} で書いたファイル
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/on-exit.sh"
 if [ -z "${RUNS_URL:-}" ]; then . "$HERE/config.sh"; RUNS_URL="https://$YONABE_HOST"; fi
 die() { echo "FAIL: $*" >&2; exit 1; }
 [ -f "${RUNS_TOKEN_FILE:-}" ] || die "RUNS_TOKEN_FILE に API トークンのファイルを渡す"
 
 # 値はヘッダのファイルに書いて curl -H @file で渡す。ps に出さない
-HDR=$(mktemp); trap 'rm -f "$HDR"' EXIT; chmod 600 "$HDR"
+HDR=$(mktemp); on_exit 'rm -f "$HDR"'; chmod 600 "$HDR"
 printf 'authorization: Bearer %s\ncontent-type: application/json\n' "$(tr -d '\n' < "$RUNS_TOKEN_FILE")" > "$HDR"
 if [ -n "${RUNS_ACCESS_FILE:-}" ]; then
   jq -r '"cf-access-client-id: \(.client_id)\ncf-access-client-secret: \(.client_secret)"' "$RUNS_ACCESS_FILE" >> "$HDR"
@@ -44,10 +45,11 @@ case "${1:-}" in
       r=$(call 200 "$RUNS_URL/api/runs/$2")
       s=$(printf '%s' "$r" | jq -r .run.state)
       echo "$(date +%T) $s $(printf '%s' "$r" | jq -c '{turns:.run.turns,pr:.run.prUrl,error:.run.error.kind}')" >&2
-      case "$s" in done|failed|cancelled) printf '%s\n' "$r"; exit 0 ;; esac
+      case "$s" in done|failed|cancelled) printf '%s\n' "$r"; finish ;; esac
       [ "$(date +%s)" -lt "$end" ] || die "待ちきれなかった（${s}）"
       sleep 15
     done ;;
   raw) out=$(req -X "$2" "$RUNS_URL$3" ${4:+-d "$4"}); echo "${out##*$'\n'} ${out%$'\n'*}" ;;
   *) sed -n '2,18p' "$0"; exit 2 ;;
 esac
+finish

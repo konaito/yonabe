@@ -4,8 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
+. scripts/on-exit.sh
 IMAGE="${1:-agent-cloud:dev}"; A="ac-rt-a-$$"; B="ac-rt-b-$$"; TMP=$(mktemp -d)
-trap 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
+on_exit 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 KEY=$(openssl rand -base64 32)
 st() { worker_exec values -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
@@ -96,3 +97,4 @@ for kind in live stopped; do
   docker exec "$B" curl -sf -H "authorization: Bearer $TOKEN" http://localhost:3780/api/auth/session | grep -q '"authenticated":true' || fail "$kind: t3 の DB が戻っていない"
   docker rm -f "$B" >/dev/null; echo "ok: $kind の保存から復元"
 done
+finish
