@@ -58,8 +58,7 @@ const ctxOf = (kv: Kv) => ({ storage: kv.storage, waitUntil: () => {} }) as unkn
 /** 台ごとの偽物のコンテナ。保存した中身は id と回数で決まる */
 type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string> };
 const fakes = new Map<string, Fake>();
-function fakeContainer(id: string): Container {
-  const f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set() };
+function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set() }): Container {
   fakes.set(id, f);
   const call = (name: string) => {
     f.calls.push(name);
@@ -392,6 +391,28 @@ test("main 以外の台は、workspaces/ の外の名前の退避も戻さない
   expect(fakes.get("a")!.calls).toEqual([]);
 });
 
+test("戻さなかった別の台の退避は、控えから外すが、R2 からは消さない（#44）", async () => {
+  try {
+    bucket.set("workspaces/b/x.bin", "state-b");
+    bucket.set("old/x.bin", "state-old");
+    bucket.set("workspaces/a/y.bin", "state-a");
+    const keyBox = await seal(btoa("x".repeat(32)), SECRET, "backup-key");
+    const kv = fakeStorage();
+    kv.m.set("backups", [
+      { object: "workspaces/b/x.bin", keyBox, size: 7, at: 3, live: false },
+      { object: "old/x.bin", keyBox, size: 9, at: 2, live: false },
+      { object: "workspaces/a/y.bin", keyBox, size: 7, at: 1, live: false },
+    ]);
+    const b = new Backups(kv.storage, env, "a", fakeContainer("a"), async () => {});
+    expect(await b.restoreLatest()).toBe(1);
+    await b.saveTo(false);
+    expect([...bucket.keys()].sort()).toEqual(["old/x.bin", "workspaces/a/2026-12-01T00:00:00.000Z.bin", "workspaces/a/y.bin", "workspaces/b/x.bin"]);
+    expect((kv.m.get("backups") as { object: string }[]).map((x) => x.object)).toEqual(["workspaces/a/2026-12-01T00:00:00.000Z.bin", "workspaces/a/y.bin"]);
+  } finally {
+    restore();
+  }
+});
+
 // ---- 止め終えた台に残すもの（前の版に戻す前提）
 
 test("止め終えた台には、動いている session も alarm も残らない。止めている途中にもう一度止めても同じ", async () => {
@@ -477,6 +498,22 @@ test("起動で environmentId を読めなかった台は、見回りで読み�
     await alarm("a");
     expect(f.calls.slice(before)).not.toContain("environmentId");
     expect(await phase("a")).toBe("running");
+  } finally {
+    restore();
+  }
+});
+
+test("控えた environmentId は、Durable Object が入れ替わった後の見回りでも読み直さない（#44）", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    const { kv } = hostOf("a");
+    const f = fakes.get("a")!;
+    hosts.set("a", { kv, host: new UnitHost(kv.storage, "container:a", (x) => new Box(ctxOf(kv), env, x, fakeContainer(x, f), ledgerApi())) });
+    const before = f.calls.length;
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+    expect(f.calls.slice(before)).not.toContain("environmentId");
   } finally {
     restore();
   }

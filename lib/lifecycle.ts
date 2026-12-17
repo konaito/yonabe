@@ -40,6 +40,8 @@ export type Session = {
   cluesAt?: number;
   /** 最後に見た Codex のログインのファイルの時刻（lib/checkpoint.ts） */
   codexAuthAt?: number | null;
+  /** この起動で台帳に控えた T3 Code の environmentId。読めなかった起動は見回りで読み直す（#44） */
+  environment?: string;
 };
 /** repo を開く仕事。alarm が順に進める。一度に1つだけ */
 export type RepoJob = { name: string; state: "queued" | "opening" | "ready" | "failed"; at: number; tries: number; path?: string; error?: Text };
@@ -117,8 +119,6 @@ export class Lifecycle {
   private readonly backups: Backups;
   /** この alarm で run を1件始めたか。next() が読んで戻す */
   startedRun = false;
-  /** environmentId を台帳に控えた session の id。3780番への通信は失敗することがあり（#2）、読めなかった起動は見回りで読み直す（#44） */
-  private reportedEnvironment: string | null = null;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -299,13 +299,17 @@ export class Lifecycle {
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
-  /** 台帳の記録（log）は60件までなので、読めなかったことを台帳に知らせるのは起動のときの1回だけにする */
+  /**
+   * 3780番への通信は失敗することがある（#2）。起動のときは必ず読み、見回りでは控えていないときだけ読む。
+   * 台帳の記録（log）は60件までなので、読めなかったことを台帳に知らせるのは起動のときの1回だけにする
+   */
   private async reportEnvironment(s: Session, booting: boolean): Promise<StopReason | null> {
-    if (!this.unit || this.reportedEnvironment === s.id) return null;
+    if (!this.unit || (!booting && s.environment)) return null;
     const environment = await this.container.environmentId().catch(() => null);
     if (!environment && !booting) return null;
     const conflict = await this.unit.ready(s, environment);
-    if (environment) this.reportedEnvironment = s.id;
+    if (environment) await this.patch({ environment });
+    else if (s.environment) await this.patch({ environment: undefined });
     return conflict;
   }
 

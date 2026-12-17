@@ -73,7 +73,8 @@ export class Backups {
     // 壊れた退避は数に入れずに消す。戻せる新しい3つを残す
     const keep = all.filter((b) => !b.broken).slice(0, KEEP_BACKUPS);
     await this.kv.put("backups", keep);
-    for (const old of all.filter((b) => !keep.includes(b))) await bucket.delete(old.object);
+    // 戻すのを断った別の台の退避にも broken が付く。控えからは外すが、持ち主の台の退避なので R2 からは消さない（#44）
+    for (const old of all.filter((b) => !keep.includes(b) && ownBackup(this.id, b.object))) await bucket.delete(old.object);
     await this.note("saved", { live, size: saved.size, packMs: saved.ms, totalMs: Date.now() - t0 });
   }
 }
