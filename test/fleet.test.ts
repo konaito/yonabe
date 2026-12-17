@@ -519,6 +519,28 @@ test("控えた environmentId は、Durable Object が入れ替わった後の�
   }
 });
 
+test("途中で切れた起動をやり直して environmentId を読めなかったら、前の試みで控えた値を消し、見回りで読み直す（#44）", async () => {
+  try {
+    max = 2;
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    hostOf("a");
+    const kv = unitKv("a");
+    kv.m.set("session", { ...(kv.m.get("session") as Session), tries: 1, environment: "env-old" });
+    ledgerKv.m.set("environments", { "env-old": "a" });
+    const f = fakes.get("a")!;
+    f.fail.add("environmentId");
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+    expect((await session("a"))?.environment).toBeUndefined();
+    f.fail.delete("environmentId");
+    await alarm("a");
+    expect(ledgerKv.m.get("environments")).toEqual({ "env-a": "a" });
+    expect((await session("a"))?.environment).toBe("env-a");
+  } finally {
+    restore();
+  }
+});
+
 test("見回りで読み直した environmentId が別の台のものなら、上書きせずに env-conflict で止める（#44）", async () => {
   try {
     max = 2;
