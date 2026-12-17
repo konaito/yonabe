@@ -190,7 +190,7 @@ Googleのサーバは、方針によって、道具の呼び出しの途中で�
 
 ## APIのrunとの区別
 
-Workerは、どのコンテナからの要求かは見分けられる。SandboxのDurable Objectがinterceptを登録するときに、自分の名前（コンテナのid）をpropsに入れるためである（`lib/egress-intercept.ts`）。コンテナの中のプロセスはpropsを書き換えられない。同じコンテナの中のどのスレッドからの要求かは、見分けられない。どの会話も同じ利用者で動き、スレッドのidのヘッダも目印も偽れるためである。そこで、要求の中身ではなく時期で分ける。
+Workerは、どのコンテナからの要求かは見分けられる。SandboxのDurable Objectがinterceptを登録するときに、自分の名前（コンテナのid）をpropsに入れるためである（`lib/egress-intercept.ts`）。propsは登録のときにDurable Objectが決め、コンテナが送る要求の中には無い。同じコンテナの中のどのスレッドからの要求かは、見分けられない。どの会話も同じ利用者で動き、スレッドのidのヘッダも目印も偽れるためである。そこで、要求の中身ではなく時期で分ける。
 
 - runが`starting`か`running`の間は、「APIのrunにも許す」を選んだサーバだけを通す。`initialize`と`tools/list`も断る
 - この間は、画面のスレッドも同じ制限を受ける。runが終わると、同じスレッドからまた使える
@@ -202,7 +202,7 @@ Workerは、どのコンテナからの要求かは見分けられる。Sandbox�
 
 偽れない区別には、runを1件ずつ別のコンテナで動かす必要がある。コンテナのidは、中継の判定（台帳の`mcpOpen`）に渡している。いまはrunが全部`main`で動き、runとコンテナの対応が無いので、判定はどのコンテナでも同じにしている。runを1件ずつ別のコンテナで動かせば（#4の案の7）、runのコンテナからの要求だけを絞れる。
 
-本番でSandboxの名前を読めるかは、確かめていない。読めないときはidが無いまま中継に届き、記録のコンテナの欄が`null`になる。判定は変わらない。Sandboxは起動のたびに、登録したidを`{"egress":"intercept","container":…}`の1行でログに出す。
+本番でSandboxの名前を読めるかは、確かめていない。読めないときはidが無いまま中継に届き、`GET /yonabe/api/mcp`の`calls[].container`が`null`になる。判定は変わらない。Sandboxは、interceptを登録するたびに、そのidを`{"egress":"intercept","container":…}`の1行でログに出す。
 
 ## 呼び出しの記録
 
@@ -233,7 +233,7 @@ viteとDocker、GitHubのMCP（`https://api.githubcopilot.com/mcp/`）、`gh aut
 
 `scripts/mcp-gateway-check.sh`で、登録から消すまでを通しで確かめられる。
 
-コンテナの見分けは、2026-12-17に1回試した。`main`と台を1つずつ起こし、それぞれの中からcurlで中継へ送った。記録のコンテナの欄は、`main`の中から送った要求が`main`、台の中から送った要求が台のidになった。台は、コミットしない確かめ用の経路から台帳の`startUnit`で起こした。
+コンテナの見分けは、2026-12-17に1回試した。`main`と台を1つずつ起こし、それぞれの中からcurlで中継へ送った。`calls[].container`は、`main`の中から送った要求が`main`、台の中から送った要求が台のidになった。台は、コミットしない確かめ用の経路から台帳の`startUnit`で起こした。
 
 ### OAuthでログインするサーバ（手元）
 
