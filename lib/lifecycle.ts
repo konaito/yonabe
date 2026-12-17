@@ -40,6 +40,8 @@ export type Session = {
   cluesAt?: number;
   /** 最後に見た Codex のログインのファイルの時刻（lib/checkpoint.ts） */
   codexAuthAt?: number | null;
+  /** この起動で台帳に控えた T3 Code の environmentId。読めなかった起動は見回りで読み直す（#44） */
+  environment?: string;
 };
 /** repo を開く仕事。alarm が順に進める。一度に1つだけ */
 export type RepoJob = { name: string; state: "queued" | "opening" | "ready" | "failed"; at: number; tries: number; path?: string; error?: Text };
@@ -265,7 +267,7 @@ export class Lifecycle {
       await this.container.waitForT3();
       await mark("t3");
       await this.ensureBearer();
-      if (this.unit) conflict = await this.unit.ready(s, await this.container.environmentId().catch(() => null));
+      conflict = await this.reportEnvironment(s, true);
       await this.ledger.dropLostTargets(savedAt);
       await mark("ready");
     } catch (e) {
@@ -297,6 +299,20 @@ export class Lifecycle {
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
+  /**
+   * 3780番への通信は失敗することがある（#2）。起動のときは必ず読み、見回りでは控えていないときだけ読む。
+   * 台帳の記録（log）は60件までなので、読めなかったことを台帳に知らせるのは起動のときの1回だけにする
+   */
+  private async reportEnvironment(s: Session, booting: boolean): Promise<StopReason | null> {
+    if (!this.unit || (!booting && s.environment)) return null;
+    const environment = await this.container.environmentId().catch(() => null);
+    if (!environment && !booting) return null;
+    const conflict = await this.unit.ready(s, environment);
+    if (environment) await this.patch({ environment });
+    else if (s.environment) await this.patch({ environment: undefined });
+    return conflict;
+  }
+
   /** t3 の bearer は退避の中の DB に行があるので、戻した後も同じものが通る。通らないときだけ発行する */
   private async ensureBearer() {
     const b = await this.kv.get<Bearer>("bearer");
@@ -322,6 +338,8 @@ export class Lifecycle {
       await this.kv.put("lastError", msg("container_lost"));
       return this.close("lost");
     }
+    const conflict = await this.reportEnvironment(s, false);
+    if (conflict) return this.beginStop(conflict);
     // 開いた直後は、ターンが無くても止める時刻を延ばす
     if (await this.ledger.runRepoJob()) s = { ...s, lastTurnAt: Date.now() };
     // No project の会話から頼まれた repo で始める
