@@ -14,7 +14,6 @@ export const DROP: Drop[] = [
   { re: /^\.claude\/rules\/production\.md$/, why: "持ち主の本番と、書き出しの決まり" },
   { re: /^(deploy\/|\.github\/workflows\/(void-deploy|deploy-public)\.yml$)/, why: "持ち主の本番のデプロイ" },
   { re: /^scripts\/(e2e\.sh|concurrency\.sh|measure-start\.sh|cost\.py|proxy\.ts)$/, why: "docs/01 の試作だけで使う台本" },
-  { re: /^scripts\/gen-history\.mjs$/, why: "docs/02 の計測で使う合成データの台本" },
 ];
 
 export const isPublic = (file: string): boolean => !DROP.some((d) => d.re.test(file));
