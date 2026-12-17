@@ -1345,9 +1345,10 @@ class WorkspaceObject extends DurableObject<Env> {
     for (const old of ids.slice(KEEP_RUNS)) await this.forgetRun(old);
     await this.note("run-queued", { run: run.id, repo: run.repo, issue: run.issue, ...(run.kind ? { kind: run.kind } : {}), ...(run.pr ? { pr: run.pr } : {}) });
     if (run.container) {
+      // 先に見張りを予約する。台を起こす途中でデプロイなどで切れても、待ったまま残さない
+      await this.armWatch();
       await this.dispatchRuns();
       if (run.container in (await this.fleet.units())) await this.fleet.wake(run.container);
-      await this.armWatch();
       const placed = (await this.getRun(run.id)) ?? run;
       return placed.state === "failed" && placed.error ? { status: 429, error: placed.error.message } : { status: 202, run: placed };
     }
@@ -1731,8 +1732,8 @@ class WorkspaceObject extends DurableObject<Env> {
     let holding = false;
     for (const r of await this.activeRuns()) {
       if (placeOf(r) !== at) continue;
-      // main は、順番待ちの run があれば止めない。run の台は止めてよい。続きがあれば台帳が起こし直す
-      if (!r.container || r.state !== "queued") holding = true;
+      // main は、順番待ちの run があれば止めない。run の台は、やり直しの間隔を待つ間だけ止めない。ほかの続きは、止まった後でも台帳が起こし直す
+      if (!r.container || r.state !== "queued" || (r.waitUntil ?? 0) > now) holding = true;
       if (r.state === "starting" && r.startedAt !== undefined && now - r.updatedAt > 10 * 60_000) await this.resumeStart(r);
       else if (r.state === "running") running.push(r);
     }

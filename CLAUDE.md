@@ -38,7 +38,8 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - `getSandbox`を呼ぶのは`lib/container.ts`だけにする。省いた設定が既定値で上書きされるため
 - 本番では、`node`のexecもrootと同じcapabilityを持って始まる。t3とその子からは`container/start-t3.sh`が、Workerのコマンドからは`lib/container.ts`の`run()`が外す（docs/03）。手元のDockerはどのexecにも持たせないので、権限が関わる変更は、`scripts/prod-shape.sh`で本番の形を作って試す
 - コンテナのコマンドは`run()`だけから流す。`user: "root"`か`hide: "values"`を足すときは、会話が書き換えられるコードを動かさないことを確かめ、docs/03の表と`test/container.test.ts`を直す。repoの中でgitを流すときは`container/repo-git.mjs`を使う。この3つと`container/sandbox-shim.sh`を変えたときは`bun scripts/exec-caps-check.ts <イメージ>`を流す
-- repoを開くのはDurable Objectだけで、画面からは`openRepo`（repoJob）、APIのrunからはalarmの中の`deliver`、No projectの会話からはalarmの中の`advanceLink`が開く。どれもalarmの中で順に動き、同時にcloneしない
+- repoを開くのはDurable Objectだけで、画面からは`openRepo`（repoJob）、APIのrunからはalarmの中の`lib/run-driver.ts`、No projectの会話からはalarmの中の`advanceLink`が開く。1台の中ではalarmの中で順に動き、同時にcloneしない
+- `limits.containers`が2以上なら、APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておく。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。既定の1のときにrunを`main`で始める道は、#4の案の10で消す
 - 止める条件（15分、6時間、月40時間、1台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す
 - alarm、タイマー、再試行、ループ、SQLを足すか変えたら、`CONTRIBUTING.ja.md`の「課金が止まらなくなる書き方」を確かめる
 - コンテナの歯止め（既定のブランチへのpush、force push、マージ、トークンの表示などを止める）はコマンドを見るだけで、回り道がある。値は読めなくても、中継を通してトークンの権限で操作できる。文書とREADMEでそう書き、GitHubのブランチの保護と、repoを絞ったfine-grainedのトークンを勧める

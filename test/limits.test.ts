@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, usedMs } from "../lib/limits";
 import { codeOf } from "../lib/messages";
-import { containerLimit } from "../lib/limits";
+import { containerLimit, runContainerLimit } from "../lib/limits";
 import { nextStep, pickNext, type Run } from "../lib/runs";
 
 const H = 3_600_000;
@@ -125,4 +125,14 @@ test("同時に動かすコンテナの数は既定で1。設定ファイルの�
   for (const v of ["0", "-1", "x", "0.5"]) expect(containerLimit({ MAX_CONTAINERS: v })).toBe(1);
   expect(LIMIT_KEYS as string[]).not.toContain("containers");
   expect(readLimits({ MAX_CONTAINERS: "3" })).toEqual(readLimits({}));
+});
+test("run の台に使えるのは、同時の台数より1つ少ない数まで。1台なら0で、run は main で動く（#50）", () => {
+  expect([undefined, "1", "2", "5"].map((v) => runContainerLimit({ MAX_CONTAINERS: v }))).toEqual([0, 0, 1, 4]);
+});
+test("台を絞って次の run を選んでも、同時の本数は全部の台を合わせて数え、同じスレッドの順番は守る（#50）", () => {
+  const r = (id: string, state: Run["state"], container?: string, threadId?: string) => ({ id, state, container, threadId }) as Run;
+  const onUnits = (x: Run) => x.container !== undefined;
+  expect(pickNext([r("a", "running"), r("b", "queued"), r("c", "queued", "u")], now, 2, onUnits)?.id).toBe("c");
+  expect(pickNext([r("a", "running"), r("b", "running", "v"), r("c", "queued", "u")], now, 2, onUnits)).toBeNull();
+  expect(pickNext([r("a", "running", "u", "t"), r("b", "queued", "u", "t")], now, 3, onUnits)).toBeNull();
 });

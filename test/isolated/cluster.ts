@@ -98,7 +98,8 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     b.log.push("boot");
   }
   b.log.push(name);
-  if (b.fail.has(name)) throw new Error(`${name} failed`);
+  const failure = [...b.fail].find((f) => f === name || f.startsWith(`${name}: `));
+  if (failure) throw new Error(failure === name ? `${name} failed` : failure);
   await b.during.get(name)?.();
   if (name === "github.mjs open") {
     const repo = argv.at(-1)!;

@@ -254,6 +254,27 @@ test("質問への答え、催促、やり直しを台が送る。間隔を待�
   expect(github.comments).toHaveLength(1);
 });
 
+test("スレッドを起こせずにやり直す間、台を止めない。止めるまでの時間が一番短い1分でも、同じ台でやり直す", async () => {
+  put("limitOverrides", { apiIdleMinutes: 1 });
+  const a = await post();
+  boxOf(a.container!).fail.add("t3 thread start: timeout");
+  await until("retry", () => state(a.id) === "queued");
+  boxOf(a.container!).fail.clear();
+  await running(a.id);
+  expect([run(a.id).startTries, boxOf(a.container!).boots]).toEqual([1, 1]);
+});
+
+test("台を起こす途中で台帳が切れても、見張りが並べ直して始める", async () => {
+  const a = await post();
+  await running(a.id);
+  const b = await post();
+  expect(alarmOf("main")).not.toBeNull();
+  put(`run:${b.id}`, { ...run(b.id), state: "starting" });
+  await finish(a.id);
+  await running(b.id);
+  expect(run(b.id).startTries).toBe(1);
+});
+
 test("1件の時間の上限で、台の Claude Code を止めてから run を終える", async () => {
   const a = await post();
   await running(a.id);

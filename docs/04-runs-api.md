@@ -50,11 +50,12 @@ queued → starting → running → done / failed / cancelled
 ```
 
 1. 受け付けるとき、Worker が GitHub で repo と issue を読む。PR の番号、閉じた issue、トークンの無い owner はここで断る
-2. コンテナが止まっていれば起こす。run だけが起こしたコンテナは、run が全部終わってターンも無ければ3分（画面の「コンテナの設定」で1〜60分に変えられる）で止める。人が画面で起動を押したり repo を開いたりしたら、ふだんの15分に戻る。t3 の画面を開いてターンを送っただけでは3分のままである
-3. 同時に動かすのは2件まで（`limits.parallelRuns`、1〜4。画面でも変えられる）。1回の alarm で始めるのは1件で、始めたらすぐ次の alarm を予約する
-4. repo を開き、`t3 thread start` で worktree のスレッドを起こす。ブランチは `yonabe/issue-<番号>-<run の id の末尾6文字>`、元は `origin/<既定のブランチ>`。最初の依頼は issue の題、本文、新しいコメント20件を印の中に入れ、信用できない入力として扱うよう書く。本文とコメントを入れるのは、`author_association` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）が書いたものだけである。ほかの人が立てた issue は、題と書いた人だけを入れる。ほかの人のコメントは入れず、入れなかった件数を書き、gh で読みに行かないよう頼む
-5. 1分ごとの alarm で、t3 の MCP の `t3_thread_read` を読むだけのトークンで呼び、状態を見る
-6. ターンが終わったら、背面で動いているサブエージェントが無いことを確かめてから、GitHub でそのブランチの PR を探す。あれば done。本文に `Closes #N` が無ければ Worker が足す
+2. run を動かすコンテナを決める。`limits.containers` が1（既定）なら、入口の `main` で動かす。2以上なら、会話ごとに専用のコンテナを使い、枠が空いていなければ空くまで待つ（[docs/10](10-containers.md) の「run の台」）。下の「コンテナ」は、その run のコンテナを指す
+3. コンテナが止まっていれば起こす。run だけが起こしたコンテナは、run が全部終わってターンも無ければ3分（画面の「コンテナの設定」で1〜60分に変えられる）で止める。人が画面で起動を押したり repo を開いたりしたら、ふだんの15分に戻る。t3 の画面を開いてターンを送っただけでは3分のままである
+4. 同時に動かすのは、全部のコンテナを合わせて2件まで（`limits.parallelRuns`、1〜4。画面でも変えられる）。1台で1回の alarm に始めるのは1件で、始めたらすぐ次の alarm を予約する
+5. repo を開き、`t3 thread start` で worktree のスレッドを起こす。ブランチは `yonabe/issue-<番号>-<run の id の末尾6文字>`、元は `origin/<既定のブランチ>`。最初の依頼は issue の題、本文、新しいコメント20件を印の中に入れ、信用できない入力として扱うよう書く。本文とコメントを入れるのは、`author_association` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）が書いたものだけである。ほかの人が立てた issue は、題と書いた人だけを入れる。ほかの人のコメントは入れず、入れなかった件数を書き、gh で読みに行かないよう頼む
+6. 1分ごとの alarm で、t3 の MCP の `t3_thread_read` を読むだけのトークンで呼び、状態を見る
+7. ターンが終わったら、背面で動いているサブエージェントが無いことを確かめてから、GitHub でそのブランチの PR を探す。あれば done。本文に `Closes #N` が無ければ Worker が足す
 
 ### 止める条件と失敗の分け方
 
@@ -70,6 +71,8 @@ queued → starting → running → done / failed / cancelled
 | 認証、権限、404 | 1回で止める |
 | スレッドを起こせない | 切れたもの（タイムアウト、接続の失敗）だけ1分あけて1回やり直す。t3 や git がはっきり断ったもの（設定の誤りなど）はやり直さず、failed にして issue に失敗の種類を書く |
 | それ以外の失敗 | 1分、2分、4分の間をあけて「続けて」を送る。3回まで |
+| コンテナが途中で止まった | そのコンテナの run だけを failed（stopped）にする |
+| 専用のコンテナの枠が24時間空かない | failed（timeout、`run_queue_timeout`）にし、issue に失敗の種類を書く |
 | コンテナが止まった | 動いている run を全部 failed（stopped）にし、止まった理由を書く |
 | スレッドが読めない | 読めないまま30分たてば failed（timeout） |
 
@@ -159,7 +162,7 @@ t3 はプロジェクトに既定のモデルが無いと、モデルを省い�
 
 ## run の記録
 
-run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/threads/<環境>/<スレッド>`）、`worktreePath`、`branch`、`prNumber`、`prUrl`、`turns`、`error` を持つ。Durable Object に `run:<id>` の1件1キーで置き、新しい順の id を500件まで持つ。続きの run は、このほかに `kind`（`issue`、`follow-up`、`pr`）、`parent`、`pr`、`text` を持つ。履歴と続きの決まりは docs/05 にある。
+run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/threads/<環境>/<スレッド>`）、`worktreePath`、`branch`、`prNumber`、`prUrl`、`turns`、`error` を持つ。専用のコンテナで動かす run は `container` にそのコンテナの id を持ち、`main` の run には無い。API が返す `threadUrl` は、専用のコンテナの run では `null` である。画面がまだそのスレッドを開けないためである。Durable Object に `run:<id>` の1件1キーで置き、新しい順の id を500件まで持つ。続きの run は、このほかに `kind`（`issue`、`follow-up`、`pr`）、`parent`、`pr`、`text` を持つ。履歴と続きの決まりは docs/05 にある。
 
 ## API トークン
 
@@ -242,7 +245,7 @@ run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英�
 - 祖先の claude から切り離して環境変数も消した push は、Claude Code の作業と見分けられない
 - root の持ち物の hook と managed settings は、会話のコマンドから書き換えられない。Worker の exec を通す道も塞いだ（docs/03 の「Workerのコマンドからcapabilityを外す」）
 - run のファイルを置く前の最初の道具の呼び出しは、画面のスレッドとして扱う。ファイルは `t3 thread start` が返った直後に置く
-- `/tmp` は退避しないので、コンテナを起こし直すと run のファイルが無くなる。そこで、起動のたびに t3 を立てる前に、スレッドのある run の分を全部書き直す。人が t3 の画面から古いスレッドを再開しても、歯止めはその run の repo とブランチを使う（手元の Docker で、起こし直した後に別の repo への push が終了コード2で止まるのを確かめた）
+- `/tmp` は退避しないので、コンテナを起こし直すと run のファイルが無くなる。そこで、起動のたびに t3 を立てる前に、そのコンテナのスレッドのある run の分を全部書き直す。人が t3 の画面から古いスレッドを再開しても、歯止めはその run の repo とブランチを使う（手元の Docker で、起こし直した後に別の repo への push が終了コード2で止まるのを確かめた）
 
 確実に止めるには、GitHub のブランチの保護か ruleset で、既定のブランチへの直接の push、force push、削除を止め、マージに承認を要求する。ブランチの保護と ruleset を変える要求は、知っている道を Worker が断る（拒否のリストなので漏れがありうる）。預けるトークンは、run を流す repo だけに絞った fine-grained のものにする。private の repo でこれを使うには、GitHub の有料のプランが要る（試験用の private repo で `branches/main/protection` が 403 を返した）。
 

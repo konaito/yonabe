@@ -219,6 +219,8 @@ Errors look like `{"error":"…","code":"run_exists"}`. Branch on `code`, which 
 
 It starts a stopped container. A container started only by the API stops 3 minutes after its runs end. Each run gets 30 minutes and at most 3 turns: the request, one answer if Claude asks a question, and one reminder if no pull request appears. When a run fails, Yonabe writes the kind of failure on the issue once, unless someone stopped or cancelled it. Two runs go at once. More wait in a queue of up to 20.
 
+Runs normally share one container with your chats. Set `limits.containers` to 2 or more, and each run's session gets a container of its own. One container is always kept free for the page, so the number of run containers is at most one less than `limits.containers`. When none is free, the run waits. You cannot open a session in its own container in T3 Code yet, but you can send follow-ups through the API. You pay for each container while it runs.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `access.runsAud` | none | AUD of the `/api/runs` Access application. Without it only people who can sign in reach `/api/runs` |
@@ -315,7 +317,7 @@ Claude Code saves these values in its settings file. The API token alone is not 
 | `limits.monthlyHours` | `40` | Container hours per month (UTC). It will not start past this, and stops when it gets there |
 | `limits.sessionHours` | `6` | Longest single run |
 | `limits.idleMinutes` | `15` | Minutes without a running turn before it stops |
-| `limits.containers` | `1` | How many containers may run at once. Not changeable from the page |
+| `limits.containers` | `1` | How many containers may run at once. With 2 or more, API runs get containers of their own. Not changeable from the page |
 | `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true` refuses to start and stops a running container |
 | `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing |
@@ -410,7 +412,7 @@ It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login 
 
 ## Limits
 
-- One container and one workspace per installation
+- One container for the page and one workspace per installation
 - Only `~/work`, T3 Code's data and worktrees, `~/.claude`, `~/.codex` (without the Codex binaries, temporary files, logs, and the plugins Codex downloads again from your ChatGPT account at each start) and `~/.gitconfig` are saved. Tools you install elsewhere are gone after a stop
 - Chats and terminals in the container cannot do anything that needs root. `apt-get install` does not work, and neither does updating Claude Code with **Update** in T3 Code's settings. `npm install -g` works
 - The Codex sign-in is refreshed as you use it. It can stop working, for example after a restore from an older backup. Then sign in again ([docs/09](docs/09-codex-agy.md), in Japanese)
