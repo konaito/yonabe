@@ -18,6 +18,7 @@
 # 終わったら、保存した値を消してコンテナを止める。見つかれば終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 URL="${AC_URL:-http://localhost:5325}"
 # 保存してある鍵とトークンを上書きして消すので、手元の開発サーバーにだけ向ける
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
@@ -33,7 +34,7 @@ cleanup() {
   api DELETE /yonabe/api/github/tokens '{"owner":null}' >/dev/null 2>&1 || true
   api POST /yonabe/api/stop >/dev/null 2>&1 || true
 }
-trap 'cleanup; rm -f "${MARK:-}"' EXIT
+on_exit 'cleanup; rm -f "${MARK:-}"'
 
 # 値を保存すると、動いているコンテナは止まる。止まりきってから起こす
 wait_phase() { # <phase> <回数>
@@ -87,3 +88,4 @@ done
 [ -s "$MARK" ] && bad=1
 
 if [ "$bad" = 0 ]; then echo "PASS"; else echo "FAIL"; exit 1; fi
+finish

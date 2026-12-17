@@ -4,8 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
+. scripts/on-exit.sh
 IMAGE="${1:-agent-cloud:dev}"; A="ac-rt-a-$$"; B="ac-rt-b-$$"; TMP=$(mktemp -d)
-trap 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
+on_exit 'docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$TMP"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 KEY=$(openssl rand -base64 32)
 st() { worker_exec values -e AGENT_CLOUD_BACKUP_KEY="$2" "$1" node /opt/agent-cloud/state.mjs "${@:3}"; }
@@ -182,3 +183,4 @@ putc "$B" "$TMP/claude.bin"; st "$B" "$CKEY" claude-apply >/dev/null || fail "sy
 [ "$(docker exec "$B" readlink /home/node/.claude/settings.json)" = ../.codex/auth.json ] || fail "settings.json の symlink がそのまま写らない"
 docker exec "$B" grep -rl roundtrip-fake /home/node/.claude && fail "symlink の先の Codex のログインが写った"
 docker rm -f "$B" >/dev/null; echo "ok: main の ~/.claude の写し"
+finish

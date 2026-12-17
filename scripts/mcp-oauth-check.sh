@@ -10,6 +10,7 @@
 # vite、偽物、コンテナ、ブラウザは、終わると自分が起こした分だけを止める。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 OUT="${1:-}"; [ -z "$OUT" ] || mkdir -p "$OUT"
 [ -f .env ] || { echo ".env が無い。AGENT_CLOUD_SECRET と DEV_NO_AUTH=1 を書く（.claude/skills/verify-yonabe/SKILL.md の「手元」）" >&2; exit 2; }
 NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
@@ -39,7 +40,7 @@ cleanup() {
   [ -z "$GFAKE_PID" ] || kill "$GFAKE_PID" 2>/dev/null || true
   rm -rf "$WORK"
 }
-trap cleanup EXIT
+on_exit cleanup
 bad=0
 check() { # <名前> <実際> <期待>
   if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1"; echo "    実際: ${2:0:300}"; echo "    期待: ${3:0:300}"; bad=1; fi
@@ -218,3 +219,4 @@ check "Worker が vite に出したログに、トークンと貼った secret �
 check "Worker が vite に出したログに、code の付いた URL が無い" "$(grep -cE '[?&]code=' "$WORK/vite.log" || true)" 0
 [ -z "$OUT" ] || { fake > "$OUT/fake-service.json"; gfake > "$OUT/fake-google-service.json"; }
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; exit 1; fi
+finish

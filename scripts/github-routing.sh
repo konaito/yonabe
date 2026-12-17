@@ -2,7 +2,8 @@
 # GitHub のトークンの振り分け（container/github.mjs、git-credential-agent-cloud.sh、gh-shim.sh）を、偽のトークンで確かめる。GitHub には触らない
 set -euo pipefail
 IMAGE="${1:-yonabe:dev}"; C="ac-gh-$$"
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+. "$(dirname "$0")/on-exit.sh"
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
 bad=0
 is() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1: 「$2」（期待は「$3」）"; bad=1; fi; }
@@ -44,4 +45,4 @@ apply '{"default":null,"tokens":[]}'
 is "消すと git に返さない" "$(git_token org-b/z.git github.com)" ""
 is "消すと gh に渡さない" "$(gh /tmp/org-b 'auth token')" ""
 is "消すとファイルが残らない" "$(ex 'ls /tmp/agent-cloud | wc -l' | tr -d ' ')" 0
-exit $bad
+finish "$bad"

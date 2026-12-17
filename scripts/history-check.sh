@@ -10,6 +10,7 @@
 # 起こしたコンテナは、終わったときに名前で消す
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/on-exit.sh
 : "${AC_ENV_FILE:?ANTHROPIC_API_KEY を書いたファイルを AC_ENV_FILE で渡してください}"
 IMAGE=yonabe:history
 C="yonabe-history-$$"
@@ -17,7 +18,7 @@ MODEL=claude-haiku-5-5
 if [ "${1:-}" != --no-build ]; then
   docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
 fi
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
 
 bad=0
@@ -74,3 +75,4 @@ r=$(turn "$tid" 'What codeword did I ask you to remember at the start? Reply wit
 [[ "$r" == *PINEAPPLE-42* ]] && ok "前の会話を覚えている（${r}）" || ng "前の会話: $r"
 
 [ "$bad" = 0 ] && echo "全部通った" || { echo "失敗あり"; exit 1; }
+finish

@@ -11,13 +11,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
+. scripts/on-exit.sh
 IMAGE=yonabe:codex-hook
 NATIVE=$IMAGE-native
 C="yonabe-codex-hook-$$"
 BUILD=1
 [ "${1:-}" = --no-build ] && BUILD=0
 if [ "$BUILD" = 1 ]; then docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; fi
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 
 bad=0
 ok() { echo "ok: $1"; }
@@ -222,3 +223,4 @@ has "審査を通っても、main への push は止まる" "Pushes to main are 
 has "審査を通っても、root の持ち物の hook に書けない" "Permission denied" "$(line out-rootfile "$out")"
 
 [ "$bad" = 0 ] && echo "全部 ok" || { echo "FAIL があります"; exit 1; }
+finish

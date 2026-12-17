@@ -8,7 +8,8 @@
 set -uo pipefail
 U="${RUNS_URL:?RUNS_URL に手元の vite の URL を渡す}"
 case "$U" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "FAIL: 手元の URL だけを受ける: $U" >&2; exit 2 ;; esac
-D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+. "$(dirname "$0")/on-exit.sh"
+D=$(mktemp -d); on_exit 'rm -rf "$D"'
 web() { curl -s -H "origin: $U" -H 'content-type: application/json' "$@"; }
 web -X POST "$U/yonabe/api/tokens" -d '{"name":"scope-check","repo":"acme/allowed","allow":["acme/allowed"],"text":false}' > "$D/t.json"
 jq -r .value "$D/t.json" > "$D/tok" && id=$(jq -r .id "$D/t.json")
@@ -32,4 +33,4 @@ check "既定の repo" not403 POST /api/runs '{"issue":1}'
 code=$(web -o /dev/null -w '%{http_code}' -X PATCH "$U/yonabe/api/tokens" -d "{\"id\":\"$id\",\"allow\":\"other/*\"}")
 [ "$code" = 400 ] && echo "OK 既定の repo を外す範囲の変更は 400" || { echo "NG 既定の repo を外す範囲の変更が $code"; bad=1; }
 web -X DELETE "$U/yonabe/api/tokens" -d "{\"id\":\"$id\"}" > /dev/null
-exit $bad
+finish "$bad"
