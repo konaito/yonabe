@@ -140,7 +140,7 @@ curl -X POST https://<host>/api/runs/r_…/messages -H … -d '{"text":"README �
 
 戻した後の段は、どちらの大きさでも一番速い回が3.4秒だった。退避が大きいと、遅い回だけがさらに遅くなる。
 
-合成の記録は `~/.claude/projects` にだけ置き、T3 Code のデータベースは大きくしていない。手元の Docker で、退避の中身を1つずつ変えて交互に起こした（`scripts/startup-stages.sh`）。比べたのは、300件を `~/.claude/projects` に置いた退避と、同じ300件を T3 Code と Claude Code が読まない場所に置いた退避と、戻した後に書き出しを待ってから T3 Code を立てる形である。どれも、T3 Code が立つまでの時間と CPU 時間が、小さい退避と変わらなかった。結果と、Cloudflare の上で確かめる手順は #3 にある。
+合成の記録は `~/.claude/projects` にだけ置き、T3 Code のデータベースは大きくしていない。手元の Docker で、退避の中身を1つずつ変えて交互に起こした（`scripts/startup-stages.sh`）。比べたのは、300件を `~/.claude/projects` に置いた退避と、同じ300件を T3 Code と Claude Code が読まない場所に置いた退避と、戻した後に書き出しを待ってから T3 Code を立てる形である。どれも、T3 Code が立つまでの時間と CPU 時間が、小さい退避と変わらなかった。T3 Code のスレッドを300本足してデータベースだけを大きくした退避では、T3 Code が答えてから ready までが約1.9秒延び、画面は一度「Still connecting」になった。結果と、Cloudflare の上で確かめる手順は #3 にある。
 
 ## 確かめたこと
 
