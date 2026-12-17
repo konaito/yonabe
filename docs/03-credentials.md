@@ -407,6 +407,8 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - 写した台の`claude`の最初の知らせ（init）に、写したskill、エージェント、コマンド、pluginが出る
 - 台の退避には、写す分が入らない
 
+`scripts/exec-caps-check.ts`は、写しを作る命令と広げる命令の書き先を、rootの持ち物へのsymlinkに替えても、rootの持ち物が変わらないことを見る。会話の側から`/proc`を読んでも、写しの鍵が見えないことも見る。
+
 ## 残らないことの確認
 
 手元のコンテナで、本物のGitHubのトークンとAPIキーを入れ、PRボタンとghの両方でPRを出した後に検索した。探したのは、GitHubのトークン、APIキーの全体、APIキーの末尾20文字、先に入れた偽のsetup-tokenの4つである。
