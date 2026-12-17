@@ -407,6 +407,8 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 - 写した台の`claude`の最初の知らせ（init）に、写したskill、エージェント、コマンド、pluginが出る
 - 台の退避には、写す分が入らない
 
+台本の外で、GitHubのmarketplace（`claude-plugins-official`）から入れたplugin 3つを写した。`.in_use`の無い写しを空の台に広げると、initに3つが出た。2回起こしても、pluginの版は消えなかった（手元のDocker、1回）。
+
 `scripts/exec-caps-check.ts`は、写しを作る命令と広げる命令の書き先を、rootの持ち物へのsymlinkに替えても、rootの持ち物が変わらないことを見る。会話の側から`/proc`を読んでも、写しの鍵が見えないことも見る。
 
 ## 残らないことの確認

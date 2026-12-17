@@ -226,6 +226,7 @@ async function unpackTo(file, plain) {
   closeSync(fd);
   const decipher = createDecipheriv("aes-256-gcm", key(), iv);
   decipher.setAuthTag(tag);
+  // 最後の認証タグまで確かめてから展開する。途中で切れたものや書き換えられたものは、ここで例外になる
   await pipeline(createReadStream(file, { start: IV, end: size - TAG - 1 }), decipher, createZstdDecompress(), createWriteStream(plain, { mode: 0o600 }));
   return size;
 }
