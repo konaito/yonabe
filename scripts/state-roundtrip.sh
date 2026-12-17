@@ -119,6 +119,15 @@ docker exec "$A" node -e '
     hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/home/node/rt-missing-hook.sh" }, { type: "http", url: "https://example.com/hook", headers: { Authorization: "Bearer rt-hook-value" } }] }] } });
   j.extraKnownMarketplaces.other = { source: { source: "url", url: "https://example.com/m.json", headers: { Authorization: "Bearer rt-market-value" } } };
   fs.writeFileSync(f, JSON.stringify(j, null, 2));'
+# claude の最初の知らせ（init）を待って止める。モデルには届かない宛先を渡す
+init() {
+  docker exec "$1" sh -c 'cd /tmp; ANTHROPIC_API_KEY=sk-ant-api03-roundtrip ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude -p --output-format stream-json --verbose hi > /tmp/init.jsonl 2>/dev/null & p=$!
+    i=0; until grep -q "\"subtype\":\"init\"" /tmp/init.jsonl; do i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; kill $p 2>/dev/null; wait $p 2>/dev/null; grep "\"subtype\":\"init\"" /tmp/init.jsonl'
+}
+# Claude Code は会話のたびに plugins/store と、GitHub から入れた plugin の .in_use を書き直す。.in_use は手元の marketplace ではできないので、形だけ作る
+init "$A" >/dev/null
+docker exec "$A" test -d /home/node/.claude/plugins/store || fail "claude を起こしても plugins/store ができない。写す分から外すものを見直す"
+docker exec "$A" sh -c 'for d in ~/.claude/plugins/cache/rt-market/rt-plugin/*/; do mkdir "$d.in_use"; done' || fail ".in_use を作れない"
 CKEY=$(openssl rand -base64 32)
 OUT=$(st "$A" "$CKEY" claude-save "") || fail "写しを作れない"
 FP=$(printf '%s' "$OUT" | jq -r 'select(.changed == true) | .fingerprint')
@@ -126,6 +135,9 @@ FP=$(printf '%s' "$OUT" | jq -r 'select(.changed == true) | .fingerprint')
 docker cp -q "$A:/tmp/agent-cloud/claude-config.bin" "$TMP/claude.bin"
 grep -aq 'Say roundtrip' "$TMP/claude.bin" && fail "写しが平文"
 [ "$(st "$A" "$(openssl rand -base64 32)" claude-save "$FP" | jq -r .changed)" = false ] || fail "写す分が変わっていないのに、写しを作り直した"
+init "$A" >/dev/null
+docker exec "$A" sh -c 'for d in ~/.claude/plugins/cache/rt-market/rt-plugin/*/; do mkdir -p "$d.in_use"; touch "$d.in_use/1"; done; touch ~/.claude/plugins/store/rt'
+[ "$(st "$A" "$(openssl rand -base64 32)" claude-save "$FP" | jq -r .changed)" = false ] || fail "claude を起こしただけで、写しを作り直した"
 putc() { chmod 644 "$2"; docker cp -q "$2" "$1:/tmp/agent-cloud/claude-config-in.bin"; docker exec -u 0 "$1" chown node /tmp/agent-cloud/claude-config-in.bin; }
 up "$B"
 docker exec "$B" sh -c 'mkdir -p ~/.claude/projects/unit ~/.claude/skills/stale && echo unit-conversation > ~/.claude/projects/unit/s.jsonl && echo stale > ~/.claude/skills/stale/SKILL.md'
@@ -138,9 +150,10 @@ for f in skills/rt-skill/SKILL.md agents/rt-agent.md commands/rt-command.md CLAU
   docker exec "$B" test -f "/home/node/.claude/$f" || fail "写すもの（${f}）が台に無い"
 done
 docker exec "$B" sh -c 'ls -d ~/.claude/plugins/cache/rt-market/rt-plugin/*/skills' >/dev/null || fail "入れた plugin が台に無い"
-for f in .credentials.json projects/-home-node-work-demo history.jsonl todos agent-memory plugins/data plugins/.trash skills/stale; do
+for f in .credentials.json projects/-home-node-work-demo history.jsonl todos agent-memory plugins/data plugins/.trash plugins/store skills/stale; do
   docker exec "$B" test ! -e "/home/node/.claude/$f" || fail "写さないもの（${f}）が台にある"
 done
+[ -z "$(docker exec "$B" find /home/node/.claude -name .in_use)" ] || fail "写さないもの（.in_use）が台にある"
 [ "$(docker exec "$B" cat /home/node/.claude/projects/unit/s.jsonl)" = unit-conversation ] || fail "写しを広げて、台の会話の記録が消えた"
 [ "$(docker exec "$B" readlink /home/node/.claude/skills/rt-link)" = ../projects ] || fail "symlink がそのまま写らない"
 docker exec "$B" grep -rl -e rt-env-value -e rt-helper-value -e rt-hook-value -e rt-market-value /home/node/.claude && fail "settings.json の値か、値を作る命令が写った"
@@ -148,9 +161,8 @@ docker exec "$B" grep -rl -e rt-env-value -e rt-helper-value -e rt-hook-value -e
   const j = require("/home/node/.claude/settings.json"), h = j.hooks.PreToolUse[0].hooks;
   console.log([j.model, j.enabledPlugins["rt-plugin@rt-market"], h[0].command, "headers" in h[1], "env" in j, "apiKeyHelper" in j, "headers" in j.extraKnownMarketplaces.other.source].join(" "))')" = "claude-haiku-5-5 true /home/node/rt-missing-hook.sh false false false false" ] ||
   fail "settings.json で落とす欄と残す欄が違う"
-# 写した台の claude の最初の知らせ（init）に、写した skill、エージェント、コマンド、plugin が出る。モデルには届かない宛先を渡す
-INIT=$(docker exec "$B" sh -c 'cd /tmp; ANTHROPIC_API_KEY=sk-ant-api03-roundtrip ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude -p --output-format stream-json --verbose hi > /tmp/init.jsonl 2>/dev/null & p=$!
-  i=0; until grep -q "\"subtype\":\"init\"" /tmp/init.jsonl; do i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; kill $p 2>/dev/null; grep "\"subtype\":\"init\"" /tmp/init.jsonl')
+# 写した台の claude の init に、写した skill、エージェント、コマンド、plugin が出る
+INIT=$(init "$B")
 printf '%s' "$INIT" | jq -e '(.skills | index("rt-skill")) and (.agents | index("rt-agent")) and (.slash_commands | index("rt-command")) and (.plugins | map(.name) | index("rt-plugin"))' >/dev/null ||
   fail "写した台の claude に、skill、エージェント、コマンド、plugin が出ない: $(printf '%s' "$INIT" | jq -c '{skills, agents, plugins: [.plugins[]?.name]}' 2>&1 | head -c 600)"
 # 台の退避には写す分を入れない。起こすたびに main の写しで置き換えるため

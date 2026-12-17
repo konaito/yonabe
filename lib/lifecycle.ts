@@ -44,7 +44,7 @@ export type Session = {
   codexAuthAt?: number | null;
   /** この起動で台帳に控えた T3 Code の environmentId。読めなかった起動は見回りで読み直す（#44） */
   environment?: string;
-  /** この起動で、main の ~/.claude の写しを作れなかったと記録した。古いイメージで保存のたびに記録しないため */
+  /** 古いイメージの main で、保存のたびに記録しないため */
   claudeConfigFailed?: boolean;
 };
 /** repo を開く仕事。alarm が順に進める。一度に1つだけ */
@@ -257,7 +257,6 @@ export class Lifecycle {
       const savedAt = await this.backups.restoreLatest();
       await mark("restored");
       if (!(await booting())) return;
-      // main 以外の台には、main の ~/.claude の写しを起こすたびに広げる。main が止まっていても台帳の控えから読める
       if (this.unit && !this.isMain && (await applyClaudeConfig(await this.unit.read<ClaudeConfig>("claudeConfig"), this.env, this.container, (event, data) => this.note(event, data)))) await mark("claude");
       // 歯止めが読む run のファイルは /tmp にだけあるので、人が t3 の画面から再開する前に書き直す
       await this.ledger.rewriteRunFiles();
@@ -402,7 +401,7 @@ export class Lifecycle {
     await this.next();
   }
 
-  /** main を保存した後に、main 以外の台に写す分を作り直す。保存は終わっているので投げない */
+  /** 保存は終わっているので、写せなくても投げない */
   private async copyClaudeConfig() {
     if (!this.isMain) return;
     try {

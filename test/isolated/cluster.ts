@@ -71,7 +71,6 @@ const stub = (name: string) =>
 // ---- コンテナと T3 Code
 
 export type Thread = { threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number };
-/** claude は ~/.claude のうち main から写す分（lib/claude-config.ts）。名前から中身へ */
 type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string> };
 export type Box = { id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[] };
 export const boxes = new Map<string, Box>();

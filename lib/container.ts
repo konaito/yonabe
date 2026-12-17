@@ -24,7 +24,6 @@ const OPTIONS = { enableInternet: true, inactivityTimeoutMs: 5 * 60_000 } as con
 const DIR = "/tmp/agent-cloud";
 export const SAVE_FILE = `${DIR}/save.bin`;
 const RESTORE_FILE = `${DIR}/restore.bin`;
-/** main の ~/.claude のうち、main 以外の台に写す分（lib/claude-config.ts）。作った写しと、台に広げる前に置く写し */
 const CLAUDE_CONFIG_FILE = `${DIR}/claude-config.bin`;
 const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
 
@@ -35,8 +34,9 @@ const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
  */
 export type Turns = { active: number; waiting: number; completed: number; failed: number; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
-/** 写す分の指紋が前と同じなら changed は false で、写しを作らない。settings は settings.json を写したか（copied、none、link、unreadable） */
-export type ClaudeConfigSaved = { changed: false; fingerprint: string } | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: string };
+export type ClaudeConfigSaved =
+  | { changed: false; fingerprint: string }
+  | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: "copied" | "none" | "link" | "unreadable" };
 export type GitHubSetup = { default: string | null; tokens: { owner: string | null; token: string; name: string; email: string }[] };
 export type StartedThread = { threadId: string; projectId: string; runId: string | null };
 export class McpAuthError extends AppError {
@@ -108,11 +108,10 @@ export function containerOf(id: string) {
   /** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
   const turns = (withEnv = false) => state<Turns>(withEnv ? ["turns", "--env"] : ["turns"], 30_000);
   const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
-  /** withClaudeConfig が false なら、main から写す分を入れない（main 以外の台） */
   const save = (live: boolean, key: string, withClaudeConfig = true) =>
     state<Saved>(["save", ...(live ? ["--live"] : []), ...(withClaudeConfig ? [] : ["--no-claude-config"])], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
-  /** main の ~/.claude のうち写す分を、CLAUDE_CONFIG_FILE にまとめる。指紋が prev と同じなら作らない */
-  const saveClaudeConfig = (prev: string, key: string) => state<ClaudeConfigSaved>(["claude-save", prev], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  // 止めるときは保存の後、壊す前に流れる。止まったままコンテナの時間を延ばさないよう、退避より短く切る
+  const saveClaudeConfig = (prev: string, key: string) => state<ClaudeConfigSaved>(["claude-save", prev], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
 
   const github = (args: string[], timeoutMs: number, env?: Record<string, string>) => tool("github.mjs", args, timeoutMs, env);
   /** コンテナの中の GitHub のトークンを丸ごと入れ替える。空なら全部消える */
@@ -195,10 +194,9 @@ export function containerOf(id: string) {
     return state<{ ms: number; size: number }>(["restore"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
   }
 
-  /** main の写しを広げる。~/.claude の写す分だけを置き換え、会話の記録は消さない */
   async function applyClaudeConfig(body: ReadableStream<Uint8Array>, key: string) {
     await (await openSandbox()).files.writeFile(CLAUDE_CONFIG_IN, body);
-    return state<{ ms: number; size: number }>(["claude-apply"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+    return state<{ ms: number; size: number }>(["claude-apply"], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
   }
 
   // ---- API の run が使う t3 のスレッド

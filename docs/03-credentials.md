@@ -364,9 +364,10 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 | `~/.claude.json` | ログインの欄、プロジェクトごとの信頼、`claude mcp add --scope user`で足したMCP |
 | `agent-memory/` | サブエージェントが会話の中で書いた記録 |
 | `plugins/data/` | pluginごとの状態。トークンを置くpluginがありうる |
+| `plugins/store/`、`plugins/cache/`の下の`.in_use` | Claude Codeが会話を始めるたびに書き直す。写すと、`main`の設定を変えていなくても、保存のたびに写しを作り直す |
 | `keybindings.json`、`themes/` | 対話の画面だけで使う |
 
-- symlinkはたどらず、symlinkのまま写す。たどると、`skills/x -> ../projects`のようなリンクから、写さないものが入る。`settings.json`がsymlinkのときも、リンクのまま写す
+- symlinkはたどらず、symlinkのまま写す。たどると、`skills/x -> ../projects`のようなリンクから、写さないものが入る。`settings.json`がsymlinkのときも、リンクのまま写す。リンクの先が写す分の外（`~/work`の下など）にあると、`main`以外の台ではリンクの先が無い
 - `~/.claude.json`で足したMCPは、`main`以外の台に入らない。Yonabeの画面で登録した外部のMCPは、今までどおり起動のたびに全部の台に入る（[docs/07](07-mcp-gateway.md)）
 
 ### `settings.json`で落とす欄
@@ -374,11 +375,11 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 | 落とす欄 | 理由 |
 | --- | --- |
 | `env` | 値がそのまま入る |
-| `apiKeyHelper`、`awsAuthRefresh`、`awsCredentialExport`、`gcpAuthRefresh`、`otelHeadersHelper`、`customHeadersHelper` | 認証の値を作る命令である。`apiKeyHelper`の値は、Workerが渡す目印より先に使われる |
+| `apiKeyHelper`、`awsAuthRefresh`、`awsCredentialExport`、`gcpAuthRefresh`、`otelHeadersHelper`、`customHeadersHelper` | 認証の値を作る命令である |
 | `extraKnownMarketplaces`の各`source`の`headers`と`headersHelper` | marketplaceを取るときのheaderの値と、それを作る命令 |
 | `hooks`のうち、HTTPのhookの`headers` | headerの値 |
 
-ほかの欄（hook、permissions、model、enabledPluginsなど）は、そのまま写す。
+ほかの欄（hook、permissions、model、enabledPluginsなど）は、そのまま写す。hookが写す分の外のスクリプトを指していると、`main`以外の台ではそのhookが失敗する。Claude Code 2.1.347で、無いスクリプトを指すPreToolUseのhookを試すと、hookは終了コード127で終わり、道具もターンもそのまま進んだ（手元のDocker、1回）。
 
 `env`を落とす理由は次のとおりである。
 
@@ -399,7 +400,7 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 
 `scripts/state-roundtrip.sh`（CIで流れる）が、本番と同じcapabilityを付けた手元のコンテナで、次を見る。
 
-- 写すものが台に入り、写さないもの（`.credentials.json`、`projects/`、`history.jsonl`、`todos/`、`agent-memory/`、`plugins/data/`、`plugins/.trash/`）は入らない
+- 写すものが台に入り、写さないもの（`.credentials.json`、`projects/`、`history.jsonl`、`todos/`、`agent-memory/`、`plugins/data/`、`plugins/.trash/`、`plugins/store/`、`.in_use`）は入らない
 - `settings.json`から上の欄が落ち、`model`、`enabledPlugins`、commandのhookは残る。落とした値は、台の`~/.claude`のどのファイルにも無い
 - 違う鍵では広げられず、台のファイルも変わらない。広げても、台の`projects/`は残る
 - `skills/`の下のsymlinkと、symlinkの`settings.json`をたどらない。`settings.json`をCodexのログインへのsymlinkにしても、ログインの中身は写らない

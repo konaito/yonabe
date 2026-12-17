@@ -42,13 +42,12 @@ const CODEX_PLUGIN_STAGING = ["plugins/.remote-plugin-install-staging", "plugins
 /** ~/.codex のうち、t3 の画面から入れたバイナリと、Codex が取り直すもの（plugins の写し、ログ）。~/.codex を頭に固定して外す */
 const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_PLUGIN_STAGING, ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
-/**
- * ~/.claude のうち、main から main 以外の台に写すもの（docs/10 の「main の設定を写す」）。Claude Code が記録の置き場を足しても写さないよう、許可リストにする。
- * plugins の data は plugin ごとの状態でトークンを置くものがあり、.trash は外した版なので写さない
- */
+// 許可リストにするのは、Claude Code が記録の置き場を足しても写さないため。plugins の data はトークンを置く plugin がありうる。.trash は外した版
 const CLAUDE_CONFIG = ["settings.json", "CLAUDE.md", "rules", "skills", "commands", "agents", "output-styles", "workflows", "plugins", "hooks"].map((x) => `.claude/${x}`);
-const CLAUDE_CONFIG_SKIP = [".claude/plugins/data", ".claude/plugins/.trash"];
-/** 写す settings.json から落とす欄。値そのものか、認証の値を作る命令（docs/03） */
+const CLAUDE_CONFIG_SKIP = [".claude/plugins/data", ".claude/plugins/.trash", ".claude/plugins/store"];
+// Claude Code 2.1.347 は、会話を始めるたびに plugin の版ごとの .in_use と plugins/store を書き直す。写すと、変えていない ~/.claude でも毎回写しを作り直す
+const CLAUDE_CONFIG_SKIP_NAMES = [".in_use"];
+// 値そのものか、認証の値を作る命令なので写さない（docs/03）
 const SETTINGS_DROP = ["env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "customHeadersHelper"];
 /** 動いたまま取った DB の写し。tar の除外の名前とぶつからないよう別の名前で入れ、戻すときに元の場所へ移す */
 const LIVE_DB = ".agent-cloud-live.sqlite";
@@ -191,10 +190,6 @@ async function save(live, withClaudeConfig) {
   return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
 }
 
-/**
- * tar の出力を zstd で縮め、AES-GCM で暗号化して file に書く。先頭が IV、末尾が認証タグ。
- * 会話が読む権限を外したもの（paths の下）で落ちたときは、持ち主の読む権限を足してもう1度まとめ、元に戻す
- */
 async function packTo(args, file, secret, paths) {
   const pack = async () => {
     const { p, done } = tar(args, ["ignore", "pipe", "pipe"]);
@@ -220,7 +215,6 @@ async function packTo(args, file, secret, paths) {
   }
 }
 
-/** 復号して plain に書く。最後の認証タグまで確かめるので、途中で切れたものや書き換えられたものは例外になる */
 async function unpackTo(file, plain) {
   const size = statSync(file).size;
   if (size <= IV + TAG) throw new Error("the backup file is too short");
@@ -236,7 +230,6 @@ async function unpackTo(file, plain) {
   return size;
 }
 
-/** main 以外の台に写す settings.json。値と、認証の値を作る命令を落とす（docs/03） */
 function settingsForUnits(j) {
   for (const k of SETTINGS_DROP) delete j[k];
   const values = (v) => (v && typeof v === "object" ? Object.values(v) : []);
@@ -245,15 +238,14 @@ function settingsForUnits(j) {
   return j;
 }
 
-/**
- * symlink はたどらない。たどると、写さないもの（projects、Codex のログイン）がリンクから入る。
- * settings.json は、普通のファイルのときだけ欄を落として写す。読めなければ写さない
- */
+// symlink はたどらない。たどると、写さないもの（projects、Codex のログイン）がリンクから入る
 async function claudeSave(prev) {
   const t0 = Date.now();
   const paths = CLAUDE_CONFIG.filter((x) => lstatSync(`${HOME}/${x}`, { throwIfNoEntry: false }));
-  const prune = CLAUDE_CONFIG_SKIP.flatMap((x, i) => [...(i ? ["-o"] : []), "-path", x]);
-  const listed = paths.length ? spawnSync("find", [...paths, "(", ...prune, ")", "-prune", "-o", "-printf", "%p\\t%y\\t%s\\t%T@\\t%m\\t%l\\0"], { cwd: HOME, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).stdout : "";
+  const prune = [...CLAUDE_CONFIG_SKIP.map((x) => ["-path", x]), ...CLAUDE_CONFIG_SKIP_NAMES.map((x) => ["-name", x])].flatMap((t, i) => (i ? ["-o", ...t] : t));
+  // ディレクトリの時刻は、中で一時のファイルを作って消すだけでも変わるので、指紋に入れない
+  const entry = ["(", "-type", "d", "-printf", "%p\\t%y\\t%m\\0", ")", "-o", "-printf", "%p\\t%y\\t%s\\t%T@\\t%m\\t%l\\0"];
+  const listed = paths.length ? spawnSync("find", [...paths, "(", ...prune, ")", "-prune", "-o", ...entry], { cwd: HOME, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).stdout : "";
   const fingerprint = createHash("sha256").update(listed.split("\0").sort().join("\0")).digest("hex");
   if (fingerprint === prev) return { changed: false, fingerprint };
   const stage = `${RUN}/claude-stage`;
@@ -274,14 +266,13 @@ async function claudeSave(prev) {
   }
   const fromHome = paths.filter((x) => !(x === ".claude/settings.json" && file?.isFile()));
   const tmp = `${RUN}/claude-config.tmp`;
-  const args = ["-cf", "-", "--anchored", ...CLAUDE_CONFIG_SKIP.map((x) => `--exclude=${x}`), "--no-anchored", "--files-from=/dev/null", "-C", HOME, ...fromHome];
+  const args = ["-cf", "-", "--anchored", ...CLAUDE_CONFIG_SKIP.map((x) => `--exclude=${x}`), "--no-anchored", ...CLAUDE_CONFIG_SKIP_NAMES.map((x) => `--exclude=${x}`), "--files-from=/dev/null", "-C", HOME, ...fromHome];
   await packTo(staged.length ? [...args, "-C", stage, ...staged] : args, tmp, key(), fromHome);
   renameSync(tmp, `${RUN}/claude-config.bin`);
   rmSync(stage, { recursive: true, force: true });
   return { changed: true, fingerprint, path: `${RUN}/claude-config.bin`, size: statSync(`${RUN}/claude-config.bin`).size, ms: Date.now() - t0, settings };
 }
 
-/** 復号できてから、写す分だけを消して広げる。復号できなければ何も変えない */
 async function claudeApply() {
   const t0 = Date.now();
   const file = `${RUN}/claude-config-in.bin`;
