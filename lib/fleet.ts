@@ -13,6 +13,8 @@ export type UnitEntry = {
   startedAt: number;
   seenAt: number;
   checkedAt?: number;
+  /** 台に届かなかった止める指示（#48） */
+  stop?: StopReason;
 };
 export type Units = Record<string, UnitEntry>;
 /** T3 Code の environmentId からコンテナの id へ。止まった台の会話を開いたときに起こす台を探すので、台を止めても残す */
@@ -105,9 +107,11 @@ export class Fleet {
     if (Object.keys(u).length) await this.d.kv.put("boxes", u);
     else await this.d.kv.delete("boxes");
   }
-  private async patch(id: string, session: string | null, p: Partial<UnitEntry>) {
+  private async patch(id: string, session: string | null, p: Partial<UnitEntry>): Promise<boolean> {
     const cur = await this.units();
-    if (cur[id] && (session === null || cur[id].session === session)) await this.putUnits({ ...cur, [id]: { ...cur[id], ...p } });
+    if (!cur[id] || (session !== null && cur[id].session !== session)) return false;
+    await this.putUnits({ ...cur, [id]: { ...cur[id], ...p } });
+    return true;
   }
   private usage() {
     return this.d.kv.get<Usage>("usage");
@@ -134,6 +138,8 @@ export class Fleet {
     try {
       const started = await this.d.unit(id).unitStart(r.start);
       if (!started.ok) await this.serial(() => this.release(id, r.start.session));
+      const told = (await this.units())[id];
+      if (told?.session === r.start.session && told.stop) await this.stop(id, told.stop);
       return started;
     } catch (e) {
       await this.d.note("unit-start-failed", { container: id, error: message(e) });
@@ -141,13 +147,18 @@ export class Fleet {
     }
   }
 
+  /**
+   * false は、止めるものが無いときだけ返す。台帳が数えている台が受けなければ（届かない、start がまだ届いていない）、
+   * 指示を控え、台の次の見回りで止めさせる
+   */
   async stop(id: string, reason: StopReason): Promise<boolean> {
+    const u = (await this.units())[id];
     try {
-      return (await this.d.unit(id).unitStop(reason)).ok;
+      if ((await this.d.unit(id).unitStop(reason)).ok) return true;
     } catch (e) {
       await this.d.note("unit-stop-failed", { container: id, error: message(e) });
-      return false;
     }
+    return u !== undefined && this.serial(() => this.patch(id, u.session, { stop: reason }));
   }
 
   /** 続きの run が並んだことを、動いている台に知らせる。届かなくても、台の次の見回りが拾う */
@@ -243,7 +254,7 @@ export class Fleet {
     if (units[id]?.session !== session) return { stop: "lost", limits, used: 0 };
     await this.serial(() => this.patch(id, session, { seenAt: now }));
     this.check({ ...units, [id]: { ...units[id], seenAt: now } }, now);
-    return { stop: null, limits, used: usedBy({ now, usage: await this.usage(), main: await this.d.main(), units, except: id }) };
+    return { stop: units[id].stop ?? null, limits, used: usedBy({ now, usage: await this.usage(), main: await this.d.main(), units, except: id }) };
   }
   async ready(id: string, session: string, environment: string | null) {
     await this.known(id, session);
