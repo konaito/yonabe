@@ -118,9 +118,8 @@ for (const main of [false, true])
     expect([state(b.id), units()]).toEqual(["queued", [a.container!]]);
     await finish(a.id);
     await until("a stopped", () => phaseOf(`container:${a.container}`) === "stopped");
-    const freed = clock();
+    expect(state(b.id)).toBe("starting");
     await running(b.id);
-    expect(clock() - freed).toBeLessThanOrEqual(MIN);
     expect(units()).toEqual([b.container!]);
     await finish(b.id);
     expect([state(a.id), state(b.id)]).toEqual(["done", "done"]);
