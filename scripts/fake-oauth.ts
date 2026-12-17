@@ -5,7 +5,7 @@
 //
 // Notion に合わせた所（既定）: refresh token は使うたびに替わり、前のものを使うとログインごと消える。取り消しの口は /token と同じ。
 // Google に合わせた所（likeGoogle、引数の google）: 登録の口が無く、POST /control の makeClient で作ったクライアントだけを受ける。
-// refresh token は access_type=offline のときだけ出し、2回目からの同意では prompt=consent も要る。更新では替えず、応答にも入れない。
+// refresh token は access_type=offline のときだけ出し、2回目からの同意では prompt に consent も要る。更新では替えず、応答にも入れない。
 // 取り消しの口は /revoke で、token だけを受ける。トークンが無くても initialize と tools/list に答える。
 // 応答に iss を付ける。GET /control で様子を読み、POST /control で期限や失敗を変える
 
@@ -133,7 +133,7 @@ export class FakeOAuth {
     this.authorizations.push(Object.fromEntries(q));
     if (allow) {
       const code = id("code");
-      const refreshable = !this.offlineOnly || (q.get("access_type") === "offline" && (!this.consented.has(client.client_id) || q.get("prompt") === "consent"));
+      const refreshable = !this.offlineOnly || (q.get("access_type") === "offline" && (!this.consented.has(client.client_id) || q.get("prompt")?.split(" ").includes("consent") === true));
       this.consented.add(client.client_id);
       this.codes.set(code, { client: client.client_id, redirect, challenge: q.get("code_challenge") ?? "", scope: q.get("scope") ?? "", resource: q.get("resource") ?? "", refreshable });
       back.searchParams.set("code", code);

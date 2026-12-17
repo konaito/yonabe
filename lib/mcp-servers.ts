@@ -50,7 +50,7 @@ export const PRESETS = [
 ] as const;
 export const presetScope = (url: string): string | null => PRESETS.find((p) => p.url === url)?.scope ?? null;
 
-const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+export const SERVER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** t3 が渡す MCP と、Claude Code が予約している名前（code.claude.com/docs/en/mcp） */
 const RESERVED = new Set(["t3-code", "workspace", "claude-in-chrome", "computer-use", "claude-preview", "claude-browser"]);
 const TOOL = /^[A-Za-z0-9_.\-/]{1,128}$/;
@@ -60,7 +60,7 @@ export const isToolName = (v: unknown): v is string => typeof v === "string" && 
 
 export function parseName(input: unknown): string | { error: Msg } {
   const s = typeof input === "string" ? input.trim() : "";
-  return NAME.test(s) && !RESERVED.has(s) ? s : { error: msg("mcp_server_name_invalid") };
+  return SERVER_NAME.test(s) && !RESERVED.has(s) ? s : { error: msg("mcp_server_name_invalid") };
 }
 
 /** URL は画面に出す。利用者名とパスワードの付いた URL は、値が画面に出るので受けない */

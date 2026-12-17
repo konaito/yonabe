@@ -128,6 +128,10 @@ const ERRORS = {
     "The service refused the client ID or the client secret. Check them, or create a new client and paste it. Nothing was saved",
     "サービスが、クライアントの ID か secret を断りました。値を確かめるか、クライアントを作り直して貼ってください。保存していません",
   ],
+  mcp_oauth_client_user_mismatch: [
+    "This client works only for the Google account that created it, because it was made in Personal mode. Choose that account, or go back to the Yonabe page, choose Paste another client, and paste a client made for several accounts. Nothing was saved",
+    "このクライアントは Personal mode で作ったものなので、作った Google のアカウントでしか使えません。そのアカウントを選ぶか、Yonabe の画面に戻って「別のクライアントを貼る」を選び、複数のアカウント用に作ったクライアントを貼ってください。保存していません",
+  ],
   mcp_oauth_registration_refused: ["The service refused to register Yonabe ({status}). Nothing was saved", "サービスが Yonabe の登録を断りました（{status}）。保存していません"],
   mcp_oauth_url_refused: [
     "The sign-in settings of this server point to an address that is not a public https URL, so Yonabe stopped. Nothing was saved",
@@ -336,8 +340,53 @@ const HTML = {
     "This service does not let Yonabe register itself. Create an OAuth client on the service, add the redirect URI below to it, and paste its client ID and secret.",
     "このサービスは、Yonabe の登録を受けません。サービスの側で OAuth のクライアントを作り、下の戻り先の URL を入れて、ID と secret をここに貼ってください。",
   ],
+  mcp_client_from: ["Client", "クライアント"],
+  mcp_client_same_note: [
+    "Yonabe copies the client ID and secret you pasted before. You only choose the account on the service's page.",
+    "前に貼った ID と secret を、Yonabe の中で写して使います。サービスの画面でアカウントを選ぶだけでつながります。",
+  ],
+  mcp_google_same_note: [
+    "If the app is External and in Testing, first add this account under Test users in Audience. A client made in Personal mode works only for the account that created it. If Google shows client_user_mismatch, come back here and choose Paste another client.",
+    "External のアプリが Testing なら、先に Audience の Test users に、このアカウントを足してください。Personal mode で作ったクライアントは、作ったアカウントでしか使えません。Google の画面に client_user_mismatch と出たら、ここに戻り、「別のクライアントを貼る」を選んでください。",
+  ],
+  mcp_google_which: [
+    "How you create the client depends on how many accounts you want to connect. The names below are from Google's English documentation.",
+    "クライアントの作り方は、つなぎたいアカウントの数で変わります。下の画面の名前は、Google の英語の文書のものです。",
+  ],
+  mcp_google_multi: ["Connect several accounts with one client", "1つのクライアントで、複数のアカウントをつなぐ"],
+  mcp_google_multi_project: [
+    "In the Google Cloud console, select a project, or create one. A project already set up in Personal mode does not work.",
+    "Google Cloud のコンソールで、プロジェクトを選ぶか、作る。Personal mode にしたプロジェクトは使えない。",
+  ],
+  mcp_google_multi_api: ["Enable these two:", "次の2つを有効にする:"],
+  mcp_google_multi_branding: [
+    ": press Get Started and fill in the form. For Audience, select Internal only if every account you want to connect belongs to the same organization as the project. Otherwise, select External.",
+    " で Get Started を押し、欄を埋める。Audience は、つなぎたいアカウントが全部、プロジェクトと同じ組織のものなら Internal を選ぶ。1つでも違えば External を選ぶ。",
+  ],
+  mcp_google_multi_users: [
+    ": if you selected External, press Add users under Test users, and add every account you want to connect.",
+    " で、External を選んだときは、Test users の Add users を押し、つなぎたいアカウントを全部足す。",
+  ],
+  mcp_google_multi_scope: [
+    ": press Add or Remove Scopes, paste the value below under Manually add scopes, and press Add to Table, Update and Save.",
+    " で Add or Remove Scopes を押し、Manually add scopes に次の値を貼る。Add to Table、Update、Save の順に押す。",
+  ],
+  mcp_google_multi_client: [
+    ": select Web application. Under Authorized redirect URIs, press + Add URI and paste the redirect URI below.",
+    " で Web application を選ぶ。Authorized redirect URIs の + Add URI を押し、下の戻り先の URL を貼る。",
+  ],
+  mcp_google_multi_create: ["Press Create, copy the Client ID and the Client Secret that appear, and paste them below.", "Create を押し、出てきた Client ID と Client Secret を、下に貼る。"],
+  mcp_google_multi_note: [
+    "While an External app is in Testing, each sign-in ends 7 days after you allow it, and you have to reconnect. Google's documentation gives this limit only for Testing. Publish app moves the app to In production. Until Google verifies the app, it may show a warning page before you allow access, and up to 100 accounts can use the app.",
+    "External のアプリが Testing の間は、許可してから7日でログインが切れ、つなぎ直しが要ります。Google の文書がこの期限を書いているのは、Testing についてだけです。Publish app を押すと In production になります。Google の審査を受けるまでは、許可の前に警告の画面が出ることがあり、使えるアカウントは100個までです。",
+  ],
+  mcp_google_single: ["Connect only one account (Personal mode)", "1つのアカウントだけをつなぐ（Personal mode）"],
   mcp_google_open: ["In the Google Cloud console, open", "Google Cloud のコンソールで、次の画面を開く:"],
   mcp_google_link: ["Personal mode setup", "Personal mode の設定"],
+  mcp_google_account: [
+    "Check that the console is signed in to the Google account whose Gmail you want to connect.",
+    "コンソールにログインしているアカウントが、つなぎたい Gmail のアカウントであることを確かめる。",
+  ],
   mcp_google_project: ["Select a project, or create one.", "プロジェクトを選ぶか、作る。"],
   mcp_google_redirect: [
     "Keep Web application as the application type. Under Authorized redirect URIs, press + Add URI and paste the redirect URI below.",
@@ -347,8 +396,13 @@ const HTML = {
   mcp_google_continue: ["Agree to the Google API Services User Data Policy and press Continue.", "Google API Services User Data Policy に同意し、Continue を押す。"],
   mcp_google_paste: ["Copy the Client ID and the Client Secret that appear, and paste them below.", "出てきた Client ID と Client Secret を、下に貼る。"],
   mcp_google_note: [
-    "In Personal mode, only the Google account that created the client can sign in. The names above are from Google's English documentation.",
-    "Personal mode では、クライアントを作った Google のアカウントだけがログインできます。上の画面の名前は、Google の英語の文書のものです。",
+    "Only the Google account that created the client can sign in. You cannot change the project later to serve other accounts.",
+    "クライアントを作った Google のアカウントだけがログインできます。後から、ほかのアカウントでも使える形には変えられません。",
+  ],
+  mcp_client_name: ["Name", "名前"],
+  mcp_client_name_note: [
+    "Claude Code sees this name in the names of the tools. To connect several accounts, use a name that tells you which account it is, such as gmail-work. To change the name later, delete the server and connect again.",
+    "この名前は、Claude Code が使う道具の名前に入ります。複数のアカウントをつなぐときは、どのアカウントか分かる名前にしてください（例: gmail-work）。後で名前を変えるには、消してつなぎ直します。",
   ],
   mcp_client_redirect: ["Redirect URI", "戻り先の URL"],
   mcp_copy: ["Copy", "コピー"],
@@ -498,6 +552,14 @@ const SCRIPT = {
   mcp_add: ["Add", "足す"],
   mcp_connect: ["Connect", "つなぐ"],
   mcp_connect_preset: ["Connect {name}", "{name} をつなぐ"],
+  mcp_connect_another: ["Connect another {name} account", "別の {name} のアカウントをつなぐ"],
+  mcp_client_same: ["Use the one pasted for {name}", "{name} に貼ったものを使う"],
+  mcp_client_other: ["Paste another client", "別のクライアントを貼る"],
+  mcp_name_taken: ["{name} is already connected. Enter another name", "{name} は、もうつないであります。別の名前を入れてください"],
+  mcp_name_unfinished: [
+    "Use lowercase letters, digits and hyphens, and end with a letter or a digit, such as gmail-work",
+    "英小文字、数字、ハイフンを使い、英小文字か数字で終わる名前にしてください（例: gmail-work）",
+  ],
   mcp_connecting: ["Opening the sign-in page of the service", "サービスのログインの画面を開いています"],
   mcp_client_scope: ["Yonabe asks the service only for the permission {scope}.", "Yonabe がサービスに求める権限は {scope} だけです。"],
   mcp_copied: ["Copied the redirect URI", "戻り先の URL をコピーしました"],

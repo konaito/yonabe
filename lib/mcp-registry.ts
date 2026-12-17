@@ -68,10 +68,11 @@ export class McpRegistry implements GatewayStore {
     return this.kv.get<McpServer>(keyOf(name));
   }
 
-  async connect(p: Parameters<McpSignIn["start"]>[0]) {
+  /** clientFrom は、貼ったクライアントを写す元のサーバの名前 */
+  async connect({ clientFrom, ...p }: Parameters<McpSignIn["start"]>[0] & { clientFrom?: string | null }) {
     const prev = (await this.get(p.name)) ?? null;
     if (!prev && (await this.servers()).length >= MAX_SERVERS) return { ok: false as const, error: msg("mcp_server_limit", { max: MAX_SERVERS }) };
-    return this.signIn.start(p, prev);
+    return this.signIn.start(p, prev, clientFrom ? ((await this.get(clientFrom)) ?? null) : null);
   }
 
   async finishConnect(c: Callback): Promise<Saved> {
