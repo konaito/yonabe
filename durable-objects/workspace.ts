@@ -581,7 +581,7 @@ class WorkspaceObject extends DurableObject<Env> {
   private readonly mcp = new McpRegistry(
     this.ctx.storage,
     this.env.AGENT_CLOUD_SECRET,
-    async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => r.id),
+    async () => (await this.activeRuns()).filter((r) => r.state !== "queued").map((r) => ({ id: r.id, container: placeOf(r) })),
     (p) => this.ctx.waitUntil(p),
   );
 

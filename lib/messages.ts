@@ -340,7 +340,7 @@ const HTML = {
   mcp_token_hint: ["Token (leave empty to sign in)", "トークン（ログインするなら空のまま）"],
   mcp_connect_failed: ["Could not connect", "つなげませんでした"],
   mcp_connect_back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
-  mcp_runs: ["Allow for API runs. While a run is active, every conversation can use only the servers allowed here", "API の run にも許す。run が動いている間は、どの会話も、ここを選んだサーバだけを使えます"],
+  mcp_runs: ["Allow for API runs. While a run is active, conversations in the container running it can use only the servers allowed here", "API の run にも許す。run が動いている間は、その run を動かすコンテナの会話は、ここを選んだサーバだけを使えます"],
   mcp_calls: ["Recent tool calls", "最近の呼び出し"],
   mcp_client_note: [
     "This service does not let Yonabe register itself. Create an OAuth client on the service, add the redirect URI below to it, and paste its client ID and secret.",

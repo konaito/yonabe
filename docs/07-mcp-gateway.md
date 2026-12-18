@@ -190,19 +190,23 @@ Googleのサーバは、方針によって、道具の呼び出しの途中で�
 
 ## APIのrunとの区別
 
-Workerは、どのコンテナからの要求かは見分けられる。SandboxのDurable Objectがinterceptを登録するときに、自分の名前（コンテナのid）をpropsに入れるためである（`lib/egress-intercept.ts`）。propsは登録のときにDurable Objectが決め、コンテナが送る要求の中には無い。同じコンテナの中のどのスレッドからの要求かは、見分けられない。どの会話も同じ利用者で動き、スレッドのidのヘッダも目印も偽れるためである。そこで、要求の中身ではなく時期で分ける。
+Workerは、どのコンテナからの要求かは見分けられる。SandboxのDurable Objectがinterceptを登録するときに、自分の名前（コンテナのid）をpropsに入れるためである（`lib/egress-intercept.ts`）。propsは登録のときにDurable Objectが決め、コンテナが送る要求の中には無い。同じコンテナの中のどのスレッドからの要求かは、見分けられない。どの会話も同じ利用者で動き、スレッドのidのヘッダも目印も偽れるためである。そこで、要求の中身ではなく、コンテナと時期で分ける（#46）。
 
-- runが`starting`か`running`の間は、「APIのrunにも許す」を選んだサーバだけを通す。`initialize`と`tools/list`も断る
-- この間は、画面のスレッドも同じ制限を受ける。runが終わると、同じスレッドからまた使える
+- runが`starting`か`running`の間は、そのrunを動かすコンテナからの要求に、「APIのrunにも許す」を選んだサーバだけを通す。`initialize`と`tools/list`も断る。runを動かすコンテナは`Run`の`container`で決め、無ければ`main`である
+- 同じコンテナの画面のスレッドも、同じ制限を受ける。runが終わると、同じスレッドからまた使える
+- ほかのコンテナからの要求は、runの間も絞らない
+- コンテナのidが読めない要求（`null`）は、どのコンテナから来たか分からない。なので、どれかのrunが動いている間は絞る
+
+`limits.containers`が1（既定）なら、runは`main`で動く。runの間は、`main`の画面のスレッドも今までどおり絞られる。2以上なら、runは専用のコンテナで動く。`main`の画面と、人が開いた台の画面は、runの間も全部のサーバを使える。台数が2以上でも、`main`の会話への続きのrunは`main`で動く。そのrunの間は`main`を絞る。人が開いた台の会話へ続きのrunを頼んだときは、そのrunの間、その台を絞る。
 
 この区別で防げないことが2つある。
 
 - runが終わった後に、runのスレッドを人が続けたときと、runが残した背面のプロセスは、画面のスレッドと同じ道具を使える。runの間に始めたclaudeは、runが終わるとつなぎ直せた（実際に試した）
 - issueなど他人の書いた文は、画面のスレッドのclaudeも読む。許した道具は、その文に従って使われることがある
 
-偽れない区別には、runを1件ずつ別のコンテナで動かす必要がある。コンテナのidは、中継の判定（台帳の`mcpOpen`）に渡している。`limits.containers`が2以上なら、runは専用のコンテナで動き、`Run`の`container`にそのidが入る（#50）。判定はまだどのコンテナでも同じで、どれかのrunが動いている間は、全部のコンテナで絞る。runのコンテナからの要求だけを絞るのは#46で行う。
+コンテナのidは、コンテナの中からは偽れない。なので、runを専用のコンテナで動かせば、runの要求とほかの会話の要求を分けられる。コンテナのidは、中継の判定（台帳の`mcpOpen`）に渡している。`limits.containers`が2以上なら、runは専用のコンテナで動き、`Run`の`container`にそのidが入る（#50）。判定では、`lib/mcp-servers.ts`の`runsFor`が、要求のコンテナで動くrunだけを選ぶ。
 
-本番のSandboxが名前を読めることは、持ち主の環境で確かめた（2026-12-17）。会話から道具を1回呼ぶと、`GET /yonabe/api/mcp`の`calls[].container`が`main`になった。runの専用のコンテナからの要求は、本番では試していない。読めないときはidが無いまま中継に届き、この欄が`null`になる。判定は変わらない。Sandboxは、interceptを登録するたびに、そのidを`{"egress":"intercept","container":…}`の1行でログに出す。この行がWorkers Logsに届くのは、起動よりかなり後になる（`.claude/skills/verify-yonabe/features/logs.md`）。
+本番のSandboxが名前を読めることは、持ち主の環境で確かめた（2026-12-17）。会話から道具を1回呼ぶと、`GET /yonabe/api/mcp`の`calls[].container`が`main`になった。runの専用のコンテナからの要求は、本番では試していない。読めないときはidが無いまま中継に届き、この欄が`null`になる。そのときは、どれかのrunが動いている間は絞る。Sandboxは、interceptを登録するたびに、そのidを`{"egress":"intercept","container":…}`の1行でログに出す。この行がWorkers Logsに届くのは、起動よりかなり後になる（`.claude/skills/verify-yonabe/features/logs.md`）。
 
 ## 呼び出しの記録
 
@@ -301,6 +305,7 @@ Gmailだけの値（scopeが`gmail.readonly`だけであること、`access_type
 ## 未確認
 
 - 「APIのrunにも許す」を選んだサーバを、本番のrunから使うこと。手元では通った
+- runを動かすコンテナからの要求だけを絞ること。試験では、台帳と台のDurable Objectを分けた偽物の上で確かめた。手元のDockerと本番のコンテナでは試していない
 - GitHubのほかのサーバ
 - 5分に近い長い呼び出しと、大きい結果
 - トークンの期限が切れたときの、本物のサーバの応答。試験では偽の上流で401と403を見た
