@@ -501,6 +501,19 @@ test("道具: 戻した repo は、本人の最後の発言に名前があると
   expect(again().code).toBe(0);
   expect(parseStarts(JSON.parse(tool(["take"]).out)).map((x) => x.repo)).toEqual(["octo/site", "octo/site"]);
 });
+test("道具: 戻した repo の --again は、find が説明で当てても名前が無ければ断り、名前があれば find が無くても #81 の門を通る（#82）", () => {
+  const again = () => tool(["start", "octo/site", "--reason", "x", "--again"]);
+  said({ prompt: "Fix the typo on the landing page" });
+  expect(tool(["find", "landing"]).out.split("\n")[1]).toStartWith("octo/site |");
+  const refused = again();
+  expect(refused.code).toBe(2);
+  expect(refused.err).toContain("does not name octo/site");
+  said({ prompt: "Open the Site again" });
+  said({ prompt: "Open the Site again" });
+  expect(tool(["start", "octo/shop-app", "--reason", "x"]).err).toContain("no search has been run since that message");
+  expect(again().code).toBe(0);
+  expect(parseStarts(JSON.parse(tool(["take"]).out)).map((x) => x.repo)).toEqual(["octo/site"]);
+});
 test("画面では1本の会話に見せる。Claude に渡す文は、セッションや引き継ぎの話を返事に書かないよう頼む", () => {
   const hook = readFileSync(join(root, "container/project-hook.sh"), "utf8");
   expect(hook).toContain("never mention sessions, threads, handing over, moving, switching, continuing elsewhere");
