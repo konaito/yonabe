@@ -48,10 +48,15 @@ export function upstreamRequest(req: Request, bearer: string): Request {
   } as RequestInit);
 }
 
+/**
+ * コンテナの応答から外す見出し。t3 の Cookie はブラウザに置かず、CORS の * も外す。
+ * service-worker-allowed は Service Worker の scope を台本の置き場より広げ、clear-site-data は本人の t3 の下書きや Access の Cookie を消せる。t3 はどちらも返さない
+ */
+export const DROPPED_FROM_CONTAINER = ["set-cookie", "access-control-allow-origin", "access-control-expose-headers", "keep-alive", "connection", "service-worker-allowed", "clear-site-data"];
+
 export function downstreamResponse(res: Response): Response {
   const headers = new Headers(res.headers);
-  // t3 の Cookie はブラウザに置かない。CORS の * も外す
-  for (const h of ["set-cookie", "access-control-allow-origin", "access-control-expose-headers", "keep-alive", "connection"]) headers.delete(h);
+  for (const h of DROPPED_FROM_CONTAINER) headers.delete(h);
   // 別のサイトの枠に埋めさせない。t3 は PDF の表示などで同じ origin の道を iframe で開くので、'none' にしない。t3 が付けた方針は弱めない
   headers.append("content-security-policy", "frame-ancestors 'self'");
   if (!headers.has("x-frame-options")) headers.set("x-frame-options", "SAMEORIGIN");

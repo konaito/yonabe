@@ -226,7 +226,7 @@ test("main のコンテナが止まっているとき、main の environmentId �
   const l = linkOf()!;
   await api.stop();
   await until("all stopped", () => phaseOf("main") === "stopped" && !units().length);
-  const deps = { lang: "en", ledger: node("main"), unit: (id: string) => node(`container:${id}`), sandbox: (id: string) => containerOf(id).openSandbox() } as unknown as Parameters<typeof relay>[1];
+  const deps = { lang: "en", ledger: node("main"), unit: (id: string) => node(`container:${id}`), sandbox: (id: string) => containerOf(id).openSandbox(), assets: { fetch: async () => new Response(null, { status: 404 }) } } as unknown as Parameters<typeof relay>[1];
   const res = await relay(new Request(`https://yonabe.example.com${l.source.path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
   expect(res.status).toBe(503);
   expect(await res.text()).toContain(boxOf("main").home.environment);

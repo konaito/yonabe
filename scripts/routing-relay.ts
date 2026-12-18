@@ -6,9 +6,11 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { CHAT_PATH, chatScript } from "../lib/chat-script";
 import type { Environments } from "../lib/fleet";
-import { isWebSocket, upstreamRequest } from "../lib/proxy";
+import { crossOrigin, isWebSocket, upstreamRequest } from "../lib/proxy";
 import { plan, relay, type RelayDeps } from "../lib/relay";
 import { ENV_HEADER, ENV_QUERY, isEnvironmentId, route, withEnvironment, withoutMark } from "../lib/routing";
+import { T3_CLIENT_DIR, type Assets } from "../lib/t3-client";
+import { ensureT3Client } from "./t3-client";
 
 type Live = { name: string; port: number; bearer: string; env: string };
 type Peer = { target: Live | null; path: string; protocol: string; up?: WebSocket; queue: (string | Uint8Array<ArrayBuffer>)[] };
@@ -28,6 +30,15 @@ for (const spec of specs) {
   } else throw new Error(`unknown spec: ${spec}`);
 }
 const main = live[0];
+await ensureT3Client();
+const T3_DIR = new URL(`../public${T3_CLIENT_DIR}`, import.meta.url).pathname;
+/** Worker の c.env.ASSETS の代わり。relay() が lock にある道だけを渡す */
+const assets: Assets = {
+  fetch: async (path) => {
+    const file = Bun.file(T3_DIR + path);
+    return (await file.exists()) ? new Response(file, { headers: { "content-type": file.type } }) : new Response(null, { status: 404 });
+  },
+};
 const byId = new Map(live.map((t, i) => [i === 0 ? "main" : t.name, t]));
 const nameOf = (id: string) => byId.get(id)?.name ?? id;
 const everyone: Environments = Object.fromEntries([...[...byId].map(([id, t]) => [t.env, id]), ...stopped]);
@@ -104,6 +115,7 @@ function depsFor(envs: Environments, seen: { left?: Marks }): RelayDeps {
     },
     unit: (id) => ({ unitAccess: async () => (byId.has(id) ? { bearer: byId.get(id)!.bearer } : null), unitSuspect: async () => void log({ suspect: id }) }),
     sandbox: async (id) => sandbox(id),
+    assets,
   };
 }
 
@@ -141,6 +153,8 @@ function serve(listen: number, envs: Environments, tag: Record<string, string>) 
       const upgrade = (target: Live | null, path: string) =>
         server.upgrade(req, { data: { target, path, protocol, queue: [] }, ...(protocol ? { headers: { "sec-websocket-protocol": protocol } } : {}) }) ? undefined : new Response(null, { status: 400 });
       if (url.pathname.startsWith("/__check/")) return isWebSocket(req) ? upgrade(null, url.search) : check(req, url);
+      // Worker の middleware/01.access.ts と同じ Origin の検査。無いと、sandbox の文書（Origin: null）の要求が、本番と違って通る
+      if (crossOrigin(req)) return log({ method: req.method, path: url.pathname, refused: "cross-origin", origin: req.headers.get("origin") }), new Response("cross-origin request refused", { status: 403 });
       if (url.pathname === CHAT_PATH) return new Response(chatScript("en").body, { headers: { "content-type": "text/javascript; charset=utf-8" } });
       if (url.pathname.startsWith("/yonabe/api/links")) return Response.json({ hidden: [] });
       if (url.pathname.startsWith("/yonabe/api/environments/")) return unitApi(req, url, envs);

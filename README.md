@@ -54,7 +54,9 @@ flowchart LR
 
 It is a [Void](https://void.cloud) app. `lib/settings.ts` turns your settings into the Worker configuration, and `lib/lifecycle.ts` decides when the container starts and stops.
 
-This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container. The Worker adds one script of its own to the T3 Code page it passes on. The script shows a chat that moved to a repository as one conversation.
+This repository contains no T3 Code source, logo, or prebuilt image. Your computer installs the official `t3` and `@anthropic-ai/claude-code` packages from npm, unmodified, when it builds the container.
+
+The Worker, not the container, serves the files of the T3 Code page. When it builds the Worker, your computer downloads the official T3 Code release from GitHub, checks it against the list in `container/t3-client.json`, and puts the page files into the Worker. What the container answers cannot run with the rights of the page. [docs/10](docs/10-containers.md) explains why (in Japanese, "画面をWorkerが返す"). The Worker adds one script of its own to the T3 Code page. The script shows a chat that moved to a repository as one conversation.
 
 ## Install
 
@@ -392,7 +394,9 @@ bun install
 bun run setup
 ```
 
-A container that is already running keeps its old image until it stops. The Durable Object can keep running the old code for about five minutes.
+A container that is already running keeps its old image until it stops. The Durable Object can keep running the old code for about five minutes. The T3 Code page changes as soon as the new Worker is live. If you update without stopping and the T3 Code version changed, the page and the container run different versions of T3 Code.
+
+When the T3 Code version changed, the first build downloads the T3 Code release (about 200 MB). It is kept in `~/.cache/yonabe/t3/` and used again next time.
 
 To roll back to an earlier version, also press **Save and stop** first and wait until it has stopped. [docs/10](docs/10-containers.md) explains why (in Japanese).
 

@@ -6,6 +6,7 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "allowJs": true,
     "types": ["bun", "void/env"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"]

@@ -54,7 +54,9 @@ flowchart LR
 
 [Void](https://void.cloud)のアプリです。`lib/settings.ts`が設定をWorkerの構成に直し、`lib/lifecycle.ts`がコンテナの起動と停止を決めます。
 
-このリポジトリには、T3 Codeのソース、ロゴ、ビルド済みのイメージを入れていません。コンテナを組むときに、あなたのコンピューターが公式の`t3`と`@anthropic-ai/claude-code`をnpmから入れます。どちらも改変しません。Workerは、中継するT3 Codeの画面にYonabeのスクリプトを1つ足します。repoへ移った会話を、1本につなげて見せるためのスクリプトです。
+このリポジトリには、T3 Codeのソース、ロゴ、ビルド済みのイメージを入れていません。コンテナを組むときに、あなたのコンピューターが公式の`t3`と`@anthropic-ai/claude-code`をnpmから入れます。どちらも改変しません。
+
+T3 Codeの画面のファイルは、コンテナからでなくWorkerが返します。Workerを組むときに、あなたのコンピューターが公式のT3 CodeのreleaseをGitHubから落とし、`container/t3-client.json`の一覧と照らしてから、画面のファイルをWorkerに入れます。コンテナの答えは、画面と同じ権限で動かないようにしています。理由は[docs/10](docs/10-containers.md)の「画面をWorkerが返す」にあります。Workerは、T3 Codeの画面にYonabeのスクリプトを1つ足します。repoへ移った会話を、1本につなげて見せるためのスクリプトです。
 
 ## 導入
 
@@ -392,7 +394,9 @@ bun install
 bun run setup
 ```
 
-動いているコンテナは、止まるまで前のイメージのままです。Durable Objectも、5分ほど前の版のまま動くことがあります。
+動いているコンテナは、止まるまで前のイメージのままです。Durable Objectも、5分ほど前の版のまま動くことがあります。T3 Codeの画面は、Workerが入れ替わるとすぐ新しい版になります。止めずに更新すると、T3 Codeの版が変わったときに、画面とコンテナの版が合わなくなります。
+
+T3 Codeの版が変わった更新では、最初のビルドでT3 Codeのrelease（約200MB）を落とします。落としたものは`~/.cache/yonabe/t3/`に置き、次からはそれを使います。
 
 前の版に戻すときも、先に「保存して止める」を押し、止まってから戻してください。理由は[docs/10](docs/10-containers.md)にあります。
 

@@ -76,6 +76,9 @@ COPY t3-shim.sh /usr/local/bin/t3
 # managed settings に置くので、repo の .claude/settings.json の disableAllHooks では外れない
 COPY hooks/ /opt/agent-cloud/hooks/
 COPY managed-settings.json /etc/claude-code/managed-settings.json
+# Worker は t3 の画面をコンテナから返さず、Assets から返す（GHSA-78gf）。Assets に入れるものと、ここに焼いた t3 の画面が同じことを確かめる
+COPY t3-client.json t3-client-check.mjs /opt/agent-cloud/
+RUN node /opt/agent-cloud/t3-client-check.mjs "/home/node/.t3/runtime/versions/${T3_VERSION}/client" /opt/agent-cloud/t3-client.json
 # Codex の管理者の hook。t3 の MCP の道具での PR のマージを止める（docs/09）
 COPY codex-requirements.toml /etc/codex/requirements.toml
 # t3 の会話と端末は root の持ち物に書けない（start-t3.sh）。npm i -g は、退避に入らない ~/.npm-global に入れる

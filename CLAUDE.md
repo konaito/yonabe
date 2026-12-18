@@ -56,8 +56,9 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 
 - 流れ、つなぎの控え、t3の画面に足すスクリプト（`client/chat.js`）は`docs/08-project-link.md`にある。つなぎは`lib/links.ts`、コンテナの道具は`container/projects.mjs`にある
 - 頼みを受けるのは入口（`main`）だけにする。`main`以外の台では、t3に渡す`YONABE_ENTRANCE=0`で道具とhookが断り、台の見回りは届いた頼みを`link-refused`として記録して捨てる（docs/08の「台では始めない」、#71）。台の頼みから台を起こすと、#65の台のrepoの範囲を越える
+- t3の画面のファイルはコンテナから返さず、WorkerがAssetsから返す（docs/10の「画面をWorkerが返す」）。コンテナへ中継するのは`lib/t3-client.ts`の`isServerPath`の道だけで、答えにはCSPのsandboxを足す。t3の版を上げるときは、`bun scripts/t3-client.ts update`で`container/t3-client.json`を作り直し、サーバの道を測り直す
 - t3の版を上げるときは`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`、`scripts/turn-time-check.sh`を流す。Codexの版を上げるときは`scripts/codex-hook-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
-- 画面、`/ws`、APIをどのコンテナへ送るかは`lib/routing.ts`が決め、`lib/relay.ts`が`routes/[...path].ts`から中継する（docs/10の「画面の振り分け」）。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。台帳の`environments`に`main`以外の台が無い導入では振り分けず、応答も変えない。中継は止まった台を起こさない。`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`を変えたときは`scripts/routing-check.sh`を流す
+- 画面、`/ws`、APIをどのコンテナへ送るかは`lib/routing.ts`が決め、`lib/relay.ts`が`routes/[...path].ts`から中継する（docs/10の「画面の振り分け」）。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。台帳の`environments`に`main`以外の台が無い導入では振り分けず、応答も変えない。中継は止まった台を起こさない。`lib/routing.ts`、`lib/relay.ts`、`lib/t3-client.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`を変えたときは`scripts/routing-check.sh`を流す
 
 ## 文と文書
 

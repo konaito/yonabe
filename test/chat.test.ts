@@ -213,14 +213,12 @@ const req = (path = "/", headers: Record<string, string> = {}, method = "GET") =
 const html = (headers: Record<string, string> = {}, body = '<!doctype html><html><head><title>T3 Code</title></head><body><div id="root"></div></body></html>') =>
   new Response(body, { headers: { "content-type": "text/html; charset=utf-8", ...headers } });
 
-test("足すのは t3 のアプリの画面だけ。添付、枠の中、sandbox の応答、HTML でない応答には足さない", () => {
-  expect(isAppPage(req(), html({ "content-security-policy": "frame-ancestors 'none'" }))).toBe(true);
-  expect(isAppPage(req("/env/thread", { "sec-fetch-dest": "document" }), html())).toBe(true);
-  expect(isAppPage(req("/", { "sec-fetch-dest": "iframe" }), html())).toBe(false);
-  expect(isAppPage(req("/api/assets/x/report.html"), html())).toBe(false);
-  expect(isAppPage(req(), html({ "content-security-policy": "sandbox allow-scripts" }))).toBe(false);
-  expect(isAppPage(req("/", {}, "POST"), html())).toBe(false);
-  expect(isAppPage(req(), new Response("{}", { headers: { "content-type": "application/json" } }))).toBe(false);
+test("足すのは、Assets から返す t3 の画面を枠の外で開いたときだけ。コンテナの答え（添付、sandbox の応答、HTML でない応答）には足さない（test/relay-assets.test.ts）", () => {
+  expect(isAppPage(req())).toBe(true);
+  expect(isAppPage(req("/env/thread", { "sec-fetch-dest": "document" }))).toBe(true);
+  expect(isAppPage(req("/", { "sec-fetch-dest": "iframe" }))).toBe(false);
+  expect(isAppPage(req("/", {}, "POST"))).toBe(false);
+  expect(isAppPage(req("/", {}, "HEAD"))).toBe(false);
 });
 
 test("HTML の #root の後ろにスクリプトを1つだけ足し、ほかは変えない", async () => {
