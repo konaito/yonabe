@@ -119,6 +119,8 @@ In a chat without a project, write what you want to work on, for example "contin
 
 If the repository is wrong, press **Go back** on that line. The session in that repository stops and leaves the list, and you are back in the first chat, which you can continue. Branches and pull requests that are already on GitHub stay.
 
+The page reloads when it moves to the session and when you go back. Text you were typing comes along. With `limits.containers` at 2 or more, the session runs in a container of its own, started when Claude Code picks the repository. If no container is free, it does not start, and the first chat says how many are running and how to make room. **Go back** saves and stops that container, and starts the container of the first chat if it has stopped. Changes you did not commit stay only in the stopped container, and the page has no way to open it again.
+
 The line and **Go back** come from the script described in [How it fits together](#how-it-fits-together). If an update of T3 Code keeps the script from working, the first message of the session shows a link instead. Open that message, press the link, and go back from the page it opens.
 
 ### Claude and GitHub credentials
@@ -317,7 +319,7 @@ Claude Code saves these values in its settings file. The API token alone is not 
 | `limits.monthlyHours` | `40` | Container hours per month (UTC). It will not start past this, and stops when it gets there |
 | `limits.sessionHours` | `6` | Longest single run |
 | `limits.idleMinutes` | `15` | Minutes without a running turn before it stops |
-| `limits.containers` | `1` | How many containers may run at once. With 2 or more, API runs get containers of their own. Not changeable from the page |
+| `limits.containers` | `1` | How many containers may run at once. With 2 or more, API runs and sessions started from a chat without a project get containers of their own. Not changeable from the page |
 | `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true` refuses to start and stops a running container |
 | `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing |

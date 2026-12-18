@@ -33,13 +33,26 @@ if (written || missing.length) {
 console.log(JSON.stringify({ written, current: written ? model : current, disabled, ...(enabled.length ? { enabled } : {}) }));
 `;
 
-/** main の Providers のうち、Codex と Antigravity の有効の値だけを出す。ほかの欄は読み出さない（#63） */
+/**
+ * main の Providers のうち、Codex と Antigravity が有効かだけを出す。ほかの欄は読み出さない（#63）。
+ * 決め方は t3 v0.1.16 の resolveProviderInstanceEnabled と isUnconfiguredDefaultInstanceEnabled に合わせる。t3 は既定の値を省いて書く
+ */
 export const T3_PROVIDERS_ARGV = ["node", "-e", "eval(process.env.YONABE_T3_PROVIDERS_SCRIPT)"];
 export const T3_PROVIDERS_SCRIPT = `
 const fs = require("fs");
 let p = {};
 try { p = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).providerInstances ?? {}; } catch (e) { if (e.code !== "ENOENT") throw e; }
-console.log(JSON.stringify({ codex: p.codex?.enabled === true, antigravity: p.antigravity?.enabled === true }));
+const OFF_BY_DEFAULT = ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"];
+const flag = (c) => (c && typeof c === "object" && !Array.isArray(c) && typeof c.enabled === "boolean" ? c.enabled : undefined);
+const on = (id) => {
+  const e = p[id];
+  if (e == null) return id === "codex";
+  if (e.driver === "grok") return false;
+  const c = flag(e.config);
+  if (e.enabled === false || c === false) return false;
+  return e.enabled ?? c ?? !OFF_BY_DEFAULT.includes(e.driver ?? id);
+};
+console.log(JSON.stringify({ codex: on("codex") === true, antigravity: on("antigravity") === true }));
 `;
 export type T3Providers = { codex: boolean; antigravity: boolean };
 export const isT3Providers = (v: unknown): v is T3Providers =>

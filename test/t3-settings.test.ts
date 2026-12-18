@@ -123,8 +123,17 @@ test("main の値が壊れていたら、今までどおり止める", () => {
   expect(applyWith(file, "").disabled).toEqual(["codex", "antigravity"]);
 });
 
-test("main の Providers は、codex と antigravity の enabled だけを取り出す", () => {
-  expect(readProviders(fresh())).toEqual({ codex: false, antigravity: false });
+test("main の Providers は、codex と antigravity が有効かだけを取り出す。ほかの欄は出さない", () => {
   expect(readProviders(fresh({ providerInstances: { codex: { driver: "codex", enabled: true, apiKey: "sk-secret" }, antigravity: { driver: "antigravity", enabled: false }, other: { enabled: true } } }))).toEqual({ codex: true, antigravity: false });
-  expect(readProviders(fresh({ providerInstances: { codex: { driver: "codex" } } }))).toEqual({ codex: false, antigravity: false });
+});
+// t3 v0.1.16 の resolveProviderInstanceEnabled と isUnconfiguredDefaultInstanceEnabled に合わせる。
+// t3 は既定の値を省いて書くので、画面で有効にした Codex は enabled の無い形になりうる
+test("有効かは t3 と同じに決める。enabled が無ければ config.enabled、それも無ければ driver の既定", () => {
+  const read = (p: unknown) => readProviders(fresh({ providerInstances: p }));
+  expect(read({ codex: { driver: "codex" }, antigravity: { driver: "antigravity" } })).toEqual({ codex: true, antigravity: false });
+  expect(read({ codex: { driver: "codex", config: { enabled: false } }, antigravity: { driver: "antigravity", config: { enabled: true } } })).toEqual({ codex: false, antigravity: true });
+  expect(read({ codex: { driver: "codex", enabled: true, config: { enabled: false } } })).toEqual({ codex: false, antigravity: false });
+  expect(read({})).toEqual({ codex: true, antigravity: false });
+  expect(read({ codex: { driver: "grok", enabled: true } })).toEqual({ codex: false, antigravity: false });
+  expect(readProviders(fresh())).toEqual({ codex: true, antigravity: false });
 });

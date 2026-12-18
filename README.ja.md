@@ -119,6 +119,8 @@ bun run setup --domain yonabe.example.com
 
 違うrepoだったときは、その線の「戻る」を押します。そのrepoのセッションは止まって一覧から消え、元の会話に戻って続けられます。GitHubにあるブランチとPRは残ります。
 
+セッションへ移るときと「戻る」のときは、ページを読み込み直します。書きかけの文は付いてきます。`limits.containers`を2以上にすると、セッションは専用のコンテナで動きます。コンテナは、Claude Codeがrepoを決めたときに起こし始めます。空きが無ければ始めず、元の会話に、動いている台数と、空ける方法を出します。「戻る」は、そのコンテナを保存して止め、元の会話のコンテナが止まっていれば起こします。コミットしていない変更は、止めたコンテナの中にだけ残り、画面から開き直す道はありません。
+
 線と「戻る」は、[構成](#構成)に書いたスクリプトが出しています。T3 Codeの更新などでスクリプトが動かないときは、セッションの最初の発言にリンクが出ます。その発言を開いてリンクを押すと、元の会話に戻す画面が開きます。
 
 ### ClaudeとGitHubの認証情報
@@ -317,7 +319,7 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 | `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
-| `limits.containers` | `1` | 同時に動かすコンテナの数。2以上にすると、APIのrunが専用のコンテナで動きます。画面からは変えません |
+| `limits.containers` | `1` | 同時に動かすコンテナの数。2以上にすると、APIのrunと、プロジェクトの無い会話から始めたセッションが、専用のコンテナで動きます。画面からは変えません |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |

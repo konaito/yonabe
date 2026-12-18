@@ -472,6 +472,8 @@ test("台に渡す文には、台から読めない元の会話と main のフ�
   expect(t).not.toContain("mcp:old");
   expect(t).toContain("- 2026-12-16 | Old work | branch yonabe/x | PR #34");
   expect(t).toContain("with git and gh");
+  expect(t).toContain("open the Yonabe page at /yonabe and press Open");
+  expect(text()).not.toContain("/yonabe and press Open");
   expect(pastSessions([session({ threadId: "mcp:old", repo: "octo/app", container: "run-1" })], "octo/app", [])).toEqual([]);
 });
 test("台に渡した最初の文から、前のやり取りを元の文のまま取り出す", () => {

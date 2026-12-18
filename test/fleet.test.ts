@@ -1084,14 +1084,16 @@ test("台は、台帳から知らされたときだけ、起こす会話を台�
   }
 });
 
-test("起きる前に知らされた台は、起きた後の最初の見回りで聞く", async () => {
+test("起きる前に知らされた台は、起動を終えたらすぐの alarm で聞く。1分待たない", async () => {
   try {
     max = 2;
     expect(await fleet.start("a")).toEqual({ ok: true });
     await unitApi("a").unitLinkReady();
     await alarm("a");
     expect(await phase("a")).toBe("running");
-    if (!linkAsks.length) await alarm("a");
+    expect(linkAsks).toEqual([]);
+    expect(unitKv("a").peek()).toBe(now);
+    await alarm("a");
     expect(linkAsks).toEqual(["a"]);
   } finally {
     restore();
