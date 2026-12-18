@@ -454,7 +454,7 @@ test("台に置くつなぎも、repo を確かめるのと元の会話を待つ
   expect(stepOwner(onUnit())).toBe("main");
   expect(stepOwner(onUnit({ step: "wait" }))).toBe("main");
   const at = onUnit({ step: "launch" });
-  expect(stepOwner(at)).toBe(at.container);
+  expect(stepOwner(at)).toBe(at.container!);
   expect(actionable(at)).toBe(false);
   expect(actionable(at, at.container)).toBe(true);
   expect(actionable(onUnit())).toBe(true);
