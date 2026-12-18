@@ -25,6 +25,8 @@
 #   send <文>               いま開いているスレッドか下書きに Haiku 5.5 で送り、送られたのを見て戻る。ターンの終わりは待たない
 #                           Enter が拾われず文が欄に残っていれば1回だけ送り直す。送られたか分からなければ送り直さずに失敗にする
 #   turn <文> [待つ秒]      送って、終わるまでの秒数を出す
+#   switch <文> [待つ秒]    No project の下書きから送り、対象の会話の画面に「変えた」の行が出るまでの秒数と、つなぎが ready になってから出るまでの秒数を出す
+#                           見るのは0.25秒ごとで、ブラウザに聞く時間の分だけ遅れて数える
 #   env                     repo の環境変数の一覧の JSON（名前と時刻だけ）
 #   env-set <owner/repo> <名前>      標準入力の値を「repo の環境変数」の欄から保存する（値は出さない）
 #   env-enter <owner/repo> <名前>    「足りない」の行の「値を入れる」を押し、欄が埋まったのを見てから、標準入力の値を保存する
@@ -217,6 +219,19 @@ case "$cmd" in
     done
     [ "$r" = false ] && { [ "$seen" = 1 ] || [ "$ended" = 1 ]; } || die "ターンが終わらない（seen=${seen}）"
     jq -nc --argjson s "$(since "$T")" --arg w "$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .)" '{turnSeconds:$s, shown:$w}' ;;
+  switch)
+    send_message "$1"; src=""
+    for ((i = 0; i < 40; i++)); do p=$(js location.pathname 2>/dev/null | jq -r . || true); case "$p" in "" | / | */draft/*) ;; *) src=$p; break ;; esac; sleep 0.25; done
+    [ -n "$src" ] || die "送った会話の道が分からない"
+    thread=${src##*/}
+    seen=""
+    for ((i = 0; i < ${2:-300} * 4; i++)); do
+      r=$(js "location.pathname!==$(jq -n --arg p "$src" '$p')&&!!document.querySelector('[data-yonabe=changed]')" 2>/dev/null | jq -r . 2>/dev/null || true)
+      [ "$r" = true ] && { seen=$(now); break; }
+      sleep 0.25
+    done
+    [ -n "$seen" ] || die "対象の会話の画面に移らない"
+    api "links?thread=$thread" | jq -c --argjson sent "$T" --argjson seen "$seen" '.link | {state, sendToVisible: (($seen - $sent) * 10 | round / 10), readyToVisible: (if .readyAt then (($seen * 1000 - .readyAt) / 100 | round / 10) else null end), createdToReady: (if .readyAt then ((.readyAt - .createdAt) / 100 | round / 10) else null end)}' ;;
   history) # [検索の語] 一覧の JSON。止まっていても読める
     on_panel; api "history?q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;
   open-session) # <threadId> 一覧の行を押し、t3 のそのスレッドの画面に移るまで待つ。main 以外の台の行は、止まった台の画面（docs/10）が t3 を読み込み直すまで待つ
