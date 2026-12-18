@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { crossOrigin, downstreamResponse, relayable, upstreamRequest } from "../lib/proxy";
+import { crossOrigin, downstreamResponse, DROPPED_FROM_CONTAINER, relayable, upstreamRequest } from "../lib/proxy";
 
 const url = "https://yonabe.example.com/api/x?q=1";
 test("Access の資格情報と Cookie をコンテナへ渡さず、bearer を付け替える", () => {
@@ -24,6 +24,15 @@ test("t3 の Cookie と CORS の許可を外して返す", () => {
   expect(d.headers.get("set-cookie")).toBeNull();
   expect(d.headers.get("access-control-allow-origin")).toBeNull();
   expect(d.headers.get("etag")).toBe("e");
+});
+
+test("コンテナの応答から、Service Worker の scope を広げる見出しと、ブラウザの保存を消す見出しを外す", () => {
+  const d = downstreamResponse(new Response("x", { headers: { "service-worker-allowed": "/", "clear-site-data": '"storage", "cookies"', "content-type": "text/javascript" } }));
+  expect(d.headers.get("service-worker-allowed")).toBeNull();
+  expect(d.headers.get("clear-site-data")).toBeNull();
+  expect(d.headers.get("content-type")).toBe("text/javascript");
+  const all = downstreamResponse(new Response("x", { headers: DROPPED_FROM_CONTAINER.map((h) => [h, "1"]) }));
+  for (const h of DROPPED_FROM_CONTAINER) expect(all.headers.get(h)).toBeNull();
 });
 
 test("中継する t3 の応答は、同じ origin の枠の中でだけ表示させる。t3 の CSP と DENY は弱めない", () => {
