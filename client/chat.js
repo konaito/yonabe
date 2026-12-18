@@ -6,7 +6,11 @@
 /** @typedef {import("../lib/links").Link} Link */
 /** @typedef {import("../lib/links").Utterance} Utterance */
 /** @typedef {import("../lib/links").After} After */
+/** 台にある対象のつなぎには unit: true が付く @typedef {Link & { unit?: boolean }} ShownLink */
 /** @typedef {{ env: string, id: string }} Thread */
+/** @typedef {Pick<Storage, "getItem" | "setItem" | "removeItem">} DraftStore */
+/** @typedef {{ innerText: string, querySelector: (selector: string) => unknown }} DraftBox */
+/** @typedef {{ storage: DraftStore | null, now: number, clear: () => void, settle: () => Promise<unknown>, replace: (path: string) => void }} Leaving */
 /** @typedef {{ kind: "text" | "strong" | "code", text: string } | { kind: "link", text: string, href: string }} Inline */
 /** @typedef {{ kind: "p", text: Inline[] } | { kind: "h", level: number, text: Inline[] } | { kind: "code", text: string } | { kind: "ul" | "ol", start: number, items: { depth: number, text: Inline[] }[] }} Block */
 
@@ -18,7 +22,6 @@ const SLOW_AFTER_MS = 3 * 60_000;
 const AFTER_TURN_MS = 90_000;
 const AFTER_OPEN_MS = 10_000;
 const FAILURE_SHOWN_MS = 10 * 60_000;
-const ARRIVE_FRAMES = 300;
 const STILL_FRAMES = 3;
 const REREAD_MS = 3000;
 const REREADS = 5;
@@ -28,6 +31,8 @@ const PICK_FRAMES = 180;
 const NO_PROJECT_HASH = "#no-project";
 const ID = /^[A-Za-z0-9:._-]{1,200}$/;
 const NOT_THREADS = new Set(["draft", "settings", "projects", "linked"]);
+export const DRAFT_KEY = "yonabe-draft";
+const DRAFT_MS = 2 * 60_000;
 
 /** @param {string} text */
 export function markerIn(text) {
@@ -74,6 +79,66 @@ export const hideRule = (ids, current) =>
     .filter((id) => id !== current && ID.test(id))
     .map((id) => `li[data-thread-item$=":${id}"]{display:none}`)
     .join("");
+
+/** メンションなどの部品は文にすると失われるので、部品の入った文は取らずに入力欄に残す @param {DraftBox | null} box */
+export const draftIn = (box) => (!box || box.querySelector('[contenteditable="false"]') ? "" : box.innerText.trim());
+
+/** @param {DraftStore | null} storage @param {string} to @param {string} text @param {number} now */
+export function stashDraft(storage, to, text, now) {
+  if (!storage || !text) return false;
+  const value = JSON.stringify({ to, text, at: now });
+  try {
+    storage.setItem(DRAFT_KEY, value);
+    return storage.getItem(DRAFT_KEY) === value;
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} raw @returns {unknown} */
+function parseStash(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** @param {DraftStore | null} storage @param {string | null} here @param {number} now @param {(text: string) => boolean} put */
+export function takeStashed(storage, here, now, put) {
+  try {
+    const raw = storage?.getItem(DRAFT_KEY);
+    if (!storage || typeof raw !== "string") return false;
+    const d = /** @type {{ to?: unknown, text?: unknown, at?: unknown } | null} */ (parseStash(raw));
+    const text = d && typeof d.to === "string" && d.to === here && typeof d.text === "string" && typeof d.at === "number" && Math.abs(now - d.at) <= DRAFT_MS ? d.text : "";
+    if (text && !put(text)) return false;
+    storage.removeItem(DRAFT_KEY);
+    return Boolean(text);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * t3 は入力欄の下書きを遅らせて localStorage に書き、beforeunload でまとめて書き出す。消したことが t3 に届く前に移ると、元の会話に同じ文が残る
+ * @param {Leaving} tab @param {Thread} to @param {string} text @param {boolean} take
+ */
+export async function leave(tab, to, text, take) {
+  if (stashDraft(tab.storage, to.id, text, tab.now) && take) {
+    tab.clear();
+    await tab.settle();
+  }
+  tab.replace(pathOf(to));
+}
+
+/**
+ * 台にある対象のコミットしていない変更は、止めた台の退避にしか残らない。戻した対象は履歴に出ず、画面から開けないので、残るものに入れない
+ * @param {After | null | undefined} after @param {boolean} onUnit
+ */
+export function keptAfter(after, onUnit) {
+  const changes = Boolean(after?.changes);
+  return { branch: after?.branch ?? null, pr: after?.pr ?? null, changes: changes && !onUnit, lost: changes && onUnit };
+}
 
 /**
  * @param {string} text
@@ -157,7 +222,6 @@ const STYLE = `
 .yonabe-line>span{flex:none}
 .yonabe-line>.yonabe-repo{flex:0 1 auto;min-width:3rem;overflow:hidden;text-overflow:ellipsis}
 @container yonabe-note (max-width:32rem){.yonabe-note>.yonabe-line{display:none}.yonabe-note>.yonabe-line.yonabe-short{display:flex}}
-.yonabe-cover{position:fixed;z-index:1000;overflow:hidden;pointer-events:none;background:var(--background)}
 .yonabe-back{position:relative;flex:none;padding:.25rem .375rem;border:0;border-radius:.375rem;background:none;font:inherit;color:inherit;opacity:.65;cursor:pointer}
 .yonabe-back::after{content:"";position:absolute;inset:50% auto auto 50%;width:max(100%,2.75rem);height:2.75rem;transform:translate(-50%,-50%)}
 .yonabe-back:hover,.yonabe-back:focus-visible{opacity:1;color:var(--foreground)}
@@ -206,7 +270,7 @@ function blockNode(b) {
 }
 
 const composer = () => /** @type {HTMLElement | null} */ (document.querySelector('[data-testid="composer-editor"]'));
-const scroller = () => document.querySelector(".messages-timeline-scroll:not(.yonabe-cover *)");
+const scroller = () => document.querySelector(".messages-timeline-scroll");
 /** t3 は画面の言葉を訳すので、文でなくアイコンで見分ける */
 const onNoProject = () => document.querySelector("nav ol .lucide-message-square-dashed") !== null;
 const frame = () => new Promise((r) => requestAnimationFrame(r));
@@ -298,97 +362,51 @@ export function start(T, lang) {
     }, REREAD_MS);
   }
 
-  /** @param {string} path */
-  function go(path) {
-    const thread = threadIn(path);
-    if (!thread) throw new Error(`not a thread path: ${path}`);
-    const to = pathOf(thread);
-    /** @type {{ replace?: (path: string) => void } | undefined} */
-    const router = /** @type {any} */ (window).__TSR_ROUTER__?.history;
-    if (router?.replace) router.replace(to);
-    else location.replace(to);
-    return thread;
-  }
-
-  /** @param {string} id */
-  async function arrive(id) {
-    const ready = () => {
-      const view = views.get(id);
-      const joined = typeof view === "object" && view.role === "target";
-      return threadIn(location.pathname)?.id === id && composer() && scroller()?.querySelector("[data-timeline-row-id]") && (!joined || drawn?.node.isConnected);
-    };
-    // t3 は会話を入れ替えるときに入力欄を作り直し、行の高さを測ってから位置を決めるので、止まるまで待つ
-    for (let i = 0, still = 0, last = NaN; i < ARRIVE_FRAMES && still < STILL_FRAMES; i++) {
-      await frame();
-      const top = ready() ? lineTop() : NaN;
-      still = top === last ? still + 1 : 0;
-      last = top;
+  const tabStorage = () => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
     }
-  }
+  };
 
-  const lineTop = () => Math.round((scroller()?.querySelector(".yonabe-note") ?? scroller()?.querySelector("[data-timeline-row-id]"))?.getBoundingClientRect().top ?? 0);
-
-  /** @param {number} from */
-  function glide(from) {
-    const by = from - lineTop();
-    if (!by || Math.abs(by) > innerHeight / 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // t3 の一覧は枠の位置からスクロールを補正するので、足した要素だけを動かす
-    drawn?.node.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 200, easing: "ease-out" });
-  }
-
-  /** t3 は次の会話を読む間、行を1つも描かない @param {{ left: number, top: number, right: number, bottom: number } | undefined} area */
-  function cover(area) {
-    const main = document.querySelector("main");
-    if (!main || !area) return () => {};
-    const r = main.getBoundingClientRect();
-    const scrolled = scroller()?.scrollTop ?? 0;
-    const copy = /** @type {HTMLElement} */ (main.cloneNode(true));
-    for (const n of [copy, .../** @type {NodeListOf<HTMLElement>} */ (copy.querySelectorAll("*"))]) {
-      n.removeAttribute("id");
-      for (const k of ["testid", "timelineRowId", "timelineRowKind", "messageRole", "yonabe"]) delete n.dataset[k];
-    }
-    for (const link of copy.querySelectorAll(".yonabe-link"))
-      for (const n of /** @type {HTMLCollectionOf<HTMLElement>} */ (link.parentElement?.children ?? [])) n.style.display = n === link ? "block" : "none";
-    copy.inert = true;
-    copy.setAttribute("aria-hidden", "true");
-    Object.assign(copy.style, { position: "absolute", margin: "0", left: `${r.left - area.left}px`, top: `${r.top - area.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-    const sheet = el("div", { class: "yonabe-cover", style: `left:${area.left}px;top:${area.top}px;width:${area.right - area.left}px;height:${Math.max(0, area.bottom - area.top)}px` }, copy);
-    (main.parentElement ?? document.body).append(sheet);
-    copy.querySelector(".messages-timeline-scroll")?.scrollTo(0, scrolled);
-    return () => sheet.remove();
-  }
-  function timelineArea() {
-    const r = scroller()?.getBoundingClientRect();
-    return r && { left: r.left, top: r.top, right: r.right, bottom: Math.min(r.bottom, composer()?.closest("form")?.getBoundingClientRect().top ?? r.bottom) };
-  }
-
-  function readDraft() {
-    const box = composer();
-    // メンションなどの部品は文にすると失われるので、元の会話の下書きに残す
-    return !box || box.querySelector('[contenteditable="false"]') ? "" : box.innerText.trim();
-  }
-  function takeDraft() {
-    const text = readDraft();
-    if (!text) return "";
+  function clearComposer() {
     composer()?.focus();
     document.execCommand("selectAll");
     document.execCommand("delete");
-    return text;
   }
 
-  /** @param {string} path @param {string} draft @param {boolean} focus @param {() => void} [uncover] */
-  async function move(path, draft, focus, uncover = cover(timelineArea())) {
-    const from = note && lineTop();
+  /** 読み込み直しを待つ間も画面は動くので、moving は戻さない @param {string} path @param {string} draft @param {boolean} take */
+  function reloadTo(path, draft, take) {
+    const to = threadIn(path);
+    if (!to) throw new Error(`not a thread path: ${path}`);
+    moving = true;
+    return leave({ storage: tabStorage(), now: Date.now(), clear: clearComposer, settle: () => frame().then(frame), replace: (p) => location.replace(p) }, to, draft, take);
+  }
+
+  async function receiveDraft() {
+    const storage = tabStorage();
     try {
-      const to = go(path);
-      await arrive(to.id);
-    } finally {
-      uncover();
+      if (storage?.getItem(DRAFT_KEY) == null) return;
+    } catch {
+      return;
     }
-    if (from !== null) glide(from);
-    if (draft || focus) composer()?.focus();
-    if (draft) document.execCommand("insertText", false, draft);
-    void readHidden();
+    /** @type {HTMLElement | null} */
+    let last = null;
+    for (let i = 0, still = 0; i < START_FRAMES && still < STILL_FRAMES && !stopped; i++) {
+      await frame();
+      const box = scroller()?.querySelector("[data-timeline-row-id]") ? composer() : null;
+      still = box && box === last ? still + 1 : 0;
+      last = box;
+    }
+    const box = composer();
+    if (stopped || !box) return;
+    const squash = (/** @type {string} */ s) => s.replace(/\s+/g, "");
+    takeStashed(storage, threadIn(location.pathname)?.id ?? null, Date.now(), (text) => {
+      box.focus();
+      document.execCommand("insertText", false, text);
+      return squash(box.innerText).includes(squash(text));
+    });
   }
 
   async function startWithoutProject() {
@@ -431,15 +449,8 @@ export function start(T, lang) {
 
   /** @param {Link} link */
   async function follow(link) {
-    if (moving || composing || !link.target) return;
-    moving = true;
-    try {
-      await load(link.target.threadId);
-      if (here?.id !== link.source.threadId) return;
-      await move(link.target.path, takeDraft(), false);
-    } finally {
-      moving = false;
-    }
+    if (moving || composing || !link.target || here?.id !== link.source.threadId) return;
+    await reloadTo(link.target.path, draftIn(composer()), true);
   }
 
   /** @param {string} id */
@@ -609,26 +620,28 @@ export function start(T, lang) {
     if (!link || dialog) return;
     const gone = el("p");
     const kept = el("p", { "data-yonabe": "kept" });
+    const lost = el("p", { "data-yonabe": "lost", hidden: "" }, t("changes_lost"));
     const alert = el("p", { role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", "data-yonabe": "cancel", autofocus: "" }, t("cancel"));
     const confirm = el("button", { type: "button", "data-yonabe": "confirm" }, t("revert"));
     const box = el("dialog", { class: "yonabe-dialog", lang, "aria-labelledby": "yonabe-dialog-title", "aria-describedby": "yonabe-dialog-text" });
     gone.id = "yonabe-dialog-text";
-    box.append(el("h2", { id: "yonabe-dialog-title" }, t("revert_title")), gone, kept, alert, el("div", {}, cancel, confirm));
+    box.append(el("h2", { id: "yonabe-dialog-title" }, t("revert_title")), gone, kept, lost, alert, el("div", {}, cancel, confirm));
     dialog = box;
     let busy = false;
 
-    /** @param {After | null | undefined} after */
-    const fill = (after) => {
+    /** @param {After | null | undefined} after @param {ShownLink | null} shown */
+    const fill = (after, shown) => {
       gone.textContent = after ? t(after.turns === 1 ? "revert_turn" : "revert_turns", { turns: after.turns }) : t("revert_all");
-      const pr = after?.pr;
+      const { branch, pr, changes, lost: unopenable } = keptAfter(after, shown?.unit === true);
       const names = [
-        ...(after?.branch ? [t("kept_branch", { branch: after.branch })] : []),
+        ...(branch ? [t("kept_branch", { branch })] : []),
         ...(pr ? [/^https:\/\/github\.com\//.test(pr.url) ? el("a", { href: pr.url, target: "_blank", rel: "noopener noreferrer" }, `PR #${pr.number}`) : `PR #${pr.number}`] : []),
-        ...(after?.changes ? [t("kept_changes")] : []),
+        ...(changes ? [t("kept_changes")] : []),
       ];
       kept.hidden = names.length === 0;
       kept.replaceChildren(t("kept"), ...names.flatMap((n, i) => (i ? [t("kept_and"), n] : [n])));
+      lost.hidden = !unopenable;
     };
     const place = () => {
       const r = from.getBoundingClientRect();
@@ -659,34 +672,26 @@ export function start(T, lang) {
     cancel.addEventListener("click", close);
     confirm.addEventListener("click", async () => {
       if (busy) return;
-      busy = true;
+      busy = moving = true;
       cancel.disabled = confirm.disabled = true;
       confirm.textContent = t("reverting");
       alert.hidden = true;
-      // 戻すと対象の会話はアーカイブされ、t3 は応答より先に別の会話へ移る
-      const draft = readDraft();
-      const uncover = cover(document.querySelector("main")?.getBoundingClientRect());
+      // 戻すと対象の会話はアーカイブされ、t3 は応答より先に別の会話へ移る。移った先の入力欄は別の会話の下書きなので、文は先に読み、消さない
+      const draft = draftIn(composer());
       try {
         const done = await call("/revert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: link.id }) });
-        views.delete(link.source.threadId);
-        if (link.target) views.delete(link.target.threadId);
-        await move(String(done.path), draft, true, () => {
-          close();
-          uncover();
-        });
+        await reloadTo(String(done.path), draft, false);
       } catch (e) {
-        busy = false;
+        busy = moving = false;
         cancel.disabled = confirm.disabled = false;
         confirm.textContent = t("revert");
         alert.textContent = t("revert_failed", { reason: e instanceof Error ? e.message : String(e) });
         alert.hidden = false;
         if (dialog === box) place();
-      } finally {
-        uncover();
       }
     });
 
-    fill(view.after);
+    fill(view.after, link);
     document.body.append(box);
     box.showModal();
     place();
@@ -695,7 +700,7 @@ export function start(T, lang) {
       ask(link.target.threadId).then(
         (fresh) => {
           if (dialog !== box || busy) return;
-          fill(fresh.after);
+          fill(fresh.after, fresh.link ?? link);
           place();
         },
         () => {},
@@ -708,6 +713,7 @@ export function start(T, lang) {
   document.addEventListener("compositionstart", () => void (composing = true), true);
   document.addEventListener("compositionend", () => void (composing = false), true);
   void readHidden();
+  void receiveDraft();
   const repo = repoInHash(location.hash);
   if (repo) void startInRepo(repo);
   else if (location.hash === NO_PROJECT_HASH) void startWithoutProject();

@@ -705,6 +705,7 @@ const CHAT = {
   kept_and: [", ", "、"],
   kept_branch: ["branch {branch}", "ブランチ {branch}"],
   kept_changes: ["uncommitted changes", "コミットしていない変更"],
+  changes_lost: ["Uncommitted changes can no longer be opened after going back.", "コミットしていない変更は、戻すと画面から開けなくなります。"],
   cancel: ["Cancel", "やめる"],
   revert: ["Go back", "戻す"],
   reverting: ["Going back…", "戻しています…"],
