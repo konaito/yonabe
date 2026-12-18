@@ -137,13 +137,16 @@ test("t3 のサーバの道でも Assets のファイルでもない、画面の
   expect(s.toContainer).toEqual([]);
 });
 
-test("コンテナの答えのリダイレクトで、本物の画面の要求を同じ origin の /yonabe へ送り直させない。t3 のサーバの道と別の origin へのリダイレクトは残す", async () => {
+test("コンテナの答えのリダイレクトで、本物の画面の要求を同じ origin の /yonabe へ送り直させない。t3 のサーバの道と別の origin へのリダイレクトは残す。Worker の口（/api/runs、/api/mcp）へは送り直させない", async () => {
   const cases: [location: string, kept: boolean][] = [
     ["/yonabe/api/stop", false],
     [`${ORIGIN}/yonabe/api/settings`, false],
     ["//yonabe.example.com/yonabe/api/env", false],
     ["../yonabe/api/stop", false],
     ["/settings", false],
+    ["/api/runs", false],
+    ["/api/runs/r_1/messages", false],
+    ["/api/mcp", false],
     ["/api/next", true],
     [`${ORIGIN}/oauth/callback`, true],
     ["https://auth.example.org/authorize?x=1", true],

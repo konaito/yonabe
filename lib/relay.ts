@@ -1,6 +1,7 @@
 // t3 の API と WebSocket を、environmentId で決めたコンテナへ中継する（#58、docs/10 の「画面の振り分け」）。
 // t3 の画面のファイルはコンテナから返さず、Assets から返す。コンテナの答えは sandbox の文書にする（docs/10 の「画面を Worker が返す」）。
 // 止まっている台も、止めている途中の台も起こさない。起こすのは人が押す POST だけ（durable-objects/workspace.ts の openUnit）
+import { isMcpPath, isRunsPath } from "./access";
 import { isAppPage, withChatScript } from "./chat-script";
 import type { MAIN_CONTAINER } from "./container";
 import type { Environments } from "./fleet";
@@ -58,7 +59,7 @@ const missing = (req: Request, lang: Lang) => (wantsPage(req) ? missingPage(lang
 function contained(req: Request, res: Response): Response {
   const headers = new Headers(res.headers);
   const location = headers.get("location");
-  if (location !== null && !keptLocation(location, req.url)) headers.delete("location");
+  if (location !== null && !keptLocation(location, req.url, (path) => isRunsPath(path) || isMcpPath(path))) headers.delete("location");
   headers.append("content-security-policy", CONTAINER_SANDBOX);
   headers.set("x-content-type-options", "nosniff");
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
