@@ -22,7 +22,7 @@
   3. `main` の端末で1と同じ要求を送ると、403 にならず GitHub の答え（権限が無ければ 404 など）が返る
 - 本物の Claude の経路は、テスト用の API キーを保存して、画面のターン（`scripts/cloud.sh turn`）が答えを返すことで見る
 - Worker のコマンドの capability（docs/03 の「Workerのコマンドからcapabilityを外す」）は、端末の見張りで見る。本番ではデプロイの後に5分待ち、`stop` と `start` をしてから流す。それまでは前のイメージのままで、sandbox-shim のラッパーと `repo-git.mjs` が無い
-  1. `repo <owner/repo>` の後、`AC_PROJECT=<owner/repo> new` で下書きを開き、`term scripts/exec-caps-inside.sh <png> self` と `term … watch 300` を流す
+  1. `repo <owner/repo>` の後、`AC_PROJECT=<owner/repo> new` で下書きを開き、`term "$ROOT/scripts/exec-caps-inside.sh" <png> self` と `term … watch 300` を流す。`$ROOT` は SKILL.md の `term` の行にある
   2. `env-set <owner/repo> EXEC_CAPS_CHECK`（値は試しのもの）、`repo <owner/repo>`、`AC_PROJECT=<owner/repo> new`、`term … show` の順に流す。`env-set` は画面を `/yonabe` に戻すので、`repo` で t3 に移ってから `new` する
   3. `show` に出るのは `github.mjs open`、`repo-env.mjs put`、`state.mjs turns` の3つ。本番では `repo-env.mjs put` が `CapPrm=0000000000000400`（`net_bind_service`）と `environ=denied`、ほかは `CapPrm=0000000000000000`。どれも `NoNewPrivs=1`。`self` は `CapPrm` が0で、3つのファイルが `not writable`
   4. sandbox-shim と `t3 auth session issue` は起動の途中で流れるので、この手順では出ない。手元の本番の形（`scripts/exec-caps-check.ts`）で見る。手元の Docker の exec は初めから capability が無いので、手元の vite で流すと全部0になる

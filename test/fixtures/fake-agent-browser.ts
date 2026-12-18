@@ -31,10 +31,14 @@ async function evaluate(code: string) {
   const path = now.path ?? "/yonabe";
   const main = path.startsWith("/yonabe") ? { dataset: { phase: now.dom } } : null;
   if (code.includes("contenteditable") && attempts > 0 && process.env.FAKE_AFTER_SEND === "unreadable") process.exit(1);
+  const terminal = process.env.FAKE_TERMINAL ? { focus: () => void (document.activeElement = terminal) } : null;
   const document = {
+    activeElement: null as unknown,
     body: { innerText: "" },
-    querySelector: (q: string) => (q === "main" ? main : q.includes("contenteditable") ? { innerText: `${composer}\n` } : null),
-    querySelectorAll: (q: string) => (q === "button" ? [{ ariaLabel: "Submit message", disabled: !composer.trim() }] : []),
+    querySelector: (q: string) =>
+      q === "main" ? main : q.includes("contenteditable") ? { innerText: `${composer}\n` } : q.includes("t3-ghostty-input") ? terminal : null,
+    querySelectorAll: (q: string) =>
+      q === "button" ? [{ ariaLabel: "Submit message", disabled: !composer.trim() }] : q.includes("t3-ghostty-input") && terminal ? [terminal] : [],
   };
   const status = { phase: now.api, lastError: now.lastError ?? null, marks: { ready: 1 } };
   const failing = process.env.FAKE_TURN === "fails";

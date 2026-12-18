@@ -33,6 +33,7 @@
 #   mcp-add <名前> <URL>    標準入力の上流のトークンで「MCP のサーバ」に足し、道具の数を出す。値が API の応答かページに出ていれば失敗にする
 #   mcp-delete <名前>       足したサーバを消す
 #   term <台本> <png> [引数...]  t3 のスレッドの端末で台本を流し、AC_TERM_WAIT（既定8）秒待って撮る。端末が閉じていれば開く。値の入った台本と引数は渡さない
+#                           台本は絶対パスで渡す。相対パスは流した場所から読む。無いか、読めないか、空なら、ブラウザに触らずに失敗にする
 #   shot <ファイル>         スクリーンショット
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"
@@ -277,15 +278,18 @@ case "$cmd" in
     ab click "$sel button[data-action=delete]" >/dev/null
     for _ in $(seq 20); do exists "$sel" || { echo deleted; exit 0; }; sleep 1; done; die "消えない: $(ab get text '#mcp-error')" ;;
   term)
-    case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
     script="$1"; png="$2"; shift 2; input='textarea.t3-ghostty-input'
+    [ -f "$script" ] && [ -r "$script" ] || die "台本が無いか読めない: ${script}（相対パスは ${PWD} から読む）"
+    body=$(base64 < "$script" | tr -d '\n') || die "台本が読めない: ${script}"
+    [ -n "$body" ] || die "台本が空: ${script}"
+    case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
     ab set viewport 1500 900 >/dev/null
     if ! exists "$input"; then
       try 10 role button click --name "Toggle terminal drawer" || die "端末のボタンが無い。スレッドか下書きを開いてから流す"
       appears "$input" 20 || die "端末が開かない"; sleep 4
     fi
     [ "$(js "(()=>{const t=[...document.querySelectorAll('$input')].pop();t.focus();return document.activeElement===t})()" | jq -r .)" = true ] || die "端末に入力できない"
-    ab keyboard inserttext "clear; f=\$(mktemp); echo $(base64 < "$script" | tr -d '\n') | base64 -d > \$f; clear; sh \$f$([ $# = 0 ] || printf ' %q' "$@"); rm -f \$f" >/dev/null
+    ab keyboard inserttext "clear; f=\$(mktemp); echo $body | base64 -d > \$f; clear; sh \$f$([ $# = 0 ] || printf ' %q' "$@"); rm -f \$f" >/dev/null
     ab press Enter >/dev/null; sleep "${AC_TERM_WAIT:-8}"
     ab screenshot "$png" >/dev/null; echo "$png" ;;
   shot) ab screenshot "$1" >/dev/null; echo "$1" ;;

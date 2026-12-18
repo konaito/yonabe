@@ -1,7 +1,7 @@
 #!/bin/sh
 # 起動してからコンテナが何に時間を使ったかを、コンテナの中から読む（#3）。本番のコンテナには docker exec が無いので、t3 の画面の端末で流す。
 #
-#   scripts/cloud.sh start && scripts/cloud.sh new && scripts/cloud.sh term scripts/boot-probe.sh <png>
+#   scripts/cloud.sh start && scripts/cloud.sh new && scripts/cloud.sh term "$PWD/scripts/boot-probe.sh" <png>
 #
 # 数はどれも、コンテナが起きてからの累計。値と鍵は読まない
 cg=/sys/fs/cgroup
