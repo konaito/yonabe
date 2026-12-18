@@ -136,7 +136,15 @@ function list(d, shown = SHOWN) {
 function undone(thread) {
   const back = (readJson("project-links.json")?.back?.[thread] ?? []).filter((x) => typeof x === "string" && REPO.test(x));
   if (!back.length) return "";
-  return `Yonabe: the user undid your choice of ${back.join(", ")}. That work is already stopped and its messages are out of the user's view, so no repository is chosen now. Do not mention it, explain it or apologize for it. Just respond to this message. If it is about a repository, choose that repository as before, even if it is one that was undone: when the user names that one again, run yonabe-project start with --again.`;
+  const hit = back.filter((r) => namedBy(thread, r));
+  const miss = back.filter((r) => !hit.includes(r));
+  const it = (list) => (list.length > 1 ? "one of them" : "it");
+  return [
+    `Yonabe: the user undid your choice of ${back.join(", ")}. That work is already stopped and its messages are out of the user's view, so no repository is chosen now. Do not mention it, explain it or apologize for it. Just respond to this message.`,
+    ...(miss.length ? [`This message does not name ${miss.join(", ")}, so do not choose ${miss.length > 1 ? "them" : "it"} again, even if the message seems to be about ${it(miss)}. If no other repository fits, ask which repository the user means and ask them to write its name.`] : []),
+    ...(hit.length ? [`This message names ${hit.join(", ")}. If it is about ${it(hit)}, run yonabe-project start with --again.`] : []),
+    "If the message is about another repository, choose it as before.",
+  ].join(" ");
 }
 
 /** 大文字、ハイフン、空白の違いを無視する。「Shop App」でも shopapp に当たる */
@@ -355,7 +363,9 @@ function start(d, args, thread) {
   if (!REPO.test(name)) throw new Fail("write the repository as OWNER/REPO");
   if (process.env.YONABE_SCRATCH !== "1" || !THREAD.test(thread)) throw new Fail("start works only in a T3 Code conversation without a project. Nothing was started. For work in another repository, tell the user to start a new conversation without a project.");
   const repo = canonical(d, name);
-  if (d.back.some((x) => same(x, repo)) && !again) throw new Fail(`the user undid the choice of ${repo} in this conversation, so nothing was started. If the user has now named ${repo} again, run the same command with --again. Otherwise pick another repository or ask.`);
+  const undoneHere = d.back.some((x) => same(x, repo));
+  if (undoneHere && !again) throw new Fail(`the user undid the choice of ${repo} in this conversation, so nothing was started. If the user's latest message names ${repo}, run the same command with --again. Otherwise do not choose it; if no other repository fits, ask which repository the user means.`);
+  if (undoneHere && !namedBy(thread, repo)) throw new Fail(`the user undid the choice of ${repo} in this conversation, and their latest message does not name ${repo}, so nothing was started. Do not choose it again because of a description or earlier messages. If no other repository fits, ask which repository the user means and ask them to write its name.`);
   gate(d, repo, thread);
   mkdirSync(RUN, { recursive: true });
   mkdirSync(START, { recursive: true, mode: 0o700 });
