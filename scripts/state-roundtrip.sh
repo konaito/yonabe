@@ -68,8 +68,8 @@ locked() { docker exec -u root "$1" stat -c '%a' /home/node/work/demo/locked /ho
 [ "$(locked "$A")" = "311 0 0 " ] || fail "保存で、会話のファイルの権限が変わった: $(locked "$A")"
 docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/live.bin"
 worker_exec none "$A" /opt/agent-cloud/stop-t3.sh
-[ -z "$(docker exec "$A" sh -c 'pgrep -x t3 || true')" ] || fail "止めた後に t3 が残っている"
-[ -z "$(docker exec -u root "$A" find /home/node /tmp/agent-cloud -xdev ! -user node)" ] || fail "node の持ち物でないファイルができている"
+left=$(docker exec "$A" sh -c 'pgrep -x t3 || true'); [ -z "$left" ] || fail "止めた後に t3 が残っている"
+owned=$(docker exec -u root "$A" find /home/node /tmp/agent-cloud -xdev ! -user node); [ -z "$owned" ] || fail "node の持ち物でないファイルができている"
 st "$A" "$KEY" save; docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/stopped.bin"
 put() { chmod 644 "$2"; docker cp -q "$2" "$1:/tmp/agent-cloud/restore.bin"; docker exec -u 0 "$1" chown node /tmp/agent-cloud/restore.bin; }
 for kind in live stopped; do
@@ -154,7 +154,7 @@ docker exec "$B" sh -c 'ls -d ~/.claude/plugins/cache/rt-market/rt-plugin/*/skil
 for f in .credentials.json projects/-home-node-work-demo history.jsonl todos agent-memory plugins/data plugins/.trash plugins/store skills/stale; do
   docker exec "$B" test ! -e "/home/node/.claude/$f" || fail "写さないもの（${f}）が台にある"
 done
-[ -z "$(docker exec "$B" find /home/node/.claude -name .in_use)" ] || fail "写さないもの（.in_use）が台にある"
+in_use=$(docker exec "$B" find /home/node/.claude -name .in_use); [ -z "$in_use" ] || fail "写さないもの（.in_use）が台にある"
 [ "$(docker exec "$B" cat /home/node/.claude/projects/unit/s.jsonl)" = unit-conversation ] || fail "写しを広げて、台の会話の記録が消えた"
 [ "$(docker exec "$B" readlink /home/node/.claude/skills/rt-link)" = ../projects ] || fail "symlink がそのまま写らない"
 docker exec "$B" grep -rl -e rt-env-value -e rt-helper-value -e rt-hook-value -e rt-market-value /home/node/.claude && fail "settings.json の値か、値を作る命令が写った"
