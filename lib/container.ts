@@ -11,7 +11,7 @@ import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg, textOf } from "./messages";
 import { askedOf, holdingTasks, type Asked } from "./runs";
-import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_SETTINGS } from "./t3-settings";
+import { isT3Providers, T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT, T3_SETTINGS, type T3Providers } from "./t3-settings";
 
 /** 動かすコンテナは、いまはこの1台だけ（#4） */
 export const MAIN_CONTAINER = "main";
@@ -162,8 +162,20 @@ export function containerOf(id: string) {
    * t3 の既定のモデルを model にする。欄が空のときと、前に Yonabe が入れた値（prev）のままのときだけ書く。
    * Codex と Antigravity は、欄が無いときだけ止める。人が t3 の設定で選んだ値は、どちらも上書きしない。今ある会話のモデルは変わらない
    */
-  const applyT3Defaults = async (model: string, prev: string | null): Promise<{ written: boolean; current: string | null; disabled: string[] }> =>
-    JSON.parse(await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? ""], { timeoutMs: 30_000, env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT }, hide: false }));
+  const applyT3Defaults = async (model: string, prev: string | null, providers?: T3Providers): Promise<{ written: boolean; current: string | null; disabled: string[]; enabled?: string[] }> =>
+    JSON.parse(
+      await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? "", ...(providers ? [JSON.stringify(providers)] : [])], {
+        timeoutMs: 30_000,
+        env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT },
+        hide: false,
+      }),
+    );
+  /** main の Codex と Antigravity の有効の値。会話の台に写す（#63）。ほかの欄は読み出さない */
+  const readT3Providers = async (): Promise<T3Providers> => {
+    const v: unknown = JSON.parse(await run([...T3_PROVIDERS_ARGV, T3_SETTINGS], { timeoutMs: 30_000, env: { YONABE_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT }, hide: false }));
+    if (!isT3Providers(v)) throw new AppError(msg("t3_settings_unreadable"));
+    return { codex: v.codex, antigravity: v.antigravity };
+  };
 
   async function bearerWorks(bearer: string) {
     const sb = await openSandbox();
@@ -451,6 +463,7 @@ export function containerOf(id: string) {
     putProjectFile,
     takeProjectStarts,
     applyT3Defaults,
+    readT3Providers,
     bearerWorks,
     environmentId,
     readSaved,

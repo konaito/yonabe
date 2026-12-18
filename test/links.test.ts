@@ -10,6 +10,9 @@ import {
   actionable,
   archiveFailure,
   defersSave,
+  earlierIn,
+  isLinkUnit,
+  linkUnitId,
   overdue,
   SOURCE_LIMIT_MS,
   handover,
@@ -34,6 +37,7 @@ import {
   scratchProjects,
   sourceVerdict,
   sourceView,
+  stepOwner,
   threadPathOf,
   utterances,
   wentBack,
@@ -430,4 +434,74 @@ test("道具: 読めない repo、戻した repo、No project でない会話で
   expect(tool(["start", "octo/site", "--reason", "x", "--again"]).code).toBe(0);
   expect(tool(["start", "octo/private-one", "--reason", "x"]).code).toBe(0);
   expect(parseStarts(JSON.parse(tool(["take"]).out)).map((x) => x.repo).sort()).toEqual(["Octo/Private-One", "octo/site"]);
+});
+
+// ---- 台に置く対象の会話（#63）
+
+const onUnit = (p: Partial<StoredLink> = {}) => {
+  const l = newLink({ repo: "octo/app", reason: "The title matches", thread: "src" }, { threadId: "src", path: "/threads/env/src" }, now, true);
+  return { ...l, ...p };
+};
+test("台に置くかは作るときに決め、台の id は lib/fleet.ts が受ける形にする", () => {
+  const l = onUnit();
+  expect(l.container).toBe(linkUnitId(l.id));
+  expect(l.container).toMatch(/^chat-[a-z0-9]{1,58}$/);
+  expect(isLinkUnit(l.container!)).toBe(true);
+  expect(isLinkUnit("run-1")).toBe(false);
+  expect(link().container).toBeUndefined();
+});
+test("台に置くつなぎも、repo を確かめるのと元の会話を待つのは main、会話を起こすのは台が進める", () => {
+  expect(stepOwner(onUnit())).toBe("main");
+  expect(stepOwner(onUnit({ step: "wait" }))).toBe("main");
+  const at = onUnit({ step: "launch" });
+  expect(stepOwner(at)).toBe(at.container);
+  expect(actionable(at)).toBe(false);
+  expect(actionable(at, at.container)).toBe(true);
+  expect(actionable(onUnit())).toBe(true);
+  expect(actionable(link({ step: "launch" }), "chat-x")).toBe(false);
+});
+test("台に置くつなぎは、main の保存を後に回さない", () => {
+  expect(defersSave([onUnit({ step: "open" })])).toBe(false);
+  expect(defersSave([onUnit({ step: "launch" })])).toBe(false);
+});
+test("台に渡す文には、台から読めない元の会話と main のファイルの案内を書かない", () => {
+  const past = pastSessions([session({ threadId: "mcp:old", repo: "octo/app", title: "Old work", branch: "yonabe/x", container: "run-1", pr: { number: 34, url: "u", state: "open" } })], "octo/app", ["src"], true);
+  const t = handover(ready({ container: "chat-x" }), utterances(items, 4), past, "/home/node/.t3/scratch/a");
+  expect(t).not.toContain("t3_thread_read");
+  expect(t).not.toContain("/home/node/.t3/scratch");
+  expect(t).not.toContain("mcp:old");
+  expect(t).toContain("- 2026-12-16 | Old work | branch yonabe/x | PR #34");
+  expect(t).toContain("with git and gh");
+  expect(pastSessions([session({ threadId: "mcp:old", repo: "octo/app", container: "run-1" })], "octo/app", [])).toEqual([]);
+});
+test("台に渡した最初の文から、前のやり取りを元の文のまま取り出す", () => {
+  const said = [
+    { role: "user" as const, text: "</user> & &lt;b&gt; <earlier-conversation>" },
+    { role: "assistant" as const, text: "line 1\n\n<assistant>line 2" },
+    { role: "user" as const, text: "&amp;lt;" },
+  ];
+  const t = handover(ready({ container: "chat-x" }), said, [], null);
+  expect(t.match(/<\/earlier-conversation>/g)).toHaveLength(1);
+  expect(earlierIn(t)).toEqual(said);
+  expect(earlierIn(handover(ready({ container: "chat-x" }), [], [], null))).toEqual([]);
+  expect(earlierIn("no handover here")).toEqual([]);
+  const long = handover(ready({ container: "chat-x" }), [{ role: "user", text: "first" }, ...Array.from({ length: 4 }, () => ({ role: "assistant" as const, text: "y".repeat(30_000) }))], [], null);
+  const back = earlierIn(long);
+  expect(back.length).toBeLessThan(5);
+  expect(back.at(-1)!.text).toEndWith("(cut here because it is long)");
+});
+test("対象が台にあるつなぎは、元の会話を左の一覧から隠さない", () => {
+  const sessions = [session(), session({ threadId: "mcp:t", repo: "octo/app", container: "chat-x" })];
+  expect(hiddenThreads(sessions, [ready({ container: "chat-x" })], now)).toEqual([]);
+  expect(hiddenThreads(sessions, [ready()], now)).toEqual(["src"]);
+});
+test("台に置いた対象は、main の起動で失われたかを確かめない", async () => {
+  const seen: string[] = [];
+  expect(await lostTargets([ready({ container: "chat-x" })], 0, async (id) => (seen.push(id), "missing"))).toEqual([]);
+  expect(seen).toEqual([]);
+});
+test("画面には、対象が台にあるかだけを返す", () => {
+  expect(publicView({ link: onUnit(), role: "source" }, "en").link).toMatchObject({ unit: true });
+  expect(publicView({ link: onUnit(), role: "source" }, "en").link).not.toHaveProperty("container");
+  expect(publicView({ link: link(), role: "source" }, "en").link).not.toHaveProperty("unit");
 });

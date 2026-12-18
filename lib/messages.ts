@@ -220,6 +220,13 @@ const ERRORS = {
   link_start_interrupted: ["Starting in the repository was interrupted twice, so it was stopped", "repo で始める途中で2回切れたので、止めました"],
   link_stopped: ["The container stopped before the session in the repository started", "repo のセッションが始まる前にコンテナが止まりました"],
   link_target_running: ["The session in the repository did not stop in time", "repo のセッションが時間内に止まりませんでした"],
+  link_container_limit: [
+    "Up to {max} containers can run at once, and {running} are running: this one, {runs} for API runs and {chats} for other conversations. Stop one on the Yonabe page, or raise limits.containers, then ask again",
+    "同時に動かせるコンテナは{max}台までで、いまはこの会話の台と、API の run の台{runs}台と、ほかの会話の台{chats}台の、合わせて{running}台が動いています。Yonabe の画面でどれかを止めるか、limits.containers を上げてから、もう一度頼んでください",
+  ],
+  link_source_unreadable: ["Not started, because the first conversation could not be read. Its container is not running", "元の会話を読めなかったので、始めませんでした。元の会話のコンテナが動いていません"],
+  t3_settings_unreadable: ["The T3 Code settings could not be read", "T3 Code の設定を読めませんでした"],
+  link_unit_slow: ["Not started, because the container for the repository did not start in time", "repo のコンテナが時間内に起きなかったので、始めませんでした"],
   link_target_lost: [
     "The conversation in {repo} was lost, because the container stopped before it was saved. Ask again here to start it over",
     "{repo} で始めた会話は、保存する前にコンテナが止まったので失われました。ここでもう一度頼むと、始め直します",

@@ -70,16 +70,25 @@ const stub = (name: string) =>
 
 // ---- コンテナと T3 Code
 
-export type Thread = { threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number };
-type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string> };
-export type Box = { id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[] };
+export type Said = { type: string; text: string; position: number };
+export type Thread = {
+  threadId: string; title: string; branch: string; status: string; runCount: number; reply: string; failure: string; sent: string[]; killed: number; updatedAt: number;
+  project?: string; worktree?: string; messages?: Said[];
+};
+export type Providers = { codex: boolean; antigravity: boolean };
+type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string>; providers?: Providers; t3Defaults?: string[] };
+export type Box = {
+  id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[];
+  /** No project の会話の Claude が yonabe-project start で置いた頼み */
+  starts: unknown[];
+};
 export const boxes = new Map<string, Box>();
 let ids = 0;
 /** t3 の environmentId は UUID の形。lib/routing.ts は形の違う値を environmentId と見なさない */
 const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [], claude: {} });
 export function boxOf(id: string): Box {
   let b = boxes.get(id);
-  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [] }));
+  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [], starts: [] }));
   return b;
 }
 /** コンテナが落ちる。保存していないホームは無くなる */
@@ -109,9 +118,10 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return JSON.stringify({ path: `/home/node/work/${repo}`, cloned, added: cloned });
   }
   if (name === "t3 thread start") {
-    const [, , branch, title] = argv.slice(argv.indexOf("sh", argv.indexOf("-c")) + 1);
+    const [, , branch, title, file] = argv.slice(argv.indexOf("sh", argv.indexOf("-c")) + 1);
     const threadId = `mcp:${++ids}`;
-    b.home.threads[threadId] = { threadId, title, branch, status: "running", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: now };
+    const messages = [{ type: "user_message", text: b.tmp.get(file) ?? "", position: 0 }];
+    b.home.threads[threadId] = { threadId, title, branch, status: "running", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: now, messages };
     return JSON.stringify({ threadId, projectId: "p", runId: "run:1" });
   }
   if (name === "t3 thread send") {
@@ -154,19 +164,28 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return JSON.stringify({ written: 1 });
   }
   if (name === "repo-env.mjs take") return JSON.stringify(b.envNeed.splice(0));
+  if (name === "projects.mjs take") return JSON.stringify(b.starts.splice(0));
+  if (line.includes("YONABE_T3_PROVIDERS_SCRIPT")) return JSON.stringify(b.home.providers ?? { codex: false, antigravity: false });
   if (name === "session issue") return `token-${b.id}`;
-  if (line.includes("YONABE_T3_DEFAULTS_SCRIPT")) return JSON.stringify({ written: false, current: "claude-opus-5-5", disabled: [] });
+  if (line.includes("YONABE_T3_DEFAULTS_SCRIPT")) {
+    b.home.t3Defaults = argv.slice(argv.indexOf("eval(process.env.YONABE_T3_DEFAULTS_SCRIPT)") + 1);
+    return JSON.stringify({ written: false, current: "claude-opus-5-5", disabled: [] });
+  }
   return "{}";
 }
 function tool(b: Box, name: string, args: Record<string, any>) {
   const head = (t: Thread) => ({
-    threadId: t.threadId, projectId: "p", title: t.title, branch: t.branch, status: t.status, runCount: t.runCount, latestRunId: "run:1", itemCount: 1, pendingRequestCount: 0,
-    worktreePath: `/home/node/.t3/worktrees/app/${t.threadId}`, link: `http://localhost:3780/threads/${b.home.environment}/${t.threadId}`, updatedAt: new Date(t.updatedAt).toISOString(), createdAt: new Date(t.updatedAt).toISOString(),
+    threadId: t.threadId, projectId: t.project ?? "p", title: t.title, branch: t.branch, status: t.status, runCount: t.runCount, latestRunId: "run:1", itemCount: 1, pendingRequestCount: 0,
+    worktreePath: t.worktree ?? `/home/node/.t3/worktrees/app/${t.threadId}`, link: `http://localhost:3780/threads/${b.home.environment}/${t.threadId}`, updatedAt: new Date(t.updatedAt).toISOString(), createdAt: new Date(t.updatedAt).toISOString(),
   });
   if (name === "t3_thread_list") return { threads: Object.values(b.home.threads).filter((t) => !args.titleContains || t.title.includes(args.titleContains)).map(head), nextCursor: null };
-  if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }] };
+  if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "scratch", workspaceRoot: "/home/node/.t3/scratch" }] };
   const t = b.home.threads[args.threadId];
   if (name !== "t3_thread_read" || !t) return null;
+  if (args.view === "messages") {
+    const said = (t.messages ?? []).filter((m) => m.position > (args.afterPosition ?? -1)).slice(0, args.limit ?? 100);
+    return { thread: head(t), items: said };
+  }
   const items = [...(t.failure ? [{ type: "error", text: t.failure, runId: "run:1", position: 0 }] : []), { type: "assistant_message", text: t.reply, runId: "run:1", position: 1 }];
   return { thread: head(t), items: args.view === "activity" ? items : [] };
 }

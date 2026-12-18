@@ -74,7 +74,7 @@ test("Worker の命令は capability を外して流す。残すのは、ここ�
 });
 test("環境変数で値を渡すのに capability を全部外すのは、隠さなくてよい値だけ", async () => {
   const open = Object.entries(await everyCall()).flatMap(([name, cs]) => cs.filter((c) => c.env && tierOf(c) === "none").map((c) => `${name}: ${Object.keys(c.env!).join()}`));
-  expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT"]);
+  expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT", "readT3Providers: YONABE_T3_PROVIDERS_SCRIPT"]);
 });
 test("コンテナの命令を流す口は、run() の1か所だけ", () => {
   const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/\b(?:sb|sandbox|openSandbox\(\)\))\.(?:run|exec)\(/g)].map((m) => `${f}: ${m[0]}`));

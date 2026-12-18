@@ -19,6 +19,7 @@ import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
 import { monthOf, stopReason, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
+import type { T3Providers } from "./t3-settings";
 import { AppError, msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
 
@@ -80,7 +81,7 @@ export type Ledger = {
 };
 
 /** 台が起動のときに読む台帳のキー */
-export type LedgerKey = "apiKey" | "githubRev" | "mcpRev" | "envRev" | "claudeConfig";
+export type LedgerKey = "apiKey" | "githubRev" | "mcpRev" | "envRev" | "claudeConfig" | "t3Providers";
 /** 台ごとに違うこと。渡さずに作ると、main の1台だけの動きになる（test/lifecycle.test.ts） */
 export type Unit = {
   id: string;
@@ -101,14 +102,16 @@ export type Unit = {
  * t3 のサーバーの設定の既定のモデルを model にする。書くのは、欄が空のときと、前に Yonabe が入れた値のままのときだけ。
  * 書いた値をその台の t3Model に覚え、次に書き換えてよいかの目印にする。Codex と Antigravity は、欄が無いときだけ止める（docs/09）。失敗しても投げない
  */
-export async function applyT3Defaults(kv: Pick<DurableObjectStorage, "get" | "put" | "delete">, container: Pick<Container, "applyT3Defaults">, model: string, note: Ledger["note"]) {
+/** providers は会話の台にだけ渡す main の有効の値（#63）。欄が無いときだけ使う */
+export async function applyT3Defaults(kv: Pick<DurableObjectStorage, "get" | "put" | "delete">, container: Pick<Container, "applyT3Defaults">, model: string, note: Ledger["note"], providers?: T3Providers) {
   try {
     const prev = (await kv.get<string>("t3Model")) ?? null;
-    const r = await container.applyT3Defaults(model, prev);
+    const r = await container.applyT3Defaults(model, prev, providers);
     if (r.written) await kv.put("t3Model", model);
     else if (r.current !== prev) await kv.delete("t3Model");
     if (r.written || r.current !== model) await note("t3-model", { model, written: r.written, current: r.current });
     if (r.disabled?.length) await note("t3-providers-off", { providers: r.disabled });
+    if (r.enabled?.length) await note("t3-providers-on", { providers: r.enabled });
   } catch (e) {
     await note("t3-model-failed", { error: message(e) });
   }
@@ -308,7 +311,7 @@ export class Lifecycle {
     // run を始めた alarm の後だけ、すぐ次を予約する。始められなかったときに即時の予約を繰り返さないため
     const started = this.startedRun;
     this.startedRun = false;
-    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.ledger.canStartRun())) || (await this.ledger.activeLinks()).some(actionable);
+    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.ledger.canStartRun())) || (await this.ledger.activeLinks()).some((l) => actionable(l, this.unit?.id ?? MAIN));
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
@@ -407,9 +410,22 @@ export class Lifecycle {
     try {
       await saveClaudeConfig(this.kv, this.env, this.container, (event, data) => this.note(event, data));
     } catch (e) {
-      if ((await this.session())?.claudeConfigFailed) return;
-      await this.patch({ claudeConfigFailed: true });
-      await this.note("claude-config-failed", { error: message(e) });
+      if (!(await this.session())?.claudeConfigFailed) {
+        await this.patch({ claudeConfigFailed: true });
+        await this.note("claude-config-failed", { error: message(e) });
+      }
+    }
+    await this.copyProviders();
+  }
+
+  /** 会話の台に写す、main の Codex と Antigravity の有効の値（#63）。変わったときだけ台帳に書く。読めなければ前の値のまま */
+  private async copyProviders() {
+    try {
+      const now = await this.container.readT3Providers();
+      const before = await this.kv.get<T3Providers>("t3Providers");
+      if (before?.codex !== now.codex || before?.antigravity !== now.antigravity) await this.kv.put("t3Providers", now);
+    } catch (e) {
+      console.error(`t3 providers: ${message(e)}`);
     }
   }
 

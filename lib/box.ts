@@ -1,21 +1,24 @@
 // main 以外の台（同じ Workspace のクラスの、container:<id> という名前の Durable Object）と、台帳との呼び合い（#32、docs/10-containers.md）。
 // 台帳から台へ（UnitApi）の中で台は台帳を呼ばず、台から台帳へ（LedgerApi）は台の alarm の中からだけ呼ぶ。呼び合いを輪にせず、互いに待たないため。
 // 台のコンテナを触るのは台だけにする。台帳が値を置くときに、止めた台のコンテナを起こさないため。
-// つなぎと、画面から repo を開く仕事は main だけが進める。台の停止がこれらを呼ぶと、main のつなぎが失敗になる。
+// 画面から repo を開く仕事は main だけが進める。つなぎは、台に置く対象の会話を起こすところだけを台が進める（#63）。
+// 台は、台帳から仕事があると知らされたとき（unitLinkReady）だけ台帳に聞く。run だけの台の見回りに呼び出しを足さない。
 // run は、その台に割り当てた分だけを台が進める（lib/run-driver.ts）。記録と判断は台帳が持ち、止まったときに失敗にするのも台帳である（#50）
 // 履歴は、台が自分の t3 の一覧を台帳へ送り、台帳がその台の行として控える（#42）
 import type { Container } from "./container";
 import { open, seal } from "./crypto";
 import { isUnitId, unitName, type UnitState } from "./fleet";
 import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } from "./history";
+import { threadPathOf, type LinkDone, type LinkWork, type UnitThreadView } from "./links";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
 import { msg, type Text } from "./messages";
 import { message } from "./redact";
 import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
+import { isT3Providers } from "./t3-settings";
 
 const MAIN = "main";
-export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev", "claudeConfig"];
+export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev", "claudeConfig", "t3Providers"];
 
 /** 台帳が台に置かせる値。トークンは目印だけで、値は入らない（lib/egress.ts） */
 export type Payload =
@@ -37,6 +40,9 @@ export type LedgerApi = {
   unitEnvReports(id: string, session: string, raw: unknown): Promise<void>;
   /** RunLedger の1つを、この台の run に対して呼ぶ */
   unitRun(id: string, session: string, op: string, args: unknown[]): Promise<unknown>;
+  /** この台で起こす対象の会話。まだ起こせなければ null（#63） */
+  unitLinkWork(id: string, session: string): Promise<LinkWork | null>;
+  unitLinkDone(id: string, session: string, link: string, done: LinkDone): Promise<void>;
 };
 export type UnitStart = { id: string; session: string; apiOnly: boolean; limits: Limits; used: number };
 export type Applied = { ok: true; applied: boolean } | { ok: false; error: string; stopped: boolean };
@@ -51,6 +57,10 @@ export type UnitApi = {
   unitSuspect(): Promise<void>;
   unitOpen(): Promise<void>;
   unitView(): Promise<UnitView>;
+  /** 起こす対象の会話があると知らせる。台は次の alarm で台帳に聞く（#63） */
+  unitLinkReady(): Promise<void>;
+  /** 対象の会話の最初の文と、戻しても残るもの。台が動いていなければ null */
+  unitThreadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null>;
 };
 export type UnitView = { phase: Session["phase"]; error: Text | null };
 
@@ -64,7 +74,10 @@ export function roleOf(name: string | undefined, key: string | undefined): Role 
 }
 
 type Unsettled = { session: string; ranMs: number };
+const LINK_PENDING = "linkPending";
 const none = async () => {};
+/** 台に渡す最初の文の長さの上限より余裕を持たせる（lib/links.ts の handover は前のやり取りを6万字まで入れる） */
+const FIRST_MAX = 100_000;
 const no = async () => false;
 
 export class Box {
@@ -145,6 +158,48 @@ export class Box {
     }
   }
 
+  /** 会話の台（人が起こした台）にだけ、main の Codex と Antigravity の有効の値を渡す。run の台は Claude Code だけを使う（#63） */
+  private async providers() {
+    if ((await this.life.session())?.apiOnly !== false) return undefined;
+    const v = await this.ledger.unitRead(this.id, "t3Providers").catch(() => undefined);
+    return isT3Providers(v) ? v : undefined;
+  }
+
+  /**
+   * 台帳に知らされたときだけ、起こす対象の会話を聞き、repo を開いて会話を起こす。知らせは先に消すので、
+   * 台帳に届かなかったときは、main の次の見回りが知らせ直す
+   */
+  private async linkTick(): Promise<boolean> {
+    if ((await this.ctx.storage.get<boolean>(LINK_PENDING)) !== true) return false;
+    const s = await this.life.session();
+    if (!s) return false;
+    await this.ctx.storage.delete(LINK_PENDING);
+    const w = await this.ledger.unitLinkWork(this.id, s.id);
+    if (!w) return false;
+    let done: LinkDone;
+    try {
+      let threadId = w.retry ? await this.findLaunched(w) : null;
+      if (!threadId) {
+        const repo = await this.container.openRepo(w.repo);
+        threadId = (await this.container.startThread({ path: repo.path, base: `origin/${w.base}`, branch: w.branch, title: w.title, model: w.model, message: w.message, key: w.link })).threadId;
+      }
+      const at = threadId;
+      const path = await this.container.readHead(await this.t3Token(), at).then(threadPathOf, () => null);
+      done = { threadId: at, path };
+    } catch (e) {
+      done = { error: message(e) };
+    }
+    await this.ledger.unitLinkDone(this.id, s.id, w.link, done);
+    return true;
+  }
+  /** 前の試みが途中で切れていたら、そのスレッドを使う。題は元の会話と同じなので、控えが決めたブランチの名前で見分ける */
+  private async findLaunched(w: LinkWork): Promise<string | null> {
+    const token = await this.t3Token();
+    const found = (await this.container.mcpTool(token, "t3_thread_list", { allProjects: true, titleContains: w.title, limit: 30 })) as { threads?: { threadId: string }[] };
+    for (const x of found.threads ?? []) if ((await this.container.readHead(token, x.threadId)).branch === w.branch) return x.threadId;
+    return null;
+  }
+
   private asLedger(): Ledger {
     return {
       note: (event, data) => this.note(event, data),
@@ -167,11 +222,11 @@ export class Box {
       ingestEnvReports: async (raw) => {
         if (Array.isArray(raw) && raw.length) await this.ledger.unitEnvReports(this.id, (await this.life.session())!.id, raw);
       },
-      applyT3Defaults: async () => applyT3Defaults(this.ctx.storage, this.container, await this.ledger.unitModel(), (event, data) => this.note(event, data)),
+      applyT3Defaults: async () => applyT3Defaults(this.ctx.storage, this.container, await this.ledger.unitModel(), (event, data) => this.note(event, data), await this.providers()),
       writeLinks: none,
       writeClues: none,
       ingestStarts: none,
-      linkTick: no,
+      linkTick: () => this.linkTick(),
       activeLinks: async () => [],
       failLink: none,
       dropLostTargets: none,
@@ -181,7 +236,7 @@ export class Box {
         if (r.started) this.life.startedRun = true;
         return r.holding;
       },
-      canStartRun: async () => (await this.runLedger.next()) !== null,
+      canStartRun: async () => (await this.ctx.storage.get<boolean>(LINK_PENDING)) === true || (await this.runLedger.next()) !== null,
       failActiveRuns: none,
       syncSessions: () => this.syncSessions(),
       pruneWorktrees: none,
@@ -273,6 +328,24 @@ export class Box {
     return { phase: s?.phase ?? "stopped", error: error ?? null };
   }
 
+  async linkReady() {
+    await this.ctx.storage.put(LINK_PENDING, true);
+    if ((await this.life.session())?.phase === "running") await this.ctx.storage.setAlarm(Date.now());
+  }
+  /** 最初の文は、渡した前のやり取りを丸ごと読めるよう、1件の上限を広げて読む */
+  async threadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null> {
+    if ((await this.life.session())?.phase !== "running" || !(await this.container.running())) return null;
+    const token = await this.t3Token();
+    const [said, head] = await Promise.all([
+      this.container.mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: -1, limit: 1, runLimit: 1, maxCharsPerItem: FIRST_MAX }) as Promise<{ items?: { type: string; text?: string | null }[] }>,
+      this.container.readHead(token, threadId),
+    ]);
+    const first = said.items?.find((i) => i.type === "user_message")?.text ?? null;
+    const at = head.branch ?? branch;
+    const left = !head.worktreePath ? { kept: false, changes: false } : base ? await this.container.worktreeLeft(head.worktreePath, at, base).catch(() => null) : null;
+    return { first, turns: head.runCount ?? 0, branch: at, left };
+  }
+
   /** 止めた台のコンテナを起こさないよう、動いているときだけ触る */
   async stopThread(threadId: string) {
     if ((await this.life.session())?.phase === "running" && (await this.container.running())) await this.container.stopThread(threadId);
@@ -357,6 +430,12 @@ export class UnitHost {
   }
   async open(): Promise<void> {
     await (await this.unit())?.open();
+  }
+  async linkReady(): Promise<void> {
+    await (await this.unit())?.linkReady();
+  }
+  async threadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null> {
+    return (await this.unit())?.threadView(threadId, base, branch) ?? null;
   }
   async view(): Promise<UnitView> {
     return (await this.unit())?.view() ?? { phase: "stopped", error: null };
