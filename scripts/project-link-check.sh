@@ -40,6 +40,10 @@ is "戻していなければ、発言のときに何も出さない" "$(as "$S" 
 ex "echo '{\"sessions\":[],\"back\":{\"t-2\":[\"octo/app\"]}}' > /tmp/agent-cloud/project-links.json" >/dev/null
 has "戻した会話では、発言のときに戻した repo を伝える" "the user undid your choice of octo/app" "$(as "$S" t-2 "$PROMPT")"
 is "戻した repo があっても、ほかの会話では何も出さない" "$(as "$S" t-1 "$PROMPT")" ""
+said_of() { docker exec -u node "$C" node --input-type=module -e "import { readSaid } from '/opt/agent-cloud/projects.mjs'; console.log(JSON.stringify(readSaid('$1')))" 2>&1; }
+as "$S" t-3 "printf '%s' '{\"prompt\":\"app の README\"}' | /opt/agent-cloud/project-hook.sh prompt" >/dev/null
+has "発言のときに、本人の文をスレッドごとに残す（#81）" '"typed":true,"text":"app の README"' "$(said_of t-3)"
+is "repo の会話の発言は残さない" "$(as /home/node/work/octo/app t-4 "printf '%s' '{\"prompt\":\"app\"}' | /opt/agent-cloud/project-hook.sh prompt"; said_of t-4)" null
 START='yonabe-project start octo/app --reason why'
 has "No project の会話から頼める" "Done: octo/app is chosen" "$(as "$S" t-1 "$START")"
 has "repo の会話からは頼めない" "start works only in" "$(as /home/node/work/octo/app t-1 "$START")"

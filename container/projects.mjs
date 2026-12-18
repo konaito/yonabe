@@ -1,7 +1,8 @@
 // No project の会話から対象の repo を選び、その repo で始めるよう Yonabe に頼む台本。
 //   node projects.mjs list             最近 push された repo と、最近のセッション
 //   node projects.mjs recent           list の短いもの。SessionStart の hook（project-hook.sh）が文に添える
-//   node projects.mjs back             本人が戻した repo。UserPromptSubmit の hook が、発言のたびに文脈へ入れる。無ければ何も出さない
+//   node projects.mjs back             本人が戻した repo。無ければ何も出さない
+//   node projects.mjs said             UserPromptSubmit の hook が、stdin の入力から本人の発言を残し、back と同じ文を出す
 //   node projects.mjs find WORD...     名前、説明、セッションの題に語が入る repo
 //   node projects.mjs start OWNER/REPO --reason TEXT [--again]   頼みを置く。clone とスレッドを起こすのは Durable Object だけ
 //   node projects.mjs take             頼みを読んで消す。Durable Object が exec で呼ぶ
@@ -13,8 +14,10 @@
 //   projects.json        { at, incomplete, repos: [{ name, description, pushedAt, private, archived }] }
 //   project-links.json   { sessions: [{ repo, title, updatedAt, pr }], back: { スレッドの id: [戻した repo] } }
 //   project-start/*.json { repo, reason, thread, at }
+//   project-turn/<スレッドの id の sha256 の先頭32字>.json   { said: { at, typed, text } }。発言のたびに書き直す
 // 説明とセッションの題は他人が書けるので、1行に詰めて短く切り、手掛かりとしてだけ読むよう Claude に書く
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { takeFiles } from "./repo-env.mjs";
 
@@ -28,6 +31,11 @@ const SHOWN = 40;
 const RECENT = 25;
 const FOUND = 25;
 const MAX_STARTS = 10;
+const TURN = "project-turn";
+const MAX_INPUT = 262_144;
+const MAX_SAID = 20_000;
+// t3 の CLI（t3 thread start、send）から送った発言の先頭に t3 が付ける印。本人が打った文ではない（#82 の子が偽のモデルで見た）
+const T3_TOOL_MARK = "[T3 Code:";
 
 class Fail extends Error {}
 
@@ -127,6 +135,70 @@ function undone(thread) {
 
 /** 大文字、ハイフン、空白の違いを無視する。「Shop App」でも shopapp に当たる */
 const squash = (s) => s.toLowerCase().replace(/[\s._-]+/g, "");
+
+/** 語の途中に当てると、名前の一部だけが合う repo を名指しと取り違える（#81 の orbital と orbit） */
+export function named(repo, text) {
+  if (typeof repo !== "string" || typeof text !== "string") return false;
+  const want = squash(repo.split("/").pop() ?? "");
+  if (!want) return false;
+  for (const part of text.normalize("NFKC").toLowerCase().split(/[^a-z0-9\s._-]+/)) {
+    const words = part.split(/[\s._-]+/).filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      let joined = "";
+      for (let j = i; j < words.length && joined.length < want.length; j++) {
+        joined += words[j];
+        if (joined === want) return true;
+      }
+    }
+  }
+  return false;
+}
+
+const turnFile = (thread, run) => `${run}/${TURN}/${createHash("sha256").update(thread).digest("hex").slice(0, 32)}.json`;
+
+/** UserPromptSubmit の hook の入力から、本人が打った発言を残す。t3 の道具から送られた文と読めない入力は、typed を false にして文を残さない */
+function recordSaid(thread, input, run = RUN) {
+  let prompt = null;
+  try {
+    const v = JSON.parse(input);
+    if (typeof v?.prompt === "string") prompt = v.prompt;
+  } catch {}
+  const typed = prompt !== null && !prompt.trimStart().startsWith(T3_TOOL_MARK);
+  const turn = { said: { at: Date.now(), typed, text: typed ? prompt.slice(0, MAX_SAID) : "" } };
+  mkdirSync(`${run}/${TURN}`, { recursive: true, mode: 0o700 });
+  const file = turnFile(thread, run);
+  writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(turn), { mode: 0o600 });
+  renameSync(`${file}.${process.pid}.tmp`, file);
+}
+
+/** そのスレッドの最後の発言。hook が残していなければ null */
+export function readSaid(thread, run = RUN) {
+  if (!THREAD.test(thread ?? "")) return null;
+  try {
+    const s = JSON.parse(readFileSync(turnFile(thread, run), "utf8"))?.said;
+    if (!Number.isFinite(s?.at) || typeof s?.typed !== "boolean" || typeof s?.text !== "string") return null;
+    return { at: s.at, typed: s.typed, text: s.text };
+  } catch {
+    return null;
+  }
+}
+
+/** そのスレッドの最後の発言を本人が打ち、その文が repo を名指ししているか */
+export function namedBy(thread, repo, run = RUN) {
+  const s = readSaid(thread, run);
+  return s?.typed === true && named(repo, s.text);
+}
+
+function said(thread) {
+  let input = "";
+  try {
+    input = readFileSync(0).subarray(0, MAX_INPUT).toString("utf8");
+  } catch {}
+  try {
+    if (THREAD.test(thread)) recordSaid(thread, input);
+  } catch {}
+  return undone(thread);
+}
 export function score(r, words) {
   const name = squash(r.name.split("/")[1]);
   const full = squash(r.name);
@@ -200,6 +272,7 @@ if (import.meta.main) {
     else if (process.env.YONABE_ENTRANCE === "0") throw new Fail(NOT_HERE);
     else if (cmd === "list" && !args.length) r = list(await load(thread));
     else if (cmd === "back") r = undone(thread);
+    else if (cmd === "said") r = said(thread);
     else if (cmd === "recent") r = list(await load(thread, 0), RECENT);
     else if (cmd === "find") r = find(await load(thread), args);
     else if (cmd === "start") r = start(await load(thread), args, thread);

@@ -418,6 +418,55 @@ test("道具: 戻した repo があるときだけ、発言のたびに伝える
   expect(tool(["back"]).out).toContain("the user undid your choice of octo/site.");
   expect(tool(["back"], { YONABE_THREAD: "another" })).toEqual({ code: 0, out: "", err: "" });
 });
+test("名指し: repo の名前が、本人の文の英数字の語の並びとして出たときだけ名指しと見る（#81）", async () => {
+  const { named } = await import("../container/projects.mjs");
+  expect(named("octo/shop-app", "ShopAppの続きやろう")).toBe(true);
+  expect(named("octo/shop-app", "the shop app の README")).toBe(true);
+  expect(named("octo/shop-app", "ＳｈｏｐＡｐｐ の README")).toBe(true);
+  expect(named("octo/x-tl-digest", "octo/x-tl-digest の README を1行で")).toBe(true);
+  expect(named("octo/orbit", "orbit の README")).toBe(true);
+  expect(named("octo/orbit", "quantum chemistry: molecular orbital")).toBe(false);
+  expect(named("octo/home-camera", "撮った領収書が届くカメラ、camera の README")).toBe(false);
+  expect(named("octo/line-chat", "LINE の chat の README")).toBe(false);
+  expect(named("octo/shop-app", "shopping app")).toBe(false);
+  expect(named("octo/shop-app", "")).toBe(false);
+  expect(named("octo/shop-app", null)).toBe(false);
+});
+const said = (prompt: unknown, thread = "src") => {
+  const r = Bun.spawnSync(["bun", join(root, "container/projects.mjs"), "said"], {
+    stdin: Buffer.from(typeof prompt === "string" ? prompt : JSON.stringify(prompt)),
+    env: { ...process.env, AGENT_CLOUD_HOME: join(dir, "home"), AGENT_CLOUD_RUN: join(dir, "run"), YONABE_THREAD: thread, YONABE_SCRATCH: "1" },
+  });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+};
+const saidIn = async (thread: string) => {
+  const { readSaid } = await import("../container/projects.mjs");
+  return readSaid(thread, join(dir, "run"));
+};
+test("発言の記録: hook の stdin の prompt をスレッドごとに残し、戻した repo の文は今までどおり出す（#81）", async () => {
+  const r = said({ hook_event_name: "UserPromptSubmit", prompt: "Shop App の README\nを教えて" });
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("the user undid your choice of octo/site.");
+  expect(await saidIn("src")).toMatchObject({ typed: true, text: "Shop App の README\nを教えて" });
+  expect(said({ prompt: "x" }, "another")).toEqual({ code: 0, out: "", err: "" });
+  expect((await saidIn("another"))?.typed).toBe(true);
+  expect(await saidIn("never")).toBeNull();
+  const { namedBy } = await import("../container/projects.mjs");
+  expect(namedBy("src", "octo/shop-app", join(dir, "run"))).toBe(true);
+  expect(namedBy("src", "octo/site", join(dir, "run"))).toBe(false);
+});
+test("発言の記録: t3 の道具から送られた文と、読めない入力は、本人が打った発言として数えない（#81）", async () => {
+  const { namedBy } = await import("../container/projects.mjs");
+  said({ prompt: "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nshop-app の README" });
+  expect(await saidIn("src")).toMatchObject({ typed: false, text: "" });
+  expect(namedBy("src", "octo/shop-app", join(dir, "run"))).toBe(false);
+  said("not json");
+  expect(await saidIn("src")).toMatchObject({ typed: false, text: "" });
+  said({ prompt: 3 });
+  expect(await saidIn("src")).toMatchObject({ typed: false, text: "" });
+  said({ prompt: "shop-app" }, "../x");
+  expect(readdirSync(join(dir, "run/project-turn")).every((f) => /^[0-9a-f]{32}\.json$/.test(f))).toBe(true);
+});
 test("画面では1本の会話に見せる。Claude に渡す文は、セッションや引き継ぎの話を返事に書かないよう頼む", () => {
   const hook = readFileSync(join(root, "container/project-hook.sh"), "utf8");
   expect(hook).toContain("never mention sessions, threads, handing over, moving, switching, continuing elsewhere");
