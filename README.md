@@ -179,7 +179,7 @@ Both work like this:
 - The token stays outside the container. Claude Code talks to the Worker, and the Worker adds the token and calls the server
 - The Worker renews a sign-in when it is used. When a sign-in ends, the page shows **Reconnect**. **Delete** also asks the service to revoke the sign-in
 - At first only the tools the server marks as read-only are allowed. Press **Choose tools** to change that. Claude Code also reads text written by other people, such as issues, so allow only the writing tools you need
-- While an API run is active, only servers marked **Allow for API runs** work, in every conversation. By default none are
+- While an API run is active, conversations in the container running it can use only servers marked **Allow for API runs**. With one container (the default), that is every conversation. By default none are marked
 - **Recent tool calls** shows the server, tool, time and result size of the last 100 calls, not their arguments or results
 
 Conversations that started before you added a server do not see it. Start a new one. Details, in Japanese: [docs/07-mcp-gateway.md](docs/07-mcp-gateway.md).

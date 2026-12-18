@@ -41,7 +41,7 @@ class FakeKv {
 let fake: FakeOAuth;
 let kv: FakeKv;
 let reg: McpRegistry;
-let runs: string[];
+let runs: { id: string; container: string }[];
 let browser: string;
 let waiting: Promise<unknown>[];
 let asked: string[];
@@ -103,7 +103,7 @@ test("つなぐと、読むだけの道具だけが許され、上流の道具�
   expect((await view())[0].tools.filter((t) => t.allowed).map((t) => t.name)).toEqual(["fake-search", "fake-fetch"]);
   expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
   expect((await call("fake-create-page")).error).toContain("is not allowed");
-  runs = ["r_1"];
+  runs = [{ id: "r_1", container: "main" }];
   expect((await call()).error).toContain("closed while an API run is active");
   expect(fake.toolCalls).toEqual(["fake-search"]);
 });

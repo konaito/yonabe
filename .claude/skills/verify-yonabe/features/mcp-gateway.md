@@ -4,7 +4,7 @@
 - 画面で登録した MCP のサーバの道具を、コンテナの Claude Code が使える
 - 上流のトークンはコンテナに入らない。コンテナには `https://mcp-gateway.internal/<名前>` だけを置く
 - 許していない道具は、一覧に出ず、呼んでも断られる。はじめは読むだけの道具だけを許す
-- API の run が動いている間は、run に許したサーバだけを通す
+- API の run が動いている間は、その run を動かすコンテナからの要求と、コンテナの id が読めない要求に、run に許したサーバだけを通す。ほかのコンテナは絞らない（#46）
 
 ## How to get to it (user POV)
 `/yonabe` の「MCP のサーバ」。名前、URL、トークンを入れて「足す」。行の「道具を選ぶ」で、許す道具と「API の run にも許す」を選ぶ。
@@ -20,7 +20,7 @@
   ```
 
 - 画面は `#mcp-section` の `data-count`（サーバの数）、`#mcp-list li` の `data-server` と `data-allowed`（許した道具の数）、`#mcp-calls-list` の行の `data-outcome` で見る
-- run の間に断ることは、run を流し（`features/runs-api.md`）、`starting` か `running` の間にコンテナの中から `curl -X POST https://mcp-gateway.internal/<名前>` へ `tools/call` を送って見る。`closed while an API run is active` が返り、run が終わると同じ要求が通る
+- run の間に断ることは、run を流し（`features/runs-api.md`）、`starting` か `running` の間にコンテナの中から `curl -X POST https://mcp-gateway.internal/<名前>` へ `tools/call` を送って見る。送るのは run を動かすコンテナの中から。台数1（既定）なら `main`、2以上なら run の `container` の台である。`closed while an API run is active` が返り、run が終わると同じ要求が通る。台数2以上で、run が専用の台にある間に `main` から送ると通る
 
 ### 本番
 本番のコンテナには `docker exec` が無いので、コンテナの中の確かめは t3 の画面の端末で流す。デプロイの直後なら5分待ってから始める。`start` の前に `scripts/cloud.sh phase` が `stopped` であることを見る。Claude の認証が入っていること。run の部分には、API トークンと試験用 repo の issue が要る（`features/runs-api.md`）
@@ -63,7 +63,7 @@ scripts/cloud.sh stop; sleep 40; scripts/cf-instance.sh                        #
 | `mcp-add` | `onlyReadOnlyAllowed` が true。トークンが API の応答かページに出ていれば、この命令が失敗する |
 | `tools` | `calls` に `get_me ok` と `create_repository refused` が増え、どちらも `container=main`。`tools/list` の `has_create_repository` が false |
 | `scan` | プロセスとファイルの2行とも `unreadable=0 upstream=0 control=1`。`other` は配布物の中の似た形の文字列 |
-| run の間 | `calls` の一番上が `get_me refused` で、`runs` に run の id がある |
+| run の間 | 台数1: `calls` の一番上が `get_me refused` で、`runs` に run の id がある。台数2以上（run が専用の台）: `main` の端末から呼ぶので `get_me ok` になり、`runs` には run の id がある。run の台の画面から呼ぶと `refused` で、`container` が run の `container` と同じ |
 | run の後 | `calls` の一番上が `get_me ok` |
 | 消した後 | `no such MCP server` が返る |
 

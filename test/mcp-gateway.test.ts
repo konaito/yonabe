@@ -35,7 +35,7 @@ class FakeKv {
 }
 
 let kv: FakeKv;
-let runs: string[];
+let runs: { id: string; container: string }[];
 let reg: McpRegistry;
 let sent: { url: string; method: string; headers: Headers; body: Record<string, any> | null; raw: string | null; redirect?: string }[];
 let reply: (body: Record<string, any> | null) => Response;
@@ -200,7 +200,7 @@ test("SSE は、途中で切れた塊でも1件ずつ渡し、サーバからの
 });
 
 test("run が動いている間は、run に許したサーバだけを通す。一覧も初期化も断る", async () => {
-  runs = ["r_1"];
+  runs = [{ id: "r_1", container: "main" }];
   for (const m of [call("get_me"), { jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-11-25" } }]) {
     const r = await ask(m);
     expect(r.status).toBe(200);
@@ -288,18 +288,39 @@ test("トークンは暗号化して置き、画面と API とコンテナの設
   expect(JSON.stringify(managedMcp(await reg.names()))).not.toContain("example.com");
 });
 
-test("中継は、要求を出したコンテナの id を台帳に渡して記録に残す。run の間に断る判定は、どの台でも同じ", async () => {
-  const from = (container: string | null) => ({ from: { container } });
-  for (const c of ["main", "b1", null]) expect((await ask(call("get_me"), from(c))).json().result).toBeDefined();
-  runs = ["r1"];
-  for (const c of ["main", "b1", null]) expect((await ask(call("get_me"), from(c))).json().error.message).toContain("closed while an API run is active");
-  expect((await reg.view()).calls.map((c) => [c.container, c.outcome])).toEqual([
-    [null, "refused"],
-    ["b1", "refused"],
-    ["main", "refused"],
-    [null, "ok"],
-    ["b1", "ok"],
-    ["main", "ok"],
+test("中継は、要求を出したコンテナの id を台帳に渡して記録に残す。run の間に断るのは、その run の台からの要求と、id の読めない要求だけ", async () => {
+  const outcomes = async () => {
+    const out: string[] = [];
+    for (const container of ["main", "b1", "b2", null]) {
+      const r = (await ask(call("get_me"), { from: { container } })).json();
+      out.push(r.result ? "ok" : r.error.message.includes("closed while an API run is active") ? "refused" : r.error.message);
+    }
+    return out;
+  };
+  expect(await outcomes()).toEqual(["ok", "ok", "ok", "ok"]);
+  runs = [{ id: "r1", container: "main" }];
+  expect(await outcomes()).toEqual(["refused", "ok", "ok", "refused"]);
+  runs = [{ id: "r2", container: "b1" }];
+  expect(await outcomes()).toEqual(["ok", "refused", "ok", "refused"]);
+  runs = [{ id: "r1", container: "main" }, { id: "r2", container: "b1" }];
+  expect(await outcomes()).toEqual(["refused", "refused", "ok", "refused"]);
+  expect((await reg.view()).calls.map((c) => [c.container, c.outcome, c.runs])).toEqual([
+    [null, "refused", ["r1", "r2"]],
+    ["b2", "ok", ["r1", "r2"]],
+    ["b1", "refused", ["r1", "r2"]],
+    ["main", "refused", ["r1", "r2"]],
+    [null, "refused", ["r2"]],
+    ["b2", "ok", ["r2"]],
+    ["b1", "refused", ["r2"]],
+    ["main", "ok", ["r2"]],
+    [null, "refused", ["r1"]],
+    ["b2", "ok", ["r1"]],
+    ["b1", "ok", ["r1"]],
+    ["main", "refused", ["r1"]],
+    [null, "ok", []],
+    ["b2", "ok", []],
+    ["b1", "ok", []],
+    ["main", "ok", []],
   ]);
 });
 
