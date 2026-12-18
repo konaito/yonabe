@@ -133,3 +133,15 @@ test("表の外に日本語の文が残っていない（コメントは除く�
   }
   expect(left).toEqual([]);
 });
+
+test("枠が無くて会話の台を起こせないときの文は、画面に実際にある止め方だけを案内する（#63）", () => {
+  const args = { max: 2, running: 2, runs: 0, chats: 1 };
+  const en = render(msg("link_container_limit", args), "en");
+  const ja = render(msg("link_container_limit", args), "ja");
+  for (const [t, stop] of [[en, "Save and stop"], [ja, "保存して止める"]] as const) {
+    expect(t).toContain(stop);
+    expect(t).toContain("limits.containers");
+  }
+  expect(en).not.toContain("Stop one on the Yonabe page");
+  expect(ja).not.toContain("Yonabe の画面でどれかを止める");
+});

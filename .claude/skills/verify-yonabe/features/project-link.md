@@ -36,8 +36,8 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 頼んだ直後に、台帳の記録に `link-starting` が `container: "chat-…"` 付きで出て、`scripts/cloud.sh status | jq .runContainers` が1になる
 - `ready` になった `target.path` は、その台の environmentId を含む。対象の画面の「前のやり取り」は、`main` を止めた後も出る
 - 戻すと、台が保存して止まり、`runContainers` が0に戻る。`main` を止めてから戻すと、`main` の会話の道に止まった台の画面（`data-unit-phase`）が出て、`main` が起きると読み込み直す
-- run の台が1台動いていて枠が無いときに頼むと、`.link.error.code` が `link_container_limit` で、`main` で clone しない
-- `main` の t3 で Codex を有効にしてから止め（保存で台帳に写る）、次に始めた台の t3 の設定で Codex が有効になっている。run の台では有効にならない
+- 台が1台動いていて枠が無いときに頼むと、`.link.error.code` が `link_container_limit` になり、元の会話に上限、内訳、空け方の文が出る。`main` で clone しないことは `test/isolated/link-units-flow.ts` で見る
+- `main` の t3 で Codex を有効にしてから止め（保存で台帳に写る）、次に始めた台の t3 の `~/.t3/userdata/settings.json` で `providerInstances.codex.enabled` が `true` になり、台の Settings の Providers でも有効になっている。run の台では有効にならない
 - 台帳の `unitRepo:chat-…` がつなぎの repo になり、private の試験用の repo でも台で clone できる。範囲の外の書き込みは secret-isolation.md のとおり 403 になる
 - 台の t3 で No project の会話を作って頼んでも、つなぎはできない（docs/08 の限界）。`/#no-project` を直に開くと Cookie の台へ行くので、`/yonabe` の「開く」（Cookie を消す）から入る
 
