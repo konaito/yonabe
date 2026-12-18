@@ -5,8 +5,8 @@
 // 費用の歯止め（数は lib/limits.ts と lib/settings.ts）
 //   - 同時に動かす台の数と今月の時間は、起こす前に台帳が数える（lib/fleet.ts の admit）。台を起こすのは台帳だけ
 //   - 今月の時間が上限なら start() が断る。動いている途中で届いたら止める
-//   - alarm は running の間だけ1分ごとに続く。ターンが動いていると確かめられたときだけ期限が延びる。
-//     確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
+//   - alarm は running の間だけ1分ごとに続く。ターンが動いているか、前の見回りの後にターンが動いた記録があると確かめられたときだけ
+//     期限が延びる。確かめられなければ延びないので、最後に確かめたターンから IDLE_MINUTES で止まる。どの場合も MAX_SESSION_HOURS で止まる
 //   - 失敗のやり直しは、保存が3回、停止が5回まで
 //   - 止める指示は、起動の途中でも止めている途中でも受け、忘れない（#48、docs/10-containers.md の「止める指示」）
 //   - API の run（lib/runs.ts）が動いている間は、ターンが動いているのと同じに扱う。run だけが起こしたコンテナは、
@@ -17,7 +17,7 @@ import { applyClaudeConfig, saveClaudeConfig, type ClaudeConfig } from "./claude
 import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
 import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
-import { monthOf, stopReason, usedMs, type Limits, type StopReason, type Usage } from "./limits";
+import { monthOf, stopReason, turnSeenAt, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
 import type { T3Providers } from "./t3-settings";
 import { AppError, msg, textOf, type Text } from "./messages";
@@ -29,7 +29,7 @@ export type Session = {
   id: string;
   phase: Phase;
   startedAt: number;
-  /** 動いているターンを最後に確かめた時刻。始めは起動し終えた時刻 */
+  /** 最後にターンが動いた時刻。見回りで動いているのを見た時刻か、t3 の記録の一番新しいターンの時刻（#72）。始めは起動し終えた時刻 */
   lastTurnAt: number;
   turnActive: boolean;
   savedAt: number;
@@ -368,10 +368,12 @@ export class Lifecycle {
     await this.ledger.syncSessions();
     await this.ledger.pruneWorktrees();
     let turnActive = false;
+    let latest: unknown;
     let codexAuthAt: number | null | undefined;
     try {
       const t = await this.container.turns(true);
       turnActive = t.active > 0;
+      latest = t.latestTurnAt;
       codexAuthAt = t.codexAuthAt;
       await this.ledger.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
       // 画面のスクリプトが動いていないときは、ここで拾って次の alarm で始める
@@ -381,7 +383,7 @@ export class Lifecycle {
       console.error(`turns: ${message(e)}`);
     }
     const now = Date.now();
-    const lastTurnAt = turnActive ? now : s.lastTurnAt;
+    const lastTurnAt = turnSeenAt({ prev: s.lastTurnAt, now, active: turnActive, latest });
     // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
     const deferred = defersSave(await this.ledger.activeLinks());
@@ -447,8 +449,10 @@ export class Lifecycle {
   private async shutdown(s: Session) {
     if (s.reason !== "boot-failed" && (await this.container.running())) {
       // 止めると決めてから送られたターンがあれば、止めるのをやめる。確かめている間に人が止めたら、やめない
-      if (s.reason === "idle" && (await this.container.turns().catch(() => null))?.active && (await this.session())?.reason === "idle") {
-        await this.patch({ phase: "running", reason: undefined, turnActive: true, lastTurnAt: Date.now() });
+      const t = s.reason === "idle" ? await this.container.turns().catch(() => null) : null;
+      const lastTurnAt = t ? turnSeenAt({ prev: s.lastTurnAt, now: Date.now(), active: t.active > 0, latest: t.latestTurnAt }) : s.lastTurnAt;
+      if (t && lastTurnAt > s.lastTurnAt && (await this.session())?.reason === "idle") {
+        await this.patch({ phase: "running", reason: undefined, turnActive: t.active > 0, lastTurnAt });
         await this.kv.setAlarm(Date.now() + TICK_MS);
         return;
       }

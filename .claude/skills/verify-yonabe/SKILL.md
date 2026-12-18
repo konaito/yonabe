@@ -63,6 +63,7 @@ bun run check       # 未ログインが全部断られる
 | `scripts/project-link-check.sh` | 手元の Docker だけ。No project の会話の hook と道具、t3 の文書に無い `/ws` の口を見る。t3 の版を上げるときは必ず流す（`features/project-link.md`） |
 | `scripts/codex-hook-check.sh` | 手元の Docker だけ。本物の Codex と t3 を偽のモデルで動かし、`/etc/codex/requirements.toml` の hook が `pull_request_merge` を止めることを見る。権限が Auto の会話で、コマンドがサンドボックスの中で動き、歯止めが付くことも見る。t3 か Codex の版を上げるときは必ず流す（docs/09 の「歯止め」） |
 | `scripts/routing-check.sh [置き場]` | 手元の Docker と agent-browser。t3 を2台起こし、要求の行き先の決め方、t3 より先に動くスクリプト、止まった台の画面を見る。モデルは偽物で、課金されない。t3 の版を上げるときと、`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js` を変えたときに流す |
+| `scripts/turn-time-check.sh <イメージ>` | 手元の Docker だけ。本物の t3 に偽のモデルでターンを1本流し、`state.mjs turns` の `latestTurnAt` がそのターンの終わりの時刻になることを見る。課金されない。t3 の版を上げるときに流す（docs/10 の「放っておかれて止まるまでの時間」） |
 | `scripts/cloud.sh mcp` / `mcp-add <名前> <URL>` / `mcp-delete <名前>` | 外部の MCP のサーバと呼び出しの記録の JSON、登録（トークンは標準入力）、削除。本番でも使う |
 | `scripts/cloud.sh term <台本> <png> [引数...]` | t3 のスレッドの端末で台本を流して撮る。本番のコンテナの中を見るときに使う（例 `"$ROOT/scripts/mcp-gateway-inside.sh"`）。台本は絶対パスで渡す。`$ROOT` は cloud.sh と同じ版の checkout で、repo の中で流すなら `ROOT=$PWD`。相対パスは流した場所から読むので、checkout の外から流すと見つからない。台本が無いか、読めないか、空なら、端末に送らずに失敗にする |
 | `scripts/cloud.sh env` / `env-set <owner/repo> <名前>` / `env-enter …` / `env-delete …` | repo の環境変数の一覧、保存（値は標準入力）、足りない行から保存、削除（`features/repo-env.md`） |

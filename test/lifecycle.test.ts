@@ -41,6 +41,8 @@ let calls: string[];
 let up: boolean;
 let saved: string;
 let active: number;
+let latest: unknown;
+let holding: boolean;
 let runsFailed: unknown[];
 let during: Record<string, () => Promise<unknown>>;
 const hook = async (name: string) => {
@@ -58,7 +60,7 @@ const container = {
   waitForT3: async () => (calls.push("waitForT3"), await hook("waitForT3")),
   issueBearer: async () => (calls.push("issueBearer"), "bearer-1"),
   bearerWorks: async () => (calls.push("bearerWorks"), true),
-  turns: async () => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0 }),
+  turns: async () => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0, latestTurnAt: latest }),
   stopT3: async () => void calls.push("stopT3"),
   save: async () => (calls.push("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
   readSaved: async () => (calls.push("readSaved"), new Blob([saved]).stream()),
@@ -72,7 +74,8 @@ const ledger = new Proxy({} as LifecycleArgs[3], {
     await hook(`ledger.${name}`);
     if (name === "limits") return readLimits({});
     if (name === "activeLinks") return [];
-    if (name === "linkTick" || name === "runTick" || name === "runRepoJob" || name === "canStartRun") return false;
+    if (name === "runTick") return holding;
+    if (name === "linkTick" || name === "runRepoJob" || name === "canStartRun") return false;
   },
 });
 
@@ -89,6 +92,8 @@ beforeEach(() => {
   up = false;
   saved = "state-1";
   active = 0;
+  latest = undefined;
+  holding = false;
   runsFailed = [];
   during = {};
   now = Date.UTC(2026, 11, 1);
@@ -331,6 +336,79 @@ test("見回りの途中に人が止め、その見回りが失敗しても、�
     await alarm();
     expect([(await life.session())?.phase, (await life.session())?.reason, now]).toEqual(["stopped", "user", before]);
     expect([...bucket.keys()]).toHaveLength(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+// ---- 見回りの間に始まって終わったターン（#72）
+
+const MIN = 60_000;
+/** 1分ごとの見回りを、止めると決めるまで進め、決めた見回りの時刻を返す */
+async function untilStopping() {
+  for (let i = 0; i < 60; i++) {
+    await alarm();
+    if ((await life.session())?.phase === "stopping") return now;
+  }
+  throw new Error("did not stop");
+}
+
+test("見回りの間に始まって終わったターンから、IDLE_MINUTES までは止めない（#72）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    for (let i = 0; i < 5; i++) await alarm();
+    latest = now + 30_000;
+    const stoppedAt = await untilStopping();
+    expect((await life.session())?.reason).toBe("idle");
+    expect(stoppedAt - (latest as number)).toBeGreaterThanOrEqual(IDLE);
+    expect(stoppedAt - (latest as number)).toBeLessThan(IDLE + MIN);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("戻した退避の古いターン、先の時刻、時刻でない値では、止める時刻を延ばさない（#72）", async () => {
+  try {
+    for (const value of [-60 * MIN, 365 * 24 * 60 * MIN, Number.NaN, Number.POSITIVE_INFINITY, null, "2099-01-01T00:00:00.000Z"]) {
+      kv.m.clear();
+      up = false;
+      await life.start();
+      await alarm();
+      const booted = now;
+      latest = typeof value === "number" && Number.isFinite(value) ? booted + value : value;
+      expect([String(value), (await untilStopping()) - booted]).toEqual([String(value), IDLE]);
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("放っておかれて止めると決めた後に、短いターンが終わっていれば止めるのをやめる（#72）", async () => {
+  try {
+    await goIdle();
+    now += 5_000;
+    const turnAt = now - 1_000;
+    latest = turnAt;
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.lastTurnAt]).toEqual(["running", turnAt]);
+    expect(up).toBe(true);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("run だけの台は、今までどおり run を最後に見た見回りから3分で止める（#72）", async () => {
+  try {
+    await life.start(true);
+    await alarm();
+    holding = true;
+    await alarm();
+    latest = now + 20_000;
+    await alarm();
+    const lastHeld = now;
+    holding = false;
+    expect((await untilStopping()) - lastHeld).toBe(3 * MIN);
   } finally {
     Date.now = realNow;
   }

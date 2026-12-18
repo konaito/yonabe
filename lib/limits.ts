@@ -158,6 +158,15 @@ export const usedMs = (u: Usage | undefined, now: number) => (u && u.month === m
 export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "user" | "key-changed" | "lost" | "boot-failed" | "env-conflict";
 
 /**
+ * 最後にターンが動いた時刻。見回りで動いているのを見たか、コンテナの t3 の記録（latest）に前より新しいターンがあれば進める（#72）。
+ * latest は会話が書き換えられる DB から読むので、今より先の時刻と数でない値は数えない。少し先なだけなら、次の見回りで数える
+ */
+export function turnSeenAt(a: { prev: number; now: number; active: boolean; latest?: unknown }): number {
+  const latest = typeof a.latest === "number" && Number.isFinite(a.latest) && a.latest <= a.now ? a.latest : a.prev;
+  return Math.max(a.prev, latest, a.active ? a.now : a.prev);
+}
+
+/**
  * 動いているコンテナを止める理由。無ければ null。
  * apiOnly は、API の run が起こし、人が起動も repo を開く操作もしていないこと。run が全部終われば apiIdleMs で止める
  */

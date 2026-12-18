@@ -1,5 +1,5 @@
 // コンテナの中の状態を扱う台本。Worker の Durable Object が exec で呼び、結果を標準出力の JSON 1行で読む。
-//   node state.mjs turns [--env]      動いているターンの数と、Codex のログインを書いた時刻（codexAuthAt）。--env なら、足りない変数の名前（envNeed、repo-env.mjs の take）と、
+//   node state.mjs turns [--env]      動いているターンの数、一番新しいターンの依頼か終わりの時刻（latestTurnAt）、Codex のログインを書いた時刻（codexAuthAt）。--env なら、足りない変数の名前（envNeed、repo-env.mjs の take）と、
 //                                     repo で始める頼み（projectStarts、projects.mjs の takeStarts）も読んで消す
 //   node state.mjs save [--live] [--no-claude-config]   保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）。
 //                                     --no-claude-config なら、~/.claude のうち main から写す分（CLAUDE_CONFIG）を入れない。main 以外の台は起こすたびに写すため
@@ -63,16 +63,29 @@ const key = () => {
   return k;
 };
 
-/** 進んでいるターン。waiting（利用者の返事待ち）は数えない */
+/**
+ * 進んでいるターン。waiting（利用者の返事待ち）は数えない。
+ * latestTurnAt は、一番新しいターンの依頼か終わりの時刻（ミリ秒）。見回りの間に始まって終わったターンを、止めるまでの時間に数える（#72）
+ */
 function turns() {
   if (!existsSync(DB)) return { active: 0, waiting: 0 };
   const db = new DatabaseSync(DB, { readOnly: true, timeout: 3000 });
   try {
-    const rows = db.prepare("SELECT status, count(*) AS n FROM orchestration_v2_projection_runs GROUP BY status").all();
+    const rows = runRows(db);
     const n = (s) => Number(rows.find((r) => r.status === s)?.n ?? 0);
-    return { active: n("preparing") + n("queued") + n("starting") + n("running"), waiting: n("waiting"), completed: n("completed"), failed: n("failed") + n("interrupted") + n("cancelled") };
+    const latest = Math.max(...rows.map((r) => Date.parse(r.at ?? "")).filter(Number.isFinite));
+    return { active: n("preparing") + n("queued") + n("starting") + n("running"), waiting: n("waiting"), completed: n("completed"), failed: n("failed") + n("interrupted") + n("cancelled"), ...(Number.isFinite(latest) ? { latestTurnAt: latest } : {}) };
   } finally {
     db.close();
+  }
+}
+
+/** completed_at は t3 0.1.16 の列。無い版でもターンの数は読む */
+function runRows(db) {
+  try {
+    return db.prepare("SELECT status, count(*) AS n, max(coalesce(completed_at, requested_at)) AS at FROM orchestration_v2_projection_runs GROUP BY status").all();
+  } catch {
+    return db.prepare("SELECT status, count(*) AS n FROM orchestration_v2_projection_runs GROUP BY status").all();
   }
 }
 

@@ -62,6 +62,8 @@ const ctxOf = (kv: Kv) => ({ storage: kv.storage, waitUntil: () => {} }) as unkn
 /** 台ごとの偽物のコンテナ。保存した中身は id と回数で決まる */
 type Fake = {
   calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread>; active: number; during: Record<string, () => Promise<unknown>>;
+  /** t3 の記録の最後のターンの時刻（#72） */
+  latest?: number;
   /** applyT3Defaults に渡した main の Providers */
   providers?: unknown;
 };
@@ -91,7 +93,7 @@ function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, e
     issueBearer: async () => (await call("issueBearer"), "bearer-1"),
     bearerWorks: async () => (await call("bearerWorks"), true),
     environmentId: async () => (await call("environmentId"), f.env),
-    turns: async () => (await call("turns"), { active: f.active, waiting: 0, completed: 0, failed: 0 }),
+    turns: async () => (await call("turns"), { active: f.active, waiting: 0, completed: 0, failed: 0, latestTurnAt: f.latest }),
     stopT3: async () => void (await call("stopT3")),
     save: async () => (await call("save"), f.saves++, { path: "/tmp/save.bin", size: `state-${id}-${f.saves}`.length, ms: 1, live: false }),
     readSaved: async () => (await call("readSaved"), new Blob([`state-${id}-${f.saves}`]).stream()),
@@ -511,6 +513,29 @@ test("どの止まり方でも、止め終えた台に alarm を残さない", a
     restore();
   }
 });
+
+// ---- 見回りの間に始まって終わったターン（#72）
+
+for (const [id, kind] of [["a", "人が開いた台"], ["chat-x", "会話の台"]] as const)
+  test(`${kind}も、見回りの間に始まって終わったターンから IDLE_MINUTES までは止めない（#72）`, async () => {
+    try {
+      max = 2;
+      await bootUnit(id);
+      for (let i = 0; i < 5; i++) await alarm(id);
+      const turnAt = now + 30_000;
+      fakes.get(id)!.latest = turnAt;
+      let stoppedAt = 0;
+      for (let i = 0; i < 60 && !stoppedAt; i++) {
+        await alarm(id);
+        if ((await phase(id)) !== "running") stoppedAt = now;
+      }
+      expect((await session(id))?.reason).toBe("idle");
+      expect(stoppedAt - turnAt).toBeGreaterThanOrEqual(15 * MIN);
+      expect(stoppedAt - turnAt).toBeLessThan(16 * MIN);
+    } finally {
+      restore();
+    }
+  });
 
 // ---- 止める指示（#48）
 

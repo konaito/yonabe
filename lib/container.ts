@@ -30,9 +30,10 @@ const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
 /**
  * envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。
  * projectStarts は、yonabe-project start の頼み（container/projects.mjs takeStarts の出力）。
- * codexAuthAt は、Codex のログインのファイルを最後に書いた時刻で、無ければ null。この3つは古いイメージには無い
+ * codexAuthAt は、Codex のログインのファイルを最後に書いた時刻で、無ければ null。この3つは古いイメージには無い。
+ * latestTurnAt は、t3 の記録の一番新しいターンの依頼か終わりの時刻。前の版のイメージと、ターンの無いコンテナは返さない（#72）
  */
-export type Turns = { active: number; waiting: number; completed: number; failed: number; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
+export type Turns = { active: number; waiting: number; completed: number; failed: number; latestTurnAt?: unknown; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
 export type ClaudeConfigSaved =
   | { changed: false; fingerprint: string }
