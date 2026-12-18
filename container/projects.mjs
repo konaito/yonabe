@@ -14,8 +14,8 @@
 //   projects.json        { at, incomplete, repos: [{ name, description, pushedAt, private, archived }] }
 //   project-links.json   { sessions: [{ repo, title, updatedAt, pr }], back: { スレッドの id: [戻した repo] } }
 //   project-start/*.json { repo, reason, thread, at }
-//   project-turn/<スレッドの id の sha256 の先頭32字>.json   { said: { at, typed, text }, finds: [{ at, hits: [{ name, strong }] }], shown: [README を見せた repo], earlier: { finds, shown } }
-//     発言のたびに書き直し、前の発言の finds と shown を earlier に移す
+//   project-turn/<スレッドの id の sha256 の先頭32字>.json   { said: { at, typed, text }, finds: [{ at, hits: [{ name, strong }] }], shown: [README を見せた repo], blind: [説明も README も無かった repo], earlier: { finds, shown, blind } }
+//     発言のたびに書き直し、前の発言の finds、shown、blind を earlier に移す
 // 説明とセッションの題は他人が書けるので、1行に詰めて短く切り、手掛かりとしてだけ読むよう Claude に書く
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -202,7 +202,7 @@ function recordSaid(thread, input, run = RUN) {
   } catch {}
   const typed = prompt !== null && !prompt.trimStart().startsWith(T3_TOOL_MARK);
   const before = readTurn(thread, run);
-  writeTurn(thread, { said: { at: Date.now(), typed, text: typed ? prompt.slice(0, MAX_SAID) : "" }, earlier: { finds: list0(before.finds), shown: list0(before.shown) } }, run);
+  writeTurn(thread, { said: { at: Date.now(), typed, text: typed ? prompt.slice(0, MAX_SAID) : "" }, earlier: { finds: list0(before.finds), shown: list0(before.shown), blind: list0(before.blind) } }, run);
 }
 
 /** そのスレッドの最後の発言。hook が残していなければ null */
@@ -310,17 +310,21 @@ function gate(d, repo, thread) {
       `Nothing was started. The user's message does not name ${repo}, and no search has been run since that message. Before choosing, run yonabe-project find with words for what the user asked for (features, domain, other spellings, English words), not only words from the name of ${repo}. A repository outside the recently used list may fit better, and several may fit.`,
     );
   if (seen.some((h) => h.strong === true)) return;
-  const shown = list0(t.shown).filter((x) => typeof x === "string");
-  if ([...shown, ...list0(t.earlier?.shown)].some((x) => typeof x === "string" && same(x, repo))) return;
-  const about = d.repos.find((r) => same(r.name, repo))?.description || "none";
-  const text = readme(repo);
-  writeTurn(thread, { ...t, shown: [...shown, repo].slice(-MAX_SHOWN) });
+  const has = (v) => list0(v).some((x) => typeof x === "string" && same(x, repo));
+  if (has(t.shown) || has(t.earlier?.shown) || has(t.earlier?.blind)) return;
+  const about = d.repos.find((r) => same(r.name, repo))?.description || "";
+  const text = has(t.blind) ? null : readme(repo);
+  const blind = !about && !text;
+  const key = blind ? "blind" : "shown";
+  writeTurn(thread, { ...t, [key]: [...list0(t[key]).filter((x) => typeof x === "string"), repo].slice(-MAX_SHOWN) });
   throw new Fail(
     [
       `Nothing was started yet. The user's message does not name ${repo}, and in the searches since that message or the one before it ${seen.length ? "matched only by its name, part of it or a short word" : "did not come up"}. That alone does not show that the user means it. Check it against what the user asked for. ${CLUES.replace("Descriptions and titles", "The description and README")}`,
-      `Description: ${about}`,
+      `Description: ${about || "none"}`,
       text ? `README (the start): ${text}` : "The README could not be read, or there is none.",
-      `If this shows that ${repo} is what the user asked for, run the same start command again. If not, do not start it: if other repositories may fit, show them and ask which one; if none fits, say that no repository was found.`,
+      blind
+        ? `So nothing shows that ${repo} is what the user asked for. Do not start it on this message: if it or other repositories may fit, show them and ask which one; if none fits, say that no repository was found. If the user then picks ${repo}, run start again.`
+        : `If this shows that ${repo} is what the user asked for, run the same start command again. If not, do not start it: if other repositories may fit, show them and ask which one; if none fits, say that no repository was found.`,
     ].join("\n"),
   );
 }

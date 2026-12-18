@@ -611,6 +611,21 @@ test("門: 聞いた後に番号で返されたら、前の発言の find で名
   expect(gate(["start", "octo/atom", "--reason", "x"]).code).toBe(0);
   expect(started()).toEqual(["octo/atom"]);
 });
+test("門: 説明も README も無い repo は、その発言の中では何度 start しても始めず、本人が次の発言で選べば始める", () => {
+  const { ask, gate } = inThread("gate-blind");
+  ask("撮った写真を整理するカメラの README");
+  gate(["find", "camera"]);
+  const first = gate(["start", "octo/home-camera", "--reason", "名前がカメラ"]);
+  expect(first.code).toBe(2);
+  expect(first.err).toContain("The README could not be read, or there is none.");
+  expect(first.err).toContain("Do not start it on this message");
+  expect(first.err).not.toContain("run the same start command again");
+  expect(gate(["start", "octo/home-camera", "--reason", "名前がカメラ"]).code).toBe(2);
+  expect(started()).toEqual([]);
+  ask("1");
+  expect(gate(["start", "octo/home-camera", "--reason", "本人が選んだ"]).code).toBe(0);
+  expect(started()).toEqual(["octo/home-camera"]);
+});
 test("門: hook が発言を残していないスレッドでも、find の後なら始め、find が無ければ始めない", () => {
   expect(gate(["start", "octo/shop-app", "--reason", "x"], "nohook").code).toBe(2);
   gate(["find", "store"], "nohook");
