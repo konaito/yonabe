@@ -24,6 +24,8 @@ describe("読めなかった回も通る比較を見つける", () => {
     ["wc -l に 0 を期待する", '[ "$(curl -s "$URL" | wc -l)" -eq 0 ]'],
     ["包んだ関数に空を渡す", 'see x "document.title" ""'],
     ["読む関数を呼ぶ関数", 'title() { js document.title; }\ncheck x "$(title)" ""'],
+    ["別のファイルの worker_exec", 'st() { worker_exec values "$1" node /s.mjs "$2"; }\n[ -z "$(st c list)" ]'],
+    ["別の台本の container-scan.sh", 'check x "$(printf %s "$v" | scripts/container-scan.sh "$C")" ""'],
   ];
   for (const [name, body] of hits) {
     test(`当たる: ${name}`, () => expect(check(body).length).toBeGreaterThan(0));

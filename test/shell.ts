@@ -59,7 +59,7 @@ const functions = (code: string) =>
     const open = (m.index ?? 0) + m[0].length - 1;
     return { name: m[1], start: open, end: closing(code, open, "{}") };
   });
-const calling = (names: Set<string>) => new RegExp(`(?<![\\w$.\\-/])(?:${[...names].map((n) => n.replace(/-/g, "\\-")).join("|")})(?![\\w\\-=.])`);
+const calling = (names: Set<string>) => new RegExp(`(?<![\\w$.\\-/])(?:${[...names].map((n) => n.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("|")})(?![\\w\\-=.])`);
 
 function readerNames(code: string, roots: string[]): Set<string> {
   const readers = new Set(roots);
@@ -346,7 +346,8 @@ function comparison(words: Word[], r: Readers): boolean {
 }
 
 // 空か 0 を期待する比較に、読み込みの $( ) をそのまま渡すと、読めなかった回も通る（#78）
-export function emptyReadPasses(src: string, roots = ["ab", "agent-browser", "curl", "docker"]): string[] {
+// worker_exec は scripts/prod-shape.sh に、container-scan.sh は別の台本にあり、同じファイルの関数をたどっても見つからない
+export function emptyReadPasses(src: string, roots = ["ab", "agent-browser", "curl", "docker", "worker_exec", "scripts/container-scan.sh"]): string[] {
   const { list, bodies } = commands(shellTokens(src));
   const r: Readers = { reads: calling(readerNames(codeOutsideQuotes(src), roots)), roots, bodies };
   const strip = (words: Word[]) => {
