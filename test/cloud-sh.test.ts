@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, sourceFiles } from "./files";
-import type { Step } from "./fixtures/fake-agent-browser";
+import type { Panel, Step } from "./fixtures/fake-agent-browser";
 
 const FAKE = join(root, "test/fixtures/fake-agent-browser.ts");
 const SLOW = 30_000;
@@ -12,23 +12,26 @@ function start(steps: Step[], { seconds, env }: { seconds?: string; env?: Record
   return cloud(["start", ...(seconds ? [seconds] : [])], steps, env);
 }
 
-function cloud(argv: string[], steps: Step[] = [], env: Record<string, string> = {}) {
+function cloud(argv: string[], steps: Step[] = [], env: Record<string, string> = {}, input = "") {
   const dir = mkdtempSync(join(tmpdir(), "yonabe-cloud-sh-"));
   const bin = join(dir, "agent-browser");
   writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
   chmodSync(bin, 0o755);
   writeFileSync(join(dir, "steps.json"), JSON.stringify(steps));
+  const { ANTHROPIC_API_KEY: _key, AC_ENV_FILE: _file, ...inherited } = process.env;
   const opts = {
     cwd: dir,
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir, AC_URL: "http://yonabe.invalid", AC_SESSION: "yonabe-fake", AC_PROFILE: dir, ...env },
+    env: { ...inherited, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir, AC_URL: "http://yonabe.invalid", AC_SESSION: "yonabe-fake", AC_PROFILE: dir, ...env },
   };
   const found = Bun.spawnSync(["bash", "-c", "command -v agent-browser"], opts).stdout.toString().trim();
   if (found !== bin) throw new Error(`偽の agent-browser が先頭に無い: ${found}`);
-  const r = Bun.spawnSync(["bash", join(root, "scripts/cloud.sh"), ...argv], opts);
-  const calls = existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8") : "";
+  const r = Bun.spawnSync(["bash", join(root, "scripts/cloud.sh"), ...argv], { ...opts, stdin: Buffer.from(input) });
+  const file = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "");
+  const calls = file("calls.log");
   const count = (line: string) => calls.split("\n").filter((c) => c === line).length;
-  const sent = Number(existsSync(join(dir, "sent")) ? readFileSync(join(dir, "sent"), "utf8") : 0);
-  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), calls, count, sent };
+  const sent = Number(file("sent") || 0);
+  const submitted = file("submitted.log").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, string>);
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), calls, count, sent, submitted, failures: file("failures.log") };
 }
 
 const stopped: Step = { dom: "stopped", api: "stopped" };
@@ -172,4 +175,163 @@ test.skipIf(process.getuid?.() === 0)("cloud.sh term は、読めない台本を
   expect(r.code).toBe(1);
   expect(r.err).toMatch(/^FAIL: /);
   expect(r.calls).toBe("");
+}, SLOW);
+
+const panel = (p: Partial<Panel>) => ({ FAKE_PANEL: JSON.stringify(p) });
+const failing = (call: string, at = "all") => ({ FAKE_FAIL: call, FAKE_FAIL_AT: at });
+const ignored = { FAKE_SAVE: "ignored" };
+const STATUS = "/yonabe/api/status";
+const MCP = "/yonabe/api/mcp";
+const QUERY = "document.querySelector(";
+
+function expectStopped(r: ReturnType<typeof cloud>) {
+  expect(r.failures).not.toBe("");
+  expect(r.code).not.toBe(0);
+  expect(r.out).toBe("");
+}
+
+test("cloud.sh claude は、標準入力の値を欄に入れて送り、保存の時刻が変わったら鍵の状態を出す", () => {
+  const r = cloud(["claude"], [], {}, "sk-fake");
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.submitted).toEqual([{ form: "key-form", key: "sk-fake" }]);
+  expect(JSON.parse(r.out)).toEqual({ savedAt: expect.any(Number) });
+}, SLOW);
+
+test("cloud.sh claude は、保存を待つ間に状態が読めなければ、保存したと出さずに止まる", () => {
+  expectStopped(cloud(["claude"], [], { ...ignored, ...failing(STATUS, "2") }, "sk-fake"));
+}, SLOW);
+
+const ACME = { github: [{ owner: "acme", default: true }, { owner: "beta", default: false }], rows: ['#gh-list li[data-owner="beta"]'] };
+
+test("cloud.sh github は、トークンを欄に入れて送り、GitHub の一覧が変わったら一覧を出す", () => {
+  const r = cloud(["github", "acme"], [], {}, "ghp_fake\n");
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.submitted).toEqual([{ form: "gh-form", "gh-owner": "acme", "gh-token": "ghp_fake" }]);
+  expect(JSON.parse(r.out)).toEqual([{ owner: "acme", default: true }]);
+}, SLOW);
+
+test("cloud.sh github は、保存を待つ間に状態が読めなければ、保存したと出さずに止まる", () => {
+  expectStopped(cloud(["github", "acme"], [], { ...ignored, ...failing(STATUS, "2") }, "ghp_fake\n"));
+}, SLOW);
+
+for (const [cmd, want] of [
+  ["github-default", [{ owner: "acme", default: false }, { owner: "beta", default: true }]],
+  ["github-delete", [{ owner: "acme", default: true }]],
+] as const) {
+  test(`cloud.sh ${cmd} は、行のボタンを押し、GitHub の一覧が変わったら一覧を出す`, () => {
+    const r = cloud([cmd, "beta"], [], panel(ACME));
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual(want);
+  }, SLOW);
+
+  test(`cloud.sh ${cmd} は、変わるのを待つ間に状態が読めなければ、変わったと出さずに止まる`, () => {
+    expectStopped(cloud([cmd, "beta"], [], { ...panel(ACME), ...ignored, ...failing(STATUS, "2") }));
+  }, SLOW);
+}
+
+test("cloud.sh key は、AC_ENV_FILE の鍵を claude に渡す", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "yonabe-key-")), "env");
+  writeFileSync(file, "ANTHROPIC_API_KEY=sk-file\n");
+  const r = cloud(["key"], [], { AC_ENV_FILE: file });
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.submitted).toEqual([{ form: "key-form", key: "sk-file" }]);
+}, SLOW);
+
+for (const [name, env] of [
+  ["AC_ENV_FILE のファイルが無い", { AC_ENV_FILE: "/nonexistent/yonabe.env", ANTHROPIC_API_KEY: "sk-env" }],
+  ["鍵が環境にもファイルにも無い", {}],
+] as const) {
+  test(`cloud.sh key は、${name}と、ブラウザに触らずに失敗にする`, () => {
+    const r = cloud(["key"], [], env);
+    expect(r.code).not.toBe(0);
+    expect(r.calls).toBe("");
+  }, SLOW);
+}
+
+test("cloud.sh repo は、repo を開いて t3 の画面に移ったら、かかった秒数を出す", () => {
+  const r = cloud(["repo", "acme/app"], [opened]);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(JSON.parse(r.out)).toEqual({ openSeconds: expect.any(Number) });
+}, SLOW);
+
+test("cloud.sh repo は、URL が読めない回を t3 に移ったと読まず、画面の失敗の文で止まる", () => {
+  const r = cloud(["repo", "acme/app"], [{ dom: "stopped", api: "stopped", error: "repo を開けない" }], failing("get url", "2"));
+  expectStopped(r);
+  expect(r.err).toMatch(/^FAIL: repo を開けない/);
+}, SLOW);
+
+for (const [cmd, argv, row] of [
+  ["env-delete", ["acme/app", "TOKEN"], '#env-list li[data-state=set][data-repo="acme/app"][data-name="TOKEN"]'],
+  ["mcp-delete", ["docs"], '#mcp-list li[data-server="docs"]'],
+] as const) {
+  test(`cloud.sh ${cmd} は、行が消えたら deleted を出す`, () => {
+    const r = cloud([cmd, ...argv], [], panel({ rows: [row] }));
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toBe("deleted\n");
+  }, SLOW);
+
+  test(`cloud.sh ${cmd} は、消えたかを見る回に画面が読めなければ、deleted と出さずに止まる`, () => {
+    expectStopped(cloud([cmd, ...argv], [], { ...panel({ rows: [row] }), ...ignored, ...failing(QUERY, "2") }));
+  }, SLOW);
+}
+
+const MCP_ADD = ["mcp-add", "docs", "https://mcp.example.com"];
+test("cloud.sh mcp-add は、サーバを足して、道具の数を出す", () => {
+  const r = cloud(MCP_ADD, [], {}, "tok-fake\n");
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.submitted).toEqual([{ form: "mcp-form", "mcp-name": "docs", "mcp-url": "https://mcp.example.com", "mcp-token": "tok-fake" }]);
+  expect(JSON.parse(r.out)).toEqual({ name: "docs", url: "https://mcp.example.com", runs: null, tools: 1, allowed: 1, onlyReadOnlyAllowed: true });
+}, SLOW);
+
+test("cloud.sh mcp-add は、トークンが API の応答に出ていれば失敗にする", () => {
+  const r = cloud(MCP_ADD, [], { FAKE_LEAK: "1" }, "tok-fake\n");
+  expect(r.code).toBe(1);
+  expect(r.out).toBe("");
+  expect(r.err).toMatch(/^FAIL: トークンが API の応答かページに出ている/);
+}, SLOW);
+
+test("cloud.sh mcp-add は、保存を待つ間に一覧が読めなければ、足したと出さずに止まる", () => {
+  expectStopped(cloud(MCP_ADD, [], { ...ignored, ...failing(MCP, "2") }, "tok-fake\n"));
+}, SLOW);
+
+test("cloud.sh mcp-add は、トークンを探す API の応答が読めなければ、ページだけ見て通さずに止まる", () => {
+  expectStopped(cloud(MCP_ADD, [], { FAKE_LEAK: "1", ...failing(MCP, "3") }, "tok-fake\n"));
+}, SLOW);
+
+test("cloud.sh turn は、Worked for の行が読めなければ、空の shown を出さずに止まる", () => {
+  expectStopped(cloud(["turn", "hello", "5"], [], { ...draft, ...failing("Worked for") }));
+}, SLOW);
+
+test("cloud.sh send は、URL が読めなければ、t3 の画面か分からないまま送らずに止まる", () => {
+  const r = cloud(["send", "hello"], [], { ...draft, ...failing("get url") });
+  expectStopped(r);
+  expect(r.sent).toBe(0);
+}, SLOW);
+
+test("cloud.sh term は、URL が読めなければ、端末に何も入れずに止まる", () => {
+  const r = cloud(["term", probe("echo probe\n"), join(scratch(), "t.png")], [], { ...TERM, ...failing("get url") });
+  expectStopped(r);
+  expect(typed(r.calls)).toEqual([]);
+}, SLOW);
+
+test("cloud.sh term は、端末があるかが読めなければ、端末のボタンを押さずに止まる", () => {
+  const r = cloud(["term", probe("echo probe\n"), join(scratch(), "t.png")], [], { ...TERM, ...failing("t3-ghostty-input", "1") });
+  expectStopped(r);
+  expect(r.calls).not.toContain("Toggle terminal drawer");
+  expect(typed(r.calls)).toEqual([]);
+}, SLOW);
+
+test("cloud.sh open は、URL が読めなければ、ログインが要る（終了コード3）と出さない", () => {
+  const r = cloud(["open"], [], failing("get url"));
+  expect(r.failures).not.toBe("");
+  expect(r.code).not.toBe(0);
+  expect(r.code).not.toBe(3);
+  expect(r.out).not.toContain("login required");
 }, SLOW);

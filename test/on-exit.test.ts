@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, sourceFiles } from "./files";
+import { codeOutsideQuotes } from "./shell";
 
 const HELPER = join(root, "scripts/on-exit.sh");
 const BASH = "/bin/bash";
@@ -66,52 +67,6 @@ describe("scripts/on-exit.sh を /bin/bash で流す", () => {
     expect(run('x=1; echo "$UNDEF"', { raw: true, cleanup: 'code=$?; exit "$code"' }).code).toBe(0);
   });
 });
-
-function codeOutsideQuotes(src: string): string {
-  let i = 0;
-  const pending: { word: string; tabs: boolean }[] = [];
-  const skipHeredocs = () => {
-    for (const { word, tabs } of pending.splice(0)) {
-      while (i < src.length) {
-        const end = src.indexOf("\n", i);
-        const line = src.slice(i, end < 0 ? src.length : end);
-        i = end < 0 ? src.length : end + 1;
-        if ((tabs ? line.replace(/^\t+/, "") : line) === word) break;
-      }
-    }
-  };
-  const code = (inSub: boolean): string => {
-    let out = "";
-    let depth = 0;
-    while (i < src.length) {
-      const c = src[i];
-      if (c === "\\") { out += "  "; i += 2; continue; }
-      if (c === "'") { const j = src.indexOf("'", i + 1); i = j < 0 ? src.length : j + 1; out += "''"; continue; }
-      if (c === '"') { i++; out += `"${quoted()}"`; continue; }
-      if (c === "$" && src[i + 1] === "(") { i += 2; out += `$(${code(true)})`; continue; }
-      if (c === "#" && (i === 0 || /[\s;&|(]/.test(src[i - 1]))) { while (i < src.length && src[i] !== "\n") i++; continue; }
-      const here = /^<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(src.slice(i, i + 80));
-      if (here && src[i - 1] !== "<") { pending.push({ word: here[3], tabs: here[1] === "-" }); out += here[0]; i += here[0].length; continue; }
-      if (c === "\n" && pending.length) { out += c; i++; skipHeredocs(); continue; }
-      if (inSub && c === "(") depth++;
-      if (inSub && c === ")" && depth-- === 0) { i++; return out; }
-      out += c;
-      i++;
-    }
-    return out;
-  };
-  const quoted = (): string => {
-    let out = "";
-    while (i < src.length && src[i] !== '"') {
-      if (src[i] === "\\") { i += 2; continue; }
-      if (src[i] === "$" && src[i + 1] === "(") { i += 2; out += `$(${code(true)})`; continue; }
-      i++;
-    }
-    i++;
-    return out;
-  };
-  return code(false);
-}
 
 const scripts = sourceFiles("scripts", "container", ".claude", ".github")
   .filter((f) => f.endsWith(".sh") && f !== "scripts/on-exit.sh")
