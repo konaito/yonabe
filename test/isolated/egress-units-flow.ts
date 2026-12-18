@@ -1,6 +1,6 @@
 // GitHub への要求に値を付ける範囲を、Sandbox が付ける props から lib/egress の中継と台帳の Durable Object まで通して見る（#65）
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, endTurn, github, node, phaseOf, post, put, reset, run, stored, threadOf, until } from "./cluster";
+import { api, boxOf, clock, endTurn, github, node, phaseOf, post, put, reset, run, stored, threadOf, until, type Thread } from "./cluster";
 import type { Run } from "../../lib/runs";
 
 const { egressFrom, egressProps, githubPlaceholder, relay } = await import("../../lib/egress");
@@ -122,4 +122,24 @@ test("台数が1なら、run は main で動き、台の対応を書かない。
   expect(stored(`unitRepo:${containerIdOf(r.id)}`)).toBeUndefined();
   expect(await ledger.egressSecrets({ container: "main" })).toEqual({ claude: null, github: [{ owner: null, token: TOKEN }] });
   expect(await checks("main")).toEqual(["token", "token", "token"]);
+});
+
+test("No project の会話から起こした会話の台は、つなぎを作るときにつなぎの repo を書き、その repo に絞る（#63）", async () => {
+  expect((await api.start()).ok).toBe(true);
+  await until("main running", () => phaseOf("main") === "running");
+  const src = "t-src";
+  const said: Thread = {
+    threadId: src, title: "続き", branch: "", status: "completed", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: clock(), project: "scratch", worktree: "/home/node/.t3/scratch/2026-12-18-chat-0001",
+    messages: [{ type: "user_message", text: "ShopApp の続きをやろう", position: 0 }, { type: "assistant_message", text: "octo/app のことだと判断しました。", position: 1 }],
+  };
+  boxOf("main").home.threads[src] = said;
+  boxOf("main").starts.push({ repo: "octo/app", reason: "題が一致した", thread: src });
+  await (api as unknown as { linkOf(thread: string): Promise<unknown> }).linkOf(src);
+  const id = (stored<string[]>(`linkBy:${src}`) ?? [])[0];
+  const unit = stored<{ container?: string }>(`link:${id}`)?.container;
+  expect(unit).toMatch(/^chat-/);
+  expect(stored(`unitRepo:${unit}`)).toEqual({ repo: "octo/app" });
+  await until("link ready", () => stored<{ state: string }>(`link:${id}`)?.state === "ready");
+  expect(await ledger.egressSecrets({ container: unit! })).toEqual({ claude: null, github: [{ owner: null, token: TOKEN }], scope: { repo: "octo/app" } });
+  expect(await checks(unit)).toEqual(["token", "refused", "none"]);
 });

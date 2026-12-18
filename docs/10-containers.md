@@ -224,7 +224,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 | agyのログイン | `~/.t3/userdata/providers/antigravity/` |
 | t3の設定のProvidersで、CodexとAntigravityを有効にした値 | `~/.t3/userdata/settings.json` |
 
-runはClaude Codeだけを使うので、CodexとAntigravityのログインとProvidersの値が無くても困らない。Providersの有効は、画面の会話の台を作る段（#4の案の8）で写す。Codexとagyのログインの扱いは決まっていない（#44）。Codexのログインを2台で使い回すと、どちらかのログインが切れるおそれがある（[docs/09](09-codex-agy.md)）。
+runはClaude Codeだけを使うので、CodexとAntigravityのログインとProvidersの値が無くても困らない。Providersの有効は、人が起こした台にだけ写す（#63、下の「`main`の設定を写す」）。Codexとagyのログインの扱いは決まっていない（#44）。Codexのログインを2台で使い回すと、どちらかのログインが切れるおそれがある（[docs/09](09-codex-agy.md)）。
 
 終わった会話の台の退避と、`environments`の対応は、今は消さない。R2の量は台の数に比例して増える。消す時期は決まっていない（#44）。
 

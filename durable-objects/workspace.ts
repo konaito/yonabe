@@ -847,7 +847,10 @@ class WorkspaceObject extends DurableObject<Env> {
     for (const id of ids.slice(KEEP_LINKS)) await this.forgetLink(id);
     await this.note("link-starting", { link: l.id, repo: l.repo, ...(l.container ? { container: l.container } : {}) });
     await this.patch({ apiOnly: false });
-    if (l.container) await this.openLinkUnit(l.id, l.container);
+    if (l.container) {
+      await this.bindUnitRepo(l.container, l.repo);
+      await this.openLinkUnit(l.id, l.container);
+    }
     await this.kv.setAlarm(Date.now());
   }
   /** 頼みを拾った時点で台を起こし始める。元の会話のターンが終わるのを待つ間に、台の起動を進めておく。枠が無くても main には回さない */
