@@ -1,5 +1,6 @@
 // 画面で登録した外部の MCP のサーバ。登録の形、入力の検査、通すかの判断、画面に返す形、コンテナに置く設定をここにまとめる。
 // 上流のトークンは box（AES-GCM）でだけ持つ。publicServer と managedMcp に box を足さない（test/mcp-gateway.test.ts）
+import type { EgressFrom } from "./egress";
 import { msg, type Msg } from "./messages";
 import type { OAuthTarget } from "./mcp-oauth";
 
@@ -118,12 +119,18 @@ export const managedMcp = (names: string[]) => ({
   managedMcpServers: Object.fromEntries(names.map((n) => [n, { type: "http", url: `https://${MCP_GATEWAY_HOST}/${n}` }])),
 });
 
+/** 始めたか動いている API の run と、それを動かすコンテナ。main で動く run は main */
+export type ActiveRun = { id: string; container: string };
+
+/** 要求に当てる run。id の読めない要求は、どの台から来たか分からないので、全部の run を当てる */
+export const runsFor = (runs: ActiveRun[], from: EgressFrom): ActiveRun[] => (from.container === null ? runs : runs.filter((r) => r.container === from.container));
+
 /**
  * 断る理由。通すなら null。文はコンテナの claude が読むので英語だけ。
- * コンテナの中の要求からは、スレッドと run を見分けられない。run が動いている間は、run に許したサーバだけを通す
+ * 同じコンテナの中の要求からは、スレッドと run を見分けられない。そのコンテナで run が動いている間は、run に許したサーバだけを通す
  */
-export function refuseMcp(s: McpServer, activeRuns: string[], tool: string | null): string | null {
-  if (activeRuns.length && !s.runs) return `Yonabe: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the Yonabe page.`;
+export function refuseMcp(s: McpServer, runs: ActiveRun[], tool: string | null): string | null {
+  if (runs.length && !s.runs) return `Yonabe: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the Yonabe page.`;
   if (tool !== null && !s.tools.some((t) => t.name === tool && t.allowed)) return `Yonabe: the tool "${tool}" of the MCP server "${s.name}" is not allowed. The owner can allow it on the Yonabe page.`;
   return null;
 }

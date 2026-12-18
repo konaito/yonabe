@@ -4,7 +4,7 @@ import { open, seal } from "./crypto";
 import type { EgressFrom } from "./egress";
 import { discoverTools } from "./mcp-discover";
 import type { GatewayStore } from "./mcp-gateway";
-import { CALLS_PER_MINUTE, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
+import { CALLS_PER_MINUTE, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, runsFor, type ActiveRun, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
 import { McpSignIn, serverKey as keyOf, type Callback } from "./mcp-sign-in";
 import { msg, type Msg } from "./messages";
 
@@ -20,8 +20,7 @@ export class McpRegistry implements GatewayStore {
   constructor(
     private readonly kv: Kv,
     private readonly secret: string,
-    /** 始めたか動いている API の run の id */
-    private readonly activeRuns: () => Promise<string[]>,
+    private readonly activeRuns: () => Promise<ActiveRun[]>,
     private readonly background: (p: Promise<unknown>) => void = () => {},
     // workerd の fetch は、オブジェクトの method として呼ぶと Illegal invocation になる
     private readonly send: typeof fetch = ((input: RequestInfo, init?: RequestInit) => fetch(input, init)) as typeof fetch,
@@ -123,10 +122,10 @@ export class McpRegistry implements GatewayStore {
     const s = await this.get(name);
     if (!s) return { ok: false, reason: "Yonabe: no such MCP server. It may have been removed on the Yonabe page." };
     const runs = await this.activeRuns();
-    const reason = refuseMcp(s, runs, tool);
+    const reason = refuseMcp(s, runsFor(runs, from), tool);
     const call = tool === null ? null : crypto.randomUUID();
     if (call && tool !== null) {
-      const rec: McpCall = { id: call, at: now, server: name, tool, runs, container: from.container, outcome: reason ? "refused" : "started", bytes: null };
+      const rec: McpCall = { id: call, at: now, server: name, tool, runs: runs.map((r) => r.id), container: from.container, outcome: reason ? "refused" : "started", bytes: null };
       await this.kv.put("mcpCalls", [rec, ...(await this.calls())].slice(0, KEEP_CALLS));
     }
     if (reason) return { ok: false, reason };
