@@ -157,7 +157,7 @@ press '#mcp-client-cancel'
 js "document.getElementById('mcp-name').value='paste-check'; document.getElementById('mcp-url').value='$GFAKE/mcp'; 'ok'" >/dev/null
 press '#mcp-add'; until_js '!document.getElementById("mcp-client").hidden && document.getElementById("mcp-client").dataset.server === "paste-check"'; shot 8-paste-panel
 servers="$(listed)"
-check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join(" ")') $(server paste-check "$servers")" " true "
+check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join("|")') $(server paste-check "$servers")" "|true "
 made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; CID="$(jq -r .id <<<"$made")"; CSECRET="$(jq -r .secret <<<"$made")"
 js "document.getElementById('mcp-client-id').value='$CID'; document.getElementById('mcp-client-secret').value='$CSECRET'; 'ok'" >/dev/null
 press '#mcp-client-connect'; until_js 'document.getElementById("allow")'; shot 9-paste-consent

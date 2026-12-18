@@ -75,7 +75,7 @@ see "確認が開き、「やめる」にフォーカスがある" "document.que
 see "往復の数、ブランチ、PR が出る" "(t=>t.includes('3')&&t.includes('yonabe/check')&&t.includes('PR #12'))(document.querySelector('.yonabe-dialog').innerText)"
 see "コミットしていない変更も残るものに出る" "document.querySelector('[data-yonabe=kept]').childNodes.length" 6
 see "対象が main なら、戻すと開けなくなるという行は出さない" "document.querySelector('[data-yonabe=lost]').offsetHeight" 0
-ab press x >/dev/null; see "確認の間の文字は入力欄に入らない" "document.querySelector('[data-testid=composer-editor]').innerText.trim()" ""
+ab press x >/dev/null; see "確認の間の文字は入力欄に入らない" "JSON.stringify(document.querySelector('[data-testid=composer-editor]').innerText.trim())" '""'
 ab press Escape >/dev/null; ab wait 200 >/dev/null
 see "Esc で閉じ、「戻る」にフォーカスが戻る" "!document.querySelector('.yonabe-dialog')&&document.activeElement.dataset.yonabe==='back'"
 FULL=$AFTER; AFTER='{"turns":1,"branch":null,"pr":null,"changes":false}'; target_says ready
@@ -127,7 +127,7 @@ see "使った控えは消える" "sessionStorage.getItem('yonabe-draft')" null
 [ -z "$SHOTS" ] || ab screenshot "$SHOTS/carried-1280-light.png" >/dev/null
 clear_box
 source_says reverted; js "sessionStorage.setItem('yonabe-draft',JSON.stringify({to:'$SID',text:'古い控え',at:Date.now()-121000}));1" >/dev/null; visit "$SRC"
-see "元の会話の入力欄に、持ち越した文が残らず、2分より古い控えも入らない" "$BOX.innerText.trim()" ""
+see "元の会話の入力欄に、持ち越した文が残らず、2分より古い控えも入らない" "JSON.stringify($BOX.innerText.trim())" '""'
 see "使わなかった控えも消える" "sessionStorage.getItem('yonabe-draft')" null
 answer "" "$(jq -nc --arg s "$SID" '{hidden:[$s]}')"; visit "$DST"
 see "隠す会話は左の一覧に出ない" "(e=>!!e&&getComputedStyle(e).display==='none')(document.querySelector('li[data-thread-item\$=\":$SID\"]'))"
