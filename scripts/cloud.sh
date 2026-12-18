@@ -55,14 +55,16 @@ js() { printf '%s' "$1" | ab eval --stdin; }
 api() { js "fetch('/yonabe/api/$1',{method:'${2:-GET}',cache:'no-store'}).then(r=>r.text())" | jq -r . ; }
 phase() { api status | jq -r .phase; }
 why() { local e; e=$(ab get text '#error' 2>/dev/null || true); [ -n "$e" ] || e=$(api status 2>/dev/null | jq -r '.lastError // empty' || true); echo "${e:-理由は出ていない}"; }
-on_panel() { case "$(ab get url)" in "$URL"/yonabe*) ;; *) ab open "$URL/yonabe" >/dev/null; ab wait 'main:not([data-phase=loading])' >/dev/null ;; esac; }
+on_panel() { local u; u=$(ab get url) || u=""; case "$u" in "$URL"/yonabe*) ;; *) ab open "$URL/yonabe" >/dev/null; ab wait 'main:not([data-phase=loading])' >/dev/null ;; esac; }
 wait_phase() {
   local i p=""
-  for ((i = 0; i < ${2:-180}; i++)); do p=$(phase); [ "$p" = "$1" ] && return 0; sleep 1; done
+  for ((i = 0; i < ${2:-180}; i++)); do p=$(phase) || die "状態が読めない"; [ "$p" = "$1" ] && return 0; sleep 1; done
   die "$1 にならない（いまは ${p}）"
 }
-exists() { [ "$(printf 'document.querySelector(%s)?1:0' "$(printf %s "$1" | jq -Rs .)" | ab eval --stdin)" = 1 ]; }
-appears() { local i; for ((i = 0; i < $2; i++)); do exists "$1" && return 0; sleep 1; done; return 1; }
+present() { printf 'document.querySelector(%s)?1:0' "$(printf %s "$1" | jq -Rs .)" | ab eval --stdin; }
+# 消えたのを見る使い方では、読めないことを「無い」と読むと、消していないのに消えたと出す（#69）
+exists() { local r; r=$(present "$1") || die "画面が読めない: $1"; [ "$r" = 1 ]; }
+appears() { local i r; for ((i = 0; i < $2; i++)); do r=$(present "$1") || r=0; [ "$r" = 1 ] && return 0; sleep 1; done; return 1; }
 try() { # <秒> <find の引数...>
   local i limit="$1"; shift
   for ((i = 0; i < limit; i++)); do ab find "$@" >/dev/null 2>&1 && return 0; sleep 1; done
@@ -76,8 +78,9 @@ delivery() { # <いまの入力欄の JSON> <Enter の前の入力欄の JSON>�
 }
 # 機械が混んでいると、Enter が拾われないことがある（#33）。二重に送らないことを優先し、送り直すのは、入れた文が欄にそのまま残っているときの1回だけにする
 send_message() { # <文>。Enter を押した時刻を T に入れる
-  local s before i n
-  case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+  local s before i n u
+  u=$(ab get url) || die "URL が読めない"
+  case "$u" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
   if ! ab find role button click --name "Claude Haiku" >/dev/null 2>&1; then
     try 20 role button click --name "Claude Opus" || try 5 role button click --name "Claude Sonnet" || die "モデルの欄が無い"
     try 10 role option click --name "Claude Haiku 5.5" || die "Haiku 5.5 が無い"
@@ -114,42 +117,50 @@ case "$cmd" in
     try 10 role textbox fill "$PIN" --name "Code" || die "PIN の欄が無い"; unset PIN
     try 5 role button click --name "Verify" || die "確認のボタンが無い"
     # 戻りの移動を途中で切らないよう、アプリの URL になるまで待つ
-    for _ in $(seq 30); do case "$(ab get url)" in "$URL"/*) "$0" open; exit 0 ;; esac; sleep 1; done
+    for _ in $(seq 30); do u=$(ab get url) || u=""; case "$u" in "$URL"/*) "$0" open; exit 0 ;; esac; sleep 1; done
     die "PIN を入れた後に戻らない: $(ab snapshot -i | head -6)" ;;
   close) ab close ;;
   open)
     ab open "$URL/yonabe" >/dev/null; ab wait 1500 >/dev/null
-    case "$(ab get url)" in "$URL"/*) ab wait 'main:not([data-phase=loading])' >/dev/null; echo "ok" ;; *) echo "login required: $(ab get url | cut -d'?' -f1)"; exit 3 ;; esac ;;
+    # 終了コード3は「ログインが要る」と読まれる。読めないときに3を返すと、要らないログインに進む
+    u=$(ab get url) || die "URL が読めない"
+    case "$u" in "$URL"/*) ab wait 'main:not([data-phase=loading])' >/dev/null; echo "ok" ;; *) echo "login required: ${u%%\?*}"; exit 3 ;; esac ;;
   status) api status | jq . ;;
   metrics) api metrics | jq . ;;
   phase) phase ;;
-  key) (set -a; [ -z "${AC_ENV_FILE:-}" ] || . "$AC_ENV_FILE"; printf %s "${ANTHROPIC_API_KEY:?環境変数か AC_ENV_FILE で渡す}") | "$0" claude ;;
+  key)
+    # パイプの左で読めなくても、右の claude は空の値で送る。先に読み切ってから渡す。$( ) の中は set -e が切れるので、中で張り直す
+    value=$(set -e; set -a; [ -z "${AC_ENV_FILE:-}" ] || . "$AC_ENV_FILE"; printf %s "${ANTHROPIC_API_KEY:?環境変数か AC_ENV_FILE で渡す}")
+    printf %s "$value" | "$0" claude ;;
   claude)
     on_panel; before=$(api status | jq '.key.savedAt // 0')
     # 値は標準入力で受けて標準入力で渡し、コマンド行とログに出さない
     printf 'document.getElementById("key").value=%s; document.getElementById("key-form").requestSubmit(); 1' "$(jq -Rs .)" | ab eval --stdin >/dev/null
-    for _ in $(seq 20); do [ "$(api status | jq '.key.savedAt // 0')" != "$before" ] && { api status | jq -c .key; exit 0; }; sleep 1; done
+    for _ in $(seq 20); do after=$(api status | jq '.key.savedAt // 0') || die "保存したかが読めない"; [ "$after" != "$before" ] && { api status | jq -c .key; exit 0; }; sleep 1; done
     die "保存できない: $(ab get text '#key-error')" ;;
   github)
     on_panel; before=$(api status | jq -c .github)
     printf 'document.getElementById("gh-owner").value=%s; document.getElementById("gh-token").value=%s; document.getElementById("gh-form").requestSubmit(); 1' "$(printf %s "${1:-}" | jq -Rs .)" "$(jq -Rs 'rtrimstr("\n")')" | ab eval --stdin >/dev/null
-    for _ in $(seq 20); do [ "$(api status | jq -c .github)" != "$before" ] && { api status | jq -c .github; exit 0; }; sleep 1; done
+    for _ in $(seq 20); do after=$(api status | jq -c .github) || die "保存したかが読めない"; [ "$after" != "$before" ] && { api status | jq -c .github; exit 0; }; sleep 1; done
     die "保存できない: $(ab get text '#gh-error')" ;;
   github-default | github-delete)
     on_panel; before=$(api status | jq -c .github)
     ab wait "#gh-list li[data-owner=\"$1\"]" >/dev/null
     js "document.querySelector('#gh-list li[data-owner=\"$1\"] button[data-action=${cmd#github-}]').click(); 1" >/dev/null
-    for _ in $(seq 20); do [ "$(api status | jq -c .github)" != "$before" ] && { api status | jq -c .github; exit 0; }; sleep 1; done; die "変わらない: $(ab get text '#gh-error')" ;;
+    for _ in $(seq 20); do after=$(api status | jq -c .github) || die "変わったかが読めない"; [ "$after" != "$before" ] && { api status | jq -c .github; exit 0; }; sleep 1; done; die "変わらない: $(ab get text '#gh-error')" ;;
   repo)
     on_panel; ab wait '#repo-section:not([hidden])' >/dev/null; T=$(now)
     ab fill '#repo' "$1" >/dev/null; ab click '#repo-open' >/dev/null
     for _ in $(seq 400); do
-      case "$(ab get url)" in "$URL"/yonabe*) ;; *) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
+      # start、switch、open-session と同じく、移る途中で読めない回は、まだ移っていないと読んで待ち続ける。
+      # ブラウザが閉じていると、get url は起こし直した about:blank を読めた値として返す。Yonabe の外の URL も移ったと読まない
+      u=$(ab get url) || u=""
+      case "$u" in "$URL"/yonabe*) ;; "$URL"/*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
       e=$(ab get text '#repo-error' 2>/dev/null || true); [ -n "$e" ] && die "$e"; sleep 1
     done; die "開かない" ;;
   key-delete)
     on_panel; ab click '#key-delete' >/dev/null
-    for _ in $(seq 20); do [ "$(api status | jq '.key == null')" = true ] && { echo deleted; exit 0; }; sleep 1; done; die "消せない" ;;
+    for _ in $(seq 20); do gone=$(api status | jq '.key == null') || gone=""; [ "$gone" = true ] && { echo deleted; exit 0; }; sleep 1; done; die "消せない" ;;
   start)
     on_panel; ab wait '#start:not([hidden])' >/dev/null
     limit="${1:-300}"; grace="${AC_START_GRACE:-30}"; left=0; r=""; said=""
@@ -161,7 +172,7 @@ case "$cmd" in
         open) break ;;
         starting | running | stopping) left=1 ;;
         # 押した直後は、画面も API も stopped のまま。本番でこれを失敗と読み、起動しているのに FAIL を出した（2026-12-16）
-        stopped) if [ "$(phase 2>/dev/null || true)" = stopped ]; then
+        stopped) api_phase=$(phase 2>/dev/null || true); if [ "$api_phase" = stopped ]; then
             [ "$left" = 0 ] || die "起動の途中で止まった: $(why)"
             # 断られた理由の文は、画面の次の読み直し（10秒ごと）で消える
             e=$(ab get text '#error' 2>/dev/null || true); case "$said" in *"$e"*) ;; *) said="$said${said:+ / }$e" ;; esac
@@ -178,7 +189,8 @@ case "$cmd" in
   project)
     # 初めての画面（/welcome）なら抜けて、~/work/demo をプロジェクトに足す
     ab open "$URL/" >/dev/null; ab wait 3000 >/dev/null
-    case "$(ab get url)" in */welcome*) try 20 role button click --name "Start" --exact || die "Start が無い"; ab wait 2000 >/dev/null ;; esac
+    u=$(ab get url) || u=""
+    case "$u" in */welcome*) try 20 role button click --name "Start" --exact || die "Start が無い"; ab wait 2000 >/dev/null ;; esac
     try 20 role combobox click --name "Projects" --exact || die "Projects の欄が無い"
     try 10 role option click --name "Add project" --exact || die "Add project が無い"
     try 10 role option click --name "Local folder" || die "Local folder が無い"
@@ -194,7 +206,10 @@ case "$cmd" in
     for i in $(seq 40); do
       k=$(js "[...document.querySelectorAll('[role=listbox] [role=option]')].findIndex(o=>[...o.querySelectorAll('span')].find(s=>!s.children.length&&s.textContent.trim())?.textContent.trim()===$(printf %s "$project" | jq -Rs .))" 2>/dev/null | jq -r . 2>/dev/null || true)
       [ "${k:--1}" -ge 0 ] && ab find nth "$k" '[role=listbox] [role=option]' click >/dev/null 2>&1 && { picked=1; break; }
-      [ "$i" -ge 6 ] && case "$(ab get url)" in */draft/*) [ "$(js "!document.querySelector('[role=listbox]')" | jq -r .)" = true ] && { picked=1; break; } ;; esac
+      if [ "$i" -ge 6 ]; then
+        u=$(ab get url) || u=""
+        case "$u" in */draft/*) none=$(js "!document.querySelector('[role=listbox]')" | jq -r .) || none=""; [ "$none" = true ] && { picked=1; break; } ;; esac
+      fi
       sleep 0.25
     done
     [ "$picked" = 1 ] || die "プロジェクト ${project} を選べない"
@@ -206,20 +221,21 @@ case "$cmd" in
   turn)
     # 送って、動いているターンが無くなるまで待つ。Stop generation が一度出てから消えたら終わり
     # 短いターンは Stop generation が出て消えるのを見逃すので、終わったターンの数が増えたことでも終わりと見る
-    read -r c0 f0 <<<"$(finished)"; send_message "$1"; seen=0; ended=0
+    counts=$(finished); read -r c0 f0 <<<"$counts"; send_message "$1"; seen=0; ended=0
     for i in $(seq $(( ${2:-120} * 3 ))); do
       r=$(js "[...document.querySelectorAll('button')].some(b=>b.ariaLabel==='Stop generation')" | jq -r .)
       [ "$r" = true ] && seen=1
       [ "$r" = false ] && [ "$seen" = 1 ] && break
       if [ "$r" = false ] && [ -n "$c0" ] && [ $((i % 5)) = 0 ]; then
-        read -r c f <<<"$(finished)"
+        counts=$(finished); read -r c f <<<"$counts"
         [ -n "$f" ] && [ "$f" -gt "$f0" ] && die "ターンが失敗した（seen=${seen}）"
         [ -n "$c" ] && [ "$c" -gt "$c0" ] && { ended=1; break; }
       fi
       sleep 0.3
     done
     [ "$r" = false ] && { [ "$seen" = 1 ] || [ "$ended" = 1 ]; } || die "ターンが終わらない（seen=${seen}）"
-    jq -nc --argjson s "$(since "$T")" --arg w "$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .)" '{turnSeconds:$s, shown:$w}' ;;
+    S=$(since "$T"); shown=$(js "(document.body.innerText.match(/Worked for[^\\n]*/g)||[]).pop()||''" | jq -r .) || die "Worked for の行が読めない"
+    jq -nc --argjson s "$S" --arg w "$shown" '{turnSeconds:$s, shown:$w}' ;;
   switch)
     send_message "$1"; src=""
     for ((i = 0; i < 40; i++)); do p=$(js location.pathname 2>/dev/null | jq -r . || true); case "$p" in "" | / | */draft/*) ;; *) src=$p; break ;; esac; sleep 0.25; done
@@ -239,7 +255,8 @@ case "$cmd" in
     on_panel; ab wait '#history-list li' >/dev/null; T=$(now)
     ab click "#history-list li[data-thread=\"$1\"] button" >/dev/null || die "一覧に $1 がありません"
     for _ in $(seq 400); do
-      case "$(ab get url)" in *"$(jq -rn --arg t "$1" '$t|@uri')"*|*"$1"*)
+      u=$(ab get url) || u=""
+      case "$u" in *"$(jq -rn --arg t "$1" '$t|@uri')"*|*"$1"*)
         unit=$(js "document.querySelector('main[data-unit-phase]')?.dataset.unitPhase ?? ''" | jq -r .) || unit=loading
         case "$unit" in
           "") jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;;
@@ -257,7 +274,8 @@ case "$cmd" in
       sel="#env-list li[data-state=need][data-repo=\"$1\"][data-name=\"$2\"]"
       appears "$sel" 90 || die "「足りない」に $1 の $2 が出ない"
       ab click "$sel button[data-action=enter]" >/dev/null
-      [ "$(js "document.getElementById('env-repo').value+' '+document.getElementById('env-name').value" | jq -r .)" = "$1 $2" ] || die "欄が埋まらない"
+      filled=$(js "document.getElementById('env-repo').value+' '+document.getElementById('env-name').value" | jq -r .) || filled=""
+      [ "$filled" = "$1 $2" ] || die "欄が埋まらない"
     else
       printf 'document.getElementById("env-repo").value=%s; document.getElementById("env-name").value=%s; 1' "$(printf %s "$1" | jq -Rs .)" "$(printf %s "$2" | jq -Rs .)" | ab eval --stdin >/dev/null
     fi
@@ -280,8 +298,11 @@ case "$cmd" in
     printf 'document.getElementById("mcp-name").value=%s; document.getElementById("mcp-url").value=%s; document.getElementById("mcp-token").value=%s; document.getElementById("mcp-form").requestSubmit(); 1' \
       "$(printf %s "$1" | jq -Rs .)" "$(printf %s "$2" | jq -Rs .)" "$value" | ab eval --stdin >/dev/null
     for _ in $(seq 30); do
-      if [ "$(saved "$1")" != "$before" ]; then
-        shown="$(api mcp)$(js 'document.documentElement.outerHTML+[...document.querySelectorAll("input")].map(x=>x.value).join(" ")')"
+      after=$(saved "$1") || die "MCP のサーバの一覧が読めない"
+      if [ "$after" != "$before" ]; then
+        listed=$(api mcp) || die "トークンを探す API の応答が読めない"
+        page=$(js 'document.documentElement.outerHTML+[...document.querySelectorAll("input")].map(x=>x.value).join(" ")') || die "トークンを探すページが読めない"
+        shown="$listed$page"
         grep -qFf <(jq -r . <<<"$value") <<<"$shown" && die "トークンが API の応答かページに出ている"
         api mcp | jq -c --arg n "$1" '.servers[]|select(.name==$n)|{name,url,runs,tools:(.tools|length),allowed:([.tools[]|select(.allowed)]|length),onlyReadOnlyAllowed:([.tools[]|select(.allowed)]==[.tools[]|select(.readOnly)])}'; exit 0
       fi
@@ -297,13 +318,15 @@ case "$cmd" in
     [ -f "$script" ] && [ -r "$script" ] || die "台本が無いか読めない: ${script}（相対パスは ${PWD} から読む）"
     body=$(base64 < "$script" | tr -d '\n') || die "台本が読めない: ${script}"
     [ -n "$body" ] || die "台本が空: ${script}"
-    case "$(ab get url)" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+    u=$(ab get url) || die "URL が読めない"
+    case "$u" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
     ab set viewport 1500 900 >/dev/null
     if ! exists "$input"; then
       try 10 role button click --name "Toggle terminal drawer" || die "端末のボタンが無い。スレッドか下書きを開いてから流す"
       appears "$input" 20 || die "端末が開かない"; sleep 4
     fi
-    [ "$(js "(()=>{const t=[...document.querySelectorAll('$input')].pop();t.focus();return document.activeElement===t})()" | jq -r .)" = true ] || die "端末に入力できない"
+    focused=$(js "(()=>{const t=[...document.querySelectorAll('$input')].pop();t.focus();return document.activeElement===t})()" | jq -r .) || focused=""
+    [ "$focused" = true ] || die "端末に入力できない"
     ab keyboard inserttext "clear; f=\$(mktemp); echo $body | base64 -d > \$f; clear; sh \$f$([ $# = 0 ] || printf ' %q' "$@"); rm -f \$f" >/dev/null
     ab press Enter >/dev/null; sleep "${AC_TERM_WAIT:-8}"
     ab screenshot "$png" >/dev/null; echo "$png" ;;

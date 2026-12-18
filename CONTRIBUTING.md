@@ -59,3 +59,9 @@ Write what you checked in the pull request, under "Runaway cost".
 ### Cleanup in scripts
 
 In `scripts/`, register cleanup with `on_exit` from `scripts/on-exit.sh` instead of `trap ... EXIT`. Where a script succeeds, call `finish` instead of `exit 0`. On macOS, `/bin/bash` (3.2) can return exit code 0 when a script with `set -eu` and an `EXIT` trap stops on an unset variable. `on_exit` makes a script that ends without `finish` return 1. `bun test` checks these rules.
+
+### Values read from the page
+
+In `scripts/cloud.sh`, put a value read from the page (the output of `ab`, `js`, `api`, and the functions that call them) in a variable first, as `x=$(...)`. Bash's `set -e` stops on a failed `$( )` only when it is the whole right side of an assignment. As a `case` word, inside `[ ]`, as a command argument, after `<<<`, in `<( )`, or as two `$( )` in one assignment, a failed read goes on with an empty value. The script then reports success and exits 0 without checking anything.
+
+An assignment inside a function does not stop on failure when the function is called under `||`, `&&` or `if`. Inside a function, handle the failure with `|| die "..."`. When a loop should treat a failed read as "not yet" and keep waiting, write it as `|| x=""`. `bun test` checks these rules.
