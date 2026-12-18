@@ -8,6 +8,7 @@
 // 転送は redirect: "manual" にし、別のホストへの転送に認証を付けない
 import type { ClaudeAuth } from "./claude-auth";
 import type { MAIN_CONTAINER } from "./container";
+import { narrow, githubNodeRepos, type NodeRepos, type Scope } from "./egress-scope";
 import { isUnitId } from "./fleet";
 
 /** Worker の入口が中継の要求を見分ける印。外から来た要求には props が無い。前の版が起こしたコンテナも送ってくるので、値と形を変えない */
@@ -86,6 +87,8 @@ const MCP_BETA = /(^|[,\s])mcp-/i;
 export type EgressSecrets = {
   claude: ClaudeAuth | null;
   github: { owner: string | null; token: string }[];
+  /** main 以外の台。github はその台の repo に使う1本だけで、値を付ける行き先を lib/egress-scope.ts で絞る */
+  scope?: Scope;
 };
 
 const same = (a: string | null, b: string | null) => (a === null || b === null ? a === b : a.toLowerCase() === b.toLowerCase());
@@ -95,8 +98,8 @@ function githubToken(g: EgressSecrets["github"], owner: string): string | null {
   return owner === "_any" ? find(null) : (find(owner) ?? find(null));
 }
 
-/** Authorization の値の目印を本物にする。目印でなければ null（触らない） */
-function swapGitHubAuth(value: string, g: EgressSecrets["github"]): string | null {
+/** Authorization の値の目印を、tokenOf が目印の owner から選んだ値にする。目印でなければ null（触らない） */
+function swapGitHubAuth(value: string, tokenOf: (owner: string) => string | null): string | null {
   const m = /^(Basic|token|Bearer)\s+(\S+)$/i.exec(value.trim());
   if (!m) return null;
   const [, scheme, cred] = m;
@@ -110,19 +113,20 @@ function swapGitHubAuth(value: string, g: EgressSecrets["github"]): string | nul
     const i = decoded.indexOf(":");
     if (i < 0) return null;
     const p = GITHUB_PLACEHOLDER.exec(decoded.slice(i + 1));
-    const token = p && githubToken(g, p[1]);
+    const token = p && tokenOf(p[1]);
     return token ? `Basic ${btoa(`${decoded.slice(0, i)}:${token}`)}` : null;
   }
   const p = GITHUB_PLACEHOLDER.exec(cred);
-  const token = p && githubToken(g, p[1]);
+  const token = p && tokenOf(p[1]);
   return token ? `${scheme} ${token}` : null;
 }
 
 /**
  * コンテナからの要求を、送り直す要求に変える。許さないものは Response（403）を返す。
- * 目印を本物に替えられなかったときは、目印を消して送る（目印のまま GitHub や Anthropic に出さない）
+ * 目印を本物に替えられなかったときは、目印を消して送る（目印のまま GitHub や Anthropic に出さない）。
+ * 台（s.scope あり）の GitHub への要求は、attach を渡したときだけ、その台の1本を付ける。照合は relay が narrow で行う
  */
-export function authorize(req: Request, s: EgressSecrets): Request | Response {
+export function authorize(req: Request, s: EgressSecrets, attach = s.scope === undefined): Request | Response {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || !(EGRESS_HOSTS as readonly string[]).includes(url.hostname) || (url.port && url.port !== "443")) {
     return new Response("Yonabe: this host is not relayed\n", { status: 403 });
@@ -132,7 +136,8 @@ export function authorize(req: Request, s: EgressSecrets): Request | Response {
   if (GITHUB_HOSTS.has(url.hostname)) {
     const auth = headers.get("authorization");
     if (auth) {
-      const swapped = swapGitHubAuth(auth, s.github);
+      const unit = s.github[0]?.token ?? null;
+      const swapped = !attach ? null : s.scope ? swapGitHubAuth(auth, () => unit) : swapGitHubAuth(auth, (owner) => githubToken(s.github, owner));
       if (swapped) headers.set("authorization", swapped);
       else if (hasGitHubPlaceholder(auth)) headers.delete("authorization");
     }
@@ -211,15 +216,33 @@ export async function settingsChange(req: Request): Promise<{ refuse: boolean; b
 }
 
 /** 中継の本体。Worker の入口が、Sandbox の Durable Object から渡した props の付いた要求だけをここへ回す */
-export async function relay(req: Request, from: EgressFrom, secrets: (from: EgressFrom) => Promise<EgressSecrets>): Promise<Response> {
+export async function relay(
+  req: Request,
+  from: EgressFrom,
+  secrets: (from: EgressFrom) => Promise<EgressSecrets>,
+  nodeRepos: (token: string, ids: string[]) => ReturnType<NodeRepos> = githubNodeRepos,
+): Promise<Response> {
   const check = await settingsChange(req);
   if (check.refuse) return new Response("Yonabe: changing repository or organization settings from the container is refused\n", { status: 403 });
   const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
-  const next = authorize(read, await secrets(from));
+  const s = await secrets(from);
+  const url = new URL(req.url);
+  const auth = GITHUB_HOSTS.has(url.hostname) ? req.headers.get("authorization") : null;
+  const placeholder = auth !== null && hasGitHubPlaceholder(auth);
+  let attach: boolean | undefined;
+  if (s.scope && placeholder) {
+    const unit = s.github[0]?.token;
+    const n = await narrow(read, check.body, s.scope, (ids) => (unit ? nodeRepos(unit, ids) : Promise.reject(new Error("no token"))));
+    if (n.kind !== "attach") console.warn(`egress narrowed: ${from.container} ${req.method} ${url.hostname}${n.what}`.slice(0, 200));
+    if (n.kind === "refuse") return new Response(n.message, { status: 403 });
+    attach = n.kind === "attach";
+  }
+  const next = authorize(read, s, attach);
   if (next instanceof Response) {
-    const url = new URL(req.url);
     if (!quietRefusal(req)) console.warn(`egress refused: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
     return next;
   }
+  const sent = next.headers.get("authorization");
+  if (from.container === null && placeholder && sent && sent !== auth) console.warn(`egress unscoped: ${req.method} ${url.hostname}${url.pathname}`.slice(0, 200));
   return fetch(next, { redirect: "manual" });
 }

@@ -160,6 +160,8 @@ type LogEntry = { at: number; event: string; [k: string]: unknown };
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
+/** 台の repo（#65）。台が無くなっても消さない。前の版はこのキーを読まない */
+const unitRepoKey = (id: string) => `unitRepo:${id}`;
 /** main が止まっている間に、run の台と順番待ちを見る間隔。待つのは QUEUE_MS まで、動くのは1件の上限に OVERDUE_MS を足した時間までなので、止まらない alarm にはならない */
 const WATCH_MS = 5 * 60_000;
 const QUEUE_MS = 24 * 3_600_000;
@@ -515,16 +517,37 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /**
    * コンテナからの GitHub と Anthropic への要求に付ける値。Worker の中継（lib/egress.ts）だけが呼ぶ。コンテナには渡さない。
-   * どのコンテナにも同じ値を返す。台の repo の owner の分に絞るのは、コンテナと repo の対応ができてから（#4 の案9）
+   * main と id の読めない要求には全部のトークンを返す。main 以外の台には、その台の repo に使う1本と範囲を返す（#65）
    */
-  async egressSecrets(_from: EgressFrom): Promise<EgressSecrets> {
+  async egressSecrets(from: EgressFrom): Promise<EgressSecrets> {
     const list = await this.tokens();
     const key = await this.kv.get<StoredKey>("apiKey");
     const kind = key?.kind ?? "api-key";
-    return {
-      claude: key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null,
-      github: await Promise.all(list.map(async (t) => ({ owner: t.owner, token: await this.unseal(t) }))),
-    };
+    const claude = key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null;
+    if (from.container === null || from.container === MAIN_CONTAINER)
+      return { claude, github: await Promise.all(list.map(async (t) => ({ owner: t.owner, token: await this.unseal(t) }))) };
+    const repo = await this.unitRepo(from.container);
+    const t = repo ? tokenFor(list, repo) : undefined;
+    return { claude, github: t ? [{ owner: t.owner, token: await this.unseal(t) }] : [], scope: { repo } };
+  }
+
+  /**
+   * 台の repo。台帳が台の id を決めたときに書いたものだけを使い、台が送る履歴の行からは決めない（台が書ける値なので）。
+   * この版より前にできた run の台は、最初の run から1回だけ決めて書く
+   */
+  private async unitRepo(id: string): Promise<string | null> {
+    const k = unitRepoKey(id);
+    const known = await this.kv.get<{ repo: string }>(k);
+    if (known) return known.repo;
+    const first = id.startsWith("run-") ? await this.getRun(`r_${id.slice(4)}`) : undefined;
+    if (!first || first.container !== id) return null;
+    await this.kv.put(k, { repo: first.repo });
+    return first.repo;
+  }
+  /** 新しい台の id を決めたときに1回だけ書く。#63 の会話の台も、つなぎを作るときにここを呼ぶ */
+  private async bindUnitRepo(id: string, repo: string) {
+    const k = unitRepoKey(id);
+    if (!(await this.kv.get(k))) await this.kv.put(k, { repo });
   }
 
   async setGitHubToken(t: { owner: string | null; kind: GitHubKind; value: string; user: GitHubUser }) {
@@ -1387,6 +1410,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const active = await this.activeRuns();
     if (active.filter((r) => r.state === "queued").length >= l.queuedRuns) return { status: 429, error: msg("queue_full", { count: l.queuedRuns }) };
     if (idemKey) run.idempotencyKey = idemKey;
+    if (run.container === containerIdOf(run.id)) await this.bindUnitRepo(run.container, run.repo);
     await this.putRun(run);
     if (idemKey) await this.kv.put(idemKey, run.id);
     await this.kv.put("runActive", [...((await this.kv.get<string[]>("runActive")) ?? []), run.id]);
