@@ -432,6 +432,18 @@ test("名指し: repo の名前が、本人の文の英数字の語の並びと�
   expect(named("octo/shop-app", "")).toBe(false);
   expect(named("octo/shop-app", null)).toBe(false);
 });
+test("名指し: 3字以下の名前は、owner/name の形で書かれたときだけ名指しと見る（#81）", async () => {
+  const { named } = await import("../container/projects.mjs");
+  expect(named("octo/x", "X のタイムラインから作るニュースレター")).toBe(false);
+  expect(named("octo/pr", "PR を出して")).toBe(false);
+  expect(named("octo/app", "Tauri の app の README")).toBe(false);
+  expect(named("octo/x", "octo/x の README")).toBe(true);
+  expect(named("octo/x", "https://github.com/Octo/X.")).toBe(true);
+  expect(named("octo/x", "octo/xyz の README")).toBe(false);
+  expect(named("octo/x", "foocto/x の README")).toBe(false);
+  expect(named("octo/nim", "nim の README")).toBe(false);
+  expect(named("octo/ramen", "ramen の README")).toBe(true);
+});
 const said = (prompt: unknown, thread = "src") => {
   const r = Bun.spawnSync(["bun", join(root, "container/projects.mjs"), "said"], {
     stdin: Buffer.from(typeof prompt === "string" ? prompt : JSON.stringify(prompt)),

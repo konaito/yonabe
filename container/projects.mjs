@@ -34,6 +34,7 @@ const MAX_STARTS = 10;
 const TURN = "project-turn";
 const MAX_INPUT = 262_144;
 const MAX_SAID = 20_000;
+const SHORT_NAME = 3;
 // t3 の CLI（t3 thread start、send）から送った発言の先頭に t3 が付ける印。本人が打った文ではない（#82 の子が偽のモデルで見た）
 const T3_TOOL_MARK = "[T3 Code:";
 
@@ -136,12 +137,23 @@ function undone(thread) {
 /** 大文字、ハイフン、空白の違いを無視する。「Shop App」でも shopapp に当たる */
 const squash = (s) => s.toLowerCase().replace(/[\s._-]+/g, "");
 
-/** 語の途中に当てると、名前の一部だけが合う repo を名指しと取り違える（#81 の orbital と orbit） */
+/**
+ * 語の途中に当てると、名前の一部だけが合う repo を名指しと取り違える（#81 の orbital と orbit）。
+ * 3字以下の名前は x、pr、app、orm のように普通の語と同じ形が多いので、owner/name で書かれたときだけ名指しと見る
+ */
 export function named(repo, text) {
   if (typeof repo !== "string" || typeof text !== "string") return false;
   const want = squash(repo.split("/").pop() ?? "");
   if (!want) return false;
-  for (const part of text.normalize("NFKC").toLowerCase().split(/[^a-z0-9\s._-]+/)) {
+  const said = text.normalize("NFKC").toLowerCase();
+  if (want.length <= SHORT_NAME) {
+    const full = repo.toLowerCase();
+    for (let i = said.indexOf(full); i >= 0; i = said.indexOf(full, i + 1)) {
+      if (!/[a-z0-9_-]/.test(said[i - 1] ?? "") && !/[a-z0-9_-]/.test(said[i + full.length] ?? "")) return true;
+    }
+    return false;
+  }
+  for (const part of said.split(/[^a-z0-9\s._-]+/)) {
     const words = part.split(/[\s._-]+/).filter(Boolean);
     for (let i = 0; i < words.length; i++) {
       let joined = "";
