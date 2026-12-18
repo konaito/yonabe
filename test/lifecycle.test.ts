@@ -557,6 +557,17 @@ test("放っておかれて止めるのを短いターンでやめた台は、�
   }
 });
 
+test("run が動いて止める時刻が毎分延びても、ターンが無ければ保存しない（#75）", async () => {
+  try {
+    await settled();
+    holding = true;
+    for (let i = 0; i < 5; i++) await alarm();
+    expect([saves(), (await life.session())?.lastTurnAt]).toEqual([0, now]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test("run だけの台は、今までどおり記録の時刻では保存しない（#75）", async () => {
   try {
     await life.start(true);

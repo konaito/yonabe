@@ -14,7 +14,7 @@ export type CheckpointInput = {
   seenCodexAuthAt: number | null | undefined;
   /** いまの時刻。ファイルが無ければ null、古いイメージで分からなければ undefined */
   codexAuthAt: number | null | undefined;
-  /** t3 の記録の一番新しいターンの時刻（lib/container.ts の Turns）。前の版のイメージと run だけの台は undefined */
+  /** run だけの台では渡さない（docs/10 の「見回りの間に終わったターンの後の保存」） */
   latestTurnAt?: unknown;
 };
 
@@ -25,10 +25,7 @@ export type CheckpointInput = {
 export const codexAuthChanged = (seen: number | null | undefined, now: number | null | undefined) =>
   seen !== undefined && now !== undefined && now !== null && now !== seen;
 
-/**
- * ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に保存する。
- * 見回りの間に始まって終わったターンは、記録の時刻が前の保存より新しいことで知る（#75）。記録は会話が書き換えられるので、先の時刻は数えない
- */
+/** ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に保存する */
 export function checkpointDue(i: CheckpointInput): boolean {
   if (i.deferred) return false;
   if (i.wasActive && !i.active) return true;

@@ -384,7 +384,7 @@ export class Lifecycle {
     }
     const now = Date.now();
     const lastTurnAt = turnSeenAt({ prev: s.lastTurnAt, now, active: turnActive, latest });
-    // ターンが終わった直後（見回りの間に終わったものを含む）、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
+    // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
     const deferred = defersSave(await this.ledger.activeLinks());
     if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {

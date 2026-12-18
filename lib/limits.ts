@@ -165,7 +165,6 @@ export function turnSeenAt(a: { prev: number; now: number; active: boolean; late
   return Math.max(a.prev, recordedTurnAt(a.latest, a.now) ?? a.prev, a.active ? a.now : a.prev);
 }
 
-/** t3 の記録の一番新しいターンの時刻のうち、数えてよいもの。今より先の時刻と数でない値は undefined */
 export const recordedTurnAt = (latest: unknown, now: number) => (typeof latest === "number" && Number.isFinite(latest) && latest <= now ? latest : undefined);
 
 /**
