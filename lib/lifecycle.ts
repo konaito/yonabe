@@ -277,7 +277,7 @@ export class Lifecycle {
       keySavedAt = key?.savedAt;
       const kind = key?.kind ?? "api-key";
       if (!(await booting())) return;
-      await this.container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null);
+      await this.container.startT3(key ? { kind, value: await open(key.box, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[kind]) } : null, this.isMain);
       await this.container.waitForT3();
       await mark("t3");
       await this.ensureBearer();

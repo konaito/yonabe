@@ -114,6 +114,18 @@ github_repo_of() {
   esac
 }
 
+# 入口（main）のコンテナなら 0 で返る。No project の会話から repo を始める頼みは main だけが拾うので、Worker は main 以外の台の t3 に
+# YONABE_ENTRANCE=0 を渡す（#71）。祖先の claude の environ から読み、コマンドが自分の環境変数を消しても変わらないようにする。
+# 祖先に claude が無ければ、自分の環境変数を見る。agent_context を呼んだ後に使う
+at_entrance() {
+  if [ -n "$AGENT_PID" ]; then
+    _ac_e=$(tr '\0' '\n' 2>/dev/null < "/proc/$AGENT_PID/environ" | sed -n 's/^YONABE_ENTRANCE=//p' | head -n 1)
+  else
+    _ac_e=${YONABE_ENTRANCE:-}
+  fi
+  [ "$_ac_e" != 0 ]
+}
+
 # Claude Code 専用の道具（yonabe-env、yonabe-project）の入口で呼ぶ。Codex と Antigravity CLI のスレッドの id は、
 # コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるので断る。agent_context を呼んだ後に使う
 claude_only() {

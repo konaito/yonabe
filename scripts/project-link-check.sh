@@ -48,6 +48,25 @@ has "claude の外からは頼めない" "start works only in" "$(docker exec -u
 is "頼みは1件で、スレッドの id が入る" "$(ex "node /opt/agent-cloud/projects.mjs take | node -e 'const v=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\"));console.log(v.length,v[0].repo,v[0].thread)'")" "1 octo/app t-1"
 is "道具と hook は node から書き換えられない" "$(ex 'for f in /opt/agent-cloud/projects.mjs /opt/agent-cloud/project-hook.sh /usr/local/bin/yonabe-project; do [ -w $f ] && echo $f; done; true')" ""
 
+echo "## main 以外の台。t3 に渡した YONABE_ENTRANCE=0 を、claude が受け継いだ形（#71）"
+unit() { docker exec -u node -w "$1" -e T3CODE_THREAD_ID="$2" -e YONABE_ENTRANCE=0 "$C" /home/node/bin/claude -c "$3; true" 2>&1; }
+lacks() { if [[ "$3" == *"$2"* ]]; then ng "$1" "$3"; else ok "$1"; fi; }
+out=$(unit "$S" t-1 "$HOOK")
+has "台の No project の会話では、/yonabe の Open へのリンクを出すよう伝える" "](/yonabe)" "$out"
+has "台の No project の会話では、頼んだ文をコードブロックで返すよう伝える" "code block" "$out"
+lacks "台の No project の会話では、repo の選び方を伝えない" "yonabe-project start" "$out"
+out=$(unit "$S" t-2 "$PROMPT; echo end=\$?")
+is "台では、戻した repo があっても発言のときに何も出さない" "$out" "end=0"
+out=$(unit "$S" t-1 "$START; echo exit=\$?")
+has "台からは頼めない。終了コード2で終える" "exit=2" "$out"
+has "台から頼むと、/yonabe の Open へのリンクを出すよう返す" "](/yonabe)" "$out"
+lacks "台から頼んでも、選んだとは返さない" "is chosen" "$out"
+has "台では find も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project find app; echo exit=\$?")"
+has "台では一覧も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project; echo exit=\$?")"
+has "コマンドが自分の環境変数を消しても、祖先の claude の値で断る" "exit=2" "$(unit "$S" t-1 "env -u YONABE_ENTRANCE $START; echo exit=\$?")"
+files=$(docker exec -u node "$C" ls -A /tmp/agent-cloud/project-start)
+is "台からの頼みは、ファイルを置かない" "$files" ""
+
 echo "## t3（$(ex 't3 --version' | tail -1)）の文書に無い口。/ws の thread.archive と、No project の会話の形"
 docker exec -u root "$C" sh -c 'mkdir -p /etc/cloudflare/certs; touch /etc/cloudflare/certs/cloudflare-containers-ca.crt'
 docker exec -i -u node "$C" sh -c 'cat > /tmp/ws.mjs' <<'JS'

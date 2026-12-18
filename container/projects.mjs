@@ -5,7 +5,9 @@
 //   node projects.mjs find WORD...     名前、説明、セッションの題に語が入る repo
 //   node projects.mjs start OWNER/REPO --reason TEXT [--again]   頼みを置く。clone とスレッドを起こすのは Durable Object だけ
 //   node projects.mjs take             頼みを読んで消す。Durable Object が exec で呼ぶ
+//   node projects.mjs elsewhere        main 以外の台の SessionStart の hook が文脈へ入れる、入口から頼むよう案内する文
 // list、find、start は yonabe-project.sh（/usr/local/bin/yonabe-project）が、スレッドの id を環境変数に入れて呼ぶ。
+// main 以外の台（YONABE_ENTRANCE=0）では、take と elsewhere のほかは断る。頼みを拾うのは main だけで、台に置いた頼みは捨てられる（#71）
 //
 // 置き場（/tmp。退避に入らず、Durable Object が起動のたびに書く）
 //   projects.json        { at, incomplete, repos: [{ name, description, pushedAt, private, archived }] }
@@ -28,6 +30,16 @@ const FOUND = 25;
 const MAX_STARTS = 10;
 
 class Fail extends Error {}
+
+const REDIRECT = `Instead, reply in the user's language with these three parts and nothing else:
+1. One sentence: work in a repository starts from a new conversation without a project, which they open with the Open button on the Yonabe page (it is labeled Start and open while Yonabe is stopped).
+2. The Markdown link [Yonabe](/yonabe) on its own line.
+3. Their request copied word for word in a fenced code block, so they can paste it in the new conversation.
+Never say that a repository was chosen. Do not mention sessions, threads, containers, or how Yonabe works inside.`;
+const ELSEWHERE = `Yonabe: this conversation has no project, and work in a repository cannot be started from it. Answer messages that are not about a repository here. When a message asks for anything about one of the user's repositories (its code, README, issues, pull requests or state included), do not do it here: do not clone, open or search repositories, and do not run yonabe-project.
+${REDIRECT}`;
+const NOT_HERE = `nothing was started. Work in a repository cannot be started from this conversation, and this command does nothing here.
+${REDIRECT}`;
 
 const line = (s, max) => {
   const t = String(s ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
@@ -184,6 +196,8 @@ if (import.meta.main) {
   try {
     let r;
     if (cmd === "take") r = JSON.stringify(takeStarts());
+    else if (cmd === "elsewhere") r = ELSEWHERE;
+    else if (process.env.YONABE_ENTRANCE === "0") throw new Fail(NOT_HERE);
     else if (cmd === "list" && !args.length) r = list(await load(thread));
     else if (cmd === "back") r = undone(thread);
     else if (cmd === "recent") r = list(await load(thread, 0), RECENT);

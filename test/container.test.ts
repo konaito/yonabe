@@ -76,6 +76,15 @@ test("環境変数で値を渡すのに capability を全部外すのは、隠�
   const open = Object.entries(await everyCall()).flatMap(([name, cs]) => cs.filter((c) => c.env && tierOf(c) === "none").map((c) => `${name}: ${Object.keys(c.env!).join()}`));
   expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT", "readT3Providers: YONABE_T3_PROVIDERS_SCRIPT"]);
 });
+test("入口でない印 YONABE_ENTRANCE=0 は、main 以外の台の t3 にだけ渡す（#71）", async () => {
+  const envOf = async (entrance: boolean) => {
+    calls.length = 0;
+    await containerOf("a").startT3(null, entrance);
+    return calls.find((c) => c.argv.includes("/opt/agent-cloud/start-t3.sh"))?.env ?? {};
+  };
+  expect((await envOf(false)).YONABE_ENTRANCE).toBe("0");
+  expect(Object.keys(await envOf(true))).not.toContain("YONABE_ENTRANCE");
+});
 test("コンテナの命令を流す口は、run() の1か所だけ", () => {
   const uses = sourceFiles("lib", "routes", "middleware", "durable-objects").flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/\b(?:sb|sandbox|openSandbox\(\)\))\.(?:run|exec)\(/g)].map((m) => `${f}: ${m[0]}`));
   expect(uses).toEqual(["lib/container.ts: sb.run("]);

@@ -10,6 +10,8 @@ YONABE_SCRATCH=0
 if [ "$AGENT" = 1 ] && [ -z "$RUN_FILE" ] && [ -n "$AGENT_PID" ]; then
   case "$(readlink "/proc/$AGENT_PID/cwd" 2>/dev/null)" in /home/node/.t3/scratch/?*) YONABE_SCRATCH=1 ;; esac
 fi
-export YONABE_SCRATCH YONABE_THREAD="$AGENT_THREAD"
+YONABE_ENTRANCE=1
+at_entrance || YONABE_ENTRANCE=0
+export YONABE_SCRATCH YONABE_ENTRANCE YONABE_THREAD="$AGENT_THREAD"
 unset LC_ALL
 exec node /opt/agent-cloud/projects.mjs "$@"

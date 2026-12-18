@@ -39,7 +39,11 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 台が1台動いていて枠が無いときに頼むと、`.link.error.code` が `link_container_limit` になり、元の会話に上限、内訳、空け方の文が出る。`main` で clone しないことは `test/isolated/link-units-flow.ts` で見る
 - `main` の t3 で Codex を有効にしてから止め（保存で台帳に写る）、次に始めた台の t3 の `~/.t3/userdata/settings.json` で `providerInstances.codex.enabled` が `true` になり、台の Settings の Providers でも有効になっている。run の台では有効にならない
 - 台帳の `unitRepo:chat-…` がつなぎの repo になり、private の試験用の repo でも台で clone できる。範囲の外の書き込みは secret-isolation.md のとおり 403 になる
-- 台の t3 で No project の会話を作って頼んでも、つなぎはできない（docs/08 の限界）。`/#no-project` を直に開くと Cookie の台へ行くので、`/yonabe` の「開く」（Cookie を消す）から入る
+- 台の t3 で No project の会話を作って頼むと、つなぎを作らずに入口へ案内する（docs/08 の「台では始めない」、#71）。台の会話の道を開いたタブで `/#no-project` を開くと、Cookie の台の t3 の下書きになる。そこで `scripts/cloud.sh turn` で頼み、次を見る
+  - 返事の `[data-message-role=assistant]` に `a[href="/yonabe"]` と `pre`（頼んだ文）がある。`links?thread=<その会話>` は `link: null` のまま
+  - 台のコンテナで、t3 の `/proc/<t3.pid>/environ` に `YONABE_ENTRANCE=0` があり、`/tmp/agent-cloud/project-start` にファイルが無い。`main` の t3 には `YONABE_ENTRANCE` が無い
+  - リンクは新しいタブで `/yonabe` を開く。「開く」（Cookie を消す）で入口の No project の下書きに着く
+  - 台数2で台が動いたまま入口から頼むと、`link_container_limit` になる
 
 ## Gotchas
 - 一度 repo を開くと、t3 の新しい会話の既定がその repo になる。「or start without a project」を押してから送る

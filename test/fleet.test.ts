@@ -66,6 +66,8 @@ type Fake = {
   latest?: number;
   /** applyT3Defaults に渡した main の Providers */
   providers?: unknown;
+  /** startT3 に渡した、入口（main）かどうか（#71） */
+  entrance?: unknown;
 };
 const fakes = new Map<string, Fake>();
 function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set(), threads: [], details: {}, active: 0, during: {} }): Container {
@@ -88,7 +90,7 @@ function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, e
     clearRepoEnv: async () => (await call("clearRepoEnv"), { cleared: true }),
     putRepoEnv: async () => (await call("putRepoEnv"), { names: 1 }),
     applyT3Defaults: async (_model: string, _prev: string | null, providers?: unknown) => (await call("applyT3Defaults"), (f.providers = providers), { written: true, current: null, disabled: [] }),
-    startT3: async () => void (await call("startT3")),
+    startT3: async (_auth: unknown, entrance?: unknown) => void (await call("startT3"), (f.entrance = entrance)),
     waitForT3: async () => void (await call("waitForT3")),
     issueBearer: async () => (await call("issueBearer"), "bearer-1"),
     bearerWorks: async () => (await call("bearerWorks"), true),
@@ -400,6 +402,16 @@ test("2台を起こし、片方を止めても、もう片方は動き続ける�
     expect(await phase("b")).toBe("running");
     expect(fakes.get("b")!.up).toBe(true);
     expect((ledgerKv.m.get("boxes") as Record<string, { seenAt: number }>).b.seenAt).toBe(now);
+  } finally {
+    restore();
+  }
+});
+
+test("main 以外の台は、t3 を入口でないものとして起こす（#71）", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    expect(fakes.get("a")!.entrance).toBe(false);
   } finally {
     restore();
   }
