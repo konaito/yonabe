@@ -7,7 +7,7 @@ import type { Environments } from "./fleet";
 import { errorBody, msg, render, type Lang } from "./messages";
 import { downstreamResponse, isWebSocket, upstreamRequest } from "./proxy";
 import { route, withEnvironment, withoutMark } from "./routing";
-import { CONTAINER_SANDBOX, INDEX, isNavigation, isServerPath, loadsAsCode, t3Asset, t3File, type Assets, type T3File } from "./t3-client";
+import { CONTAINER_SANDBOX, INDEX, isNavigation, keptLocation, isServerPath, loadsAsCode, t3Asset, t3File, type Assets, type T3File } from "./t3-client";
 import { missingPage, unitPage } from "./unit-page";
 
 // lib/container.ts を値で読むと void/sandbox まで読み込まれ、Workers の外の scripts/routing-relay.ts から使えない
@@ -55,8 +55,10 @@ const unitDown = (req: Request, env: string, phase: "stopped" | "starting", lang
 const missing = (req: Request, lang: Lang) => (wantsPage(req) ? missingPage(lang) : Response.json(errorBody(msg("environment_not_found"), lang), { status: 404 }));
 
 /** 中継の答えは、t3 が付けた CSP に重ねて sandbox にする。CSP は重ねると厳しい側になるので、コンテナは外せない */
-function contained(res: Response): Response {
+function contained(req: Request, res: Response): Response {
   const headers = new Headers(res.headers);
+  const location = headers.get("location");
+  if (location !== null && !keptLocation(location, req.url)) headers.delete("location");
   headers.append("content-security-policy", CONTAINER_SANDBOX);
   headers.set("x-content-type-options", "nosniff");
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
@@ -74,7 +76,7 @@ async function forward(req: Request, page: T3File | null, t: Target, d: RelayDep
   try {
     const res = await t.sandbox.fetch(3780, upstreamRequest(withoutMark(req), t.bearer));
     if (res.status === 101) return res;
-    return contained(downstreamResponse(res));
+    return contained(req, downstreamResponse(res));
   } catch (e) {
     console.error(`relay: ${e instanceof Error ? e.message : e}`);
     await t.suspect();

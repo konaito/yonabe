@@ -137,6 +137,25 @@ test("t3 のサーバの道でも Assets のファイルでもない、画面の
   expect(s.toContainer).toEqual([]);
 });
 
+test("コンテナの答えのリダイレクトで、本物の画面の要求を同じ origin の /yonabe へ送り直させない。t3 のサーバの道と別の origin へのリダイレクトは残す", async () => {
+  const cases: [location: string, kept: boolean][] = [
+    ["/yonabe/api/stop", false],
+    [`${ORIGIN}/yonabe/api/settings`, false],
+    ["//yonabe.example.com/yonabe/api/env", false],
+    ["../yonabe/api/stop", false],
+    ["/settings", false],
+    ["/api/next", true],
+    [`${ORIGIN}/oauth/callback`, true],
+    ["https://auth.example.org/authorize?x=1", true],
+  ];
+  for (const [location, kept] of cases) {
+    const s = setup();
+    s.deps.sandbox = async () => ({ running: async () => true, fetch: async () => new Response(null, { status: 307, headers: { location } }) }) as never;
+    const res = await relay(new Request(`${ORIGIN}/api/x`, { method: "POST", body: "{}", headers: { "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin" } }), s.deps);
+    expect([location, res.status, res.headers.get("location")]).toEqual([location, 307, kept ? location : null]);
+  }
+});
+
 test("WebSocket の /ws は今までどおり中継する", async () => {
   const s = setup();
   await relay(new Request(`${ORIGIN}/ws`, { headers: { upgrade: "websocket", origin: ORIGIN } }), s.deps);

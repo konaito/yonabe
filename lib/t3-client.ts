@@ -32,6 +32,16 @@ export const isServerPath = (pathname: string) => SERVER.test(pathname);
  */
 export const CONTAINER_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
+/**
+ * コンテナの答えのリダイレクトの行き先として残すか。307 と 308 は、ブラウザが同じ method と本文で、同じ origin のまま送り直す。
+ * 行き先が /yonabe/api/ なら、本物の画面の fetch が crossOrigin を通って書き込む。別の origin を経た送り直しは Origin が null になるので残す
+ */
+export function keptLocation(location: string, requestUrl: string): boolean {
+  if (!URL.canParse(location, requestUrl)) return false;
+  const to = new URL(location, requestUrl);
+  return to.origin !== new URL(requestUrl).origin || isServerPath(to.pathname);
+}
+
 /** 同じ origin の画面が、コンテナの答えを script や style として読む要求。CSP の sandbox は文書にしか効かないので、中継の手前で断る */
 const CODE_DESTS = new Set(["script", "worker", "sharedworker", "serviceworker", "style", "audioworklet", "paintworklet", "xslt"]);
 export const loadsAsCode = (req: Request) => req.headers.get("sec-fetch-site") === "same-origin" && CODE_DESTS.has(req.headers.get("sec-fetch-dest") ?? "");

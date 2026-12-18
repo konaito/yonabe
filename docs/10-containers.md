@@ -247,7 +247,7 @@ t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`な�
 
 | 要求 | 答え |
 | --- | --- |
-| t3のサーバの道（`/api/`、`/ws`、`/.well-known/`、`/mcp`、`/oauth/`） | コンテナへ中継する。答えに`content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`と`x-content-type-options: nosniff`を足す |
+| t3のサーバの道（`/api/`、`/ws`、`/.well-known/`、`/mcp`、`/oauth/`） | コンテナへ中継する。答えに`content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`と`x-content-type-options: nosniff`を足す。リダイレクトの`Location`が同じoriginのサーバの道の外を指すときは外す |
 | 上の道を、同じoriginの画面がscript、worker、styleとして読む要求（`Sec-Fetch-Site: same-origin`で、`Sec-Fetch-Dest`が`script`、`worker`、`serviceworker`、`style`など） | 中継せずに403（`relay_code_refused`） |
 | 一覧（`container/t3-client.json`）にある、HTMLでないファイル | Assetsから返す。台帳もコンテナも呼ばない |
 | 画面の移動（`Sec-Fetch-Dest`が`document`、`iframe`、`frame`か、無くて`Accept`に`text/html`） | 一覧にあるHTMLならそのファイル、ほかは`index.html`をAssetsから返す。行き先の台を決め、止まっていないことを確かめてから返す |
@@ -255,7 +255,7 @@ t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`な�
 
 サーバの道の5つは、t3 0.1.16を手元のDockerで動かして測った。候補の651の道を、GET、POST、PUT、DELETEで送った。`index.html`の外を返した道は、全部この5つに入った。この外の道はコンテナへ送らないので、漏れた道があってもt3の機能が止まるだけで、コンテナの答えが画面に出ることはない。t3の版を上げるときは測り直す。
 
-sandboxの文書はoriginが`null`になる。その文書から`/yonabe/api/`への書き込みは`Origin: null`で届き、`middleware/01.access.ts`が断る。CSPは重ねると厳しい側が効くので、コンテナが返すCSPでは外せない。sandboxの語は、t3が添付のHTMLに付けるものと同じにした。PDFは、Chromeでsandboxを付けても、最上位と枠の中で表示された。CSPのsandboxは文書にしか効かないので、scriptやstyleとして読む要求は中継の手前で断る。
+sandboxの文書はoriginが`null`になる。その文書から`/yonabe/api/`への書き込みは`Origin: null`で届き、`middleware/01.access.ts`が断る。CSPは重ねると厳しい側が効くので、コンテナが返すCSPでは外せない。sandboxの語は、t3が添付のHTMLに付けるものと同じにした。PDFは、Chromeでsandboxを付けても、最上位と枠の中で表示された。CSPのsandboxは文書にしか効かないので、scriptやstyleとして読む要求は中継の手前で断る。リダイレクトの行き先を外すのは、307と308ではブラウザが同じmethodと本文で送り直すためである。同じoriginの`/yonabe/api/`へ送り直させると、本物の画面のfetchが`crossOrigin`を通って書き込む。別のoriginを経た送り直しは`Origin: null`になるので残す。
 
 ### 版をそろえる
 
