@@ -387,7 +387,7 @@ export class Lifecycle {
     // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
     const deferred = defersSave(await this.ledger.activeLinks());
-    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt })) {
+    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
       try {
         await this.backups.saveTo(true);
         await this.copyClaudeConfig();

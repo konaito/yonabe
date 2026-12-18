@@ -43,6 +43,7 @@ let saved: string;
 let active: number;
 let latest: unknown;
 let holding: boolean;
+let links: unknown[];
 let runsFailed: unknown[];
 let during: Record<string, () => Promise<unknown>>;
 const hook = async (name: string) => {
@@ -62,7 +63,7 @@ const container = {
   bearerWorks: async () => (calls.push("bearerWorks"), true),
   turns: async () => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0, latestTurnAt: latest }),
   stopT3: async () => void calls.push("stopT3"),
-  save: async () => (calls.push("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
+  save: async () => (calls.push("save"), await hook("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
   readSaved: async () => (calls.push("readSaved"), new Blob([saved]).stream()),
   saveClaudeConfig: async () => (calls.push("saveClaudeConfig"), { changed: false, fingerprint: "f" }),
 } as unknown as LifecycleArgs[2];
@@ -73,7 +74,7 @@ const ledger = new Proxy({} as LifecycleArgs[3], {
     if (name === "failActiveRuns") runsFailed.push(arg);
     await hook(`ledger.${name}`);
     if (name === "limits") return readLimits({});
-    if (name === "activeLinks") return [];
+    if (name === "activeLinks") return links;
     if (name === "runTick") return holding;
     if (name === "linkTick" || name === "runRepoJob" || name === "canStartRun") return false;
   },
@@ -94,6 +95,7 @@ beforeEach(() => {
   active = 0;
   latest = undefined;
   holding = false;
+  links = [];
   runsFailed = [];
   during = {};
   now = Date.UTC(2026, 11, 1);
@@ -424,6 +426,158 @@ test("run だけの台は、見回りの間に run を中止しても、run を�
     holding = false;
     latest = now + 20_000;
     expect((await untilStopping()) - lastHeld).toBe(3 * MIN);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+// ---- 見回りの間に終わった短いターンの後の、動かしたままの保存（#75）
+
+const { CHECKPOINT_MS } = await import("../lib/checkpoint");
+const saves = () => calls.filter((c) => c === "save").length;
+
+/** 起こして、ターンの無い見回りを2回進める */
+async function settled() {
+  await life.start();
+  await alarm();
+  await alarm();
+  await alarm();
+  calls = [];
+}
+
+test("見回りの間に始まって終わったターンの後、次の見回りで動かしたまま保存する。同じターンでは1回だけ（#75）", async () => {
+  try {
+    await settled();
+    latest = now + 30_000;
+    await alarm();
+    expect([saves(), (await life.session())?.savedAt]).toEqual([1, now]);
+    for (let i = 0; i < 5; i++) await alarm();
+    expect(saves()).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("見回りで動いているのを見たターンは、今までどおり終わった直後に1回だけ保存する（#75）", async () => {
+  try {
+    await settled();
+    active = 1;
+    await alarm();
+    active = 0;
+    latest = now + 30_000;
+    await alarm();
+    expect(saves()).toBe(1);
+    for (let i = 0; i < 3; i++) await alarm();
+    expect(saves()).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("戻した退避の古いターン、先の時刻、時刻でない値、latestTurnAt を返さない前の版のイメージでは、ターンの外で保存しない（#75）", async () => {
+  try {
+    for (const value of [undefined, -60 * MIN, 365 * 24 * 60 * MIN, Number.NaN, Number.POSITIVE_INFINITY, null, "2099-01-01T00:00:00.000Z"]) {
+      kv.m.clear();
+      up = false;
+      latest = undefined;
+      await life.start();
+      await alarm();
+      const booted = now;
+      latest = typeof value === "number" && Number.isFinite(value) ? booted + value : value;
+      calls = [];
+      for (let i = 0; i < 5; i++) await alarm();
+      expect([String(value), saves()]).toEqual([String(value), 0]);
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("ターンが動いている間は、記録の時刻が新しくても、前の保存から CHECKPOINT_MS までは保存しない（#75）", async () => {
+  try {
+    await life.start();
+    await alarm();
+    const booted = now;
+    active = 1;
+    latest = booted + 30_000;
+    calls = [];
+    for (let i = 0; i < 20 && saves() === 0; i++) await alarm();
+    expect([saves(), now - booted]).toEqual([1, CHECKPOINT_MS]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("保存を後に回している間は記録の時刻でも保存せず、明けた後の見回りで1回保存する（#75）", async () => {
+  try {
+    await settled();
+    links = [{ state: "starting", step: "launch" }];
+    latest = now + 30_000;
+    await alarm();
+    await alarm();
+    expect(saves()).toBe(0);
+    links = [];
+    await alarm();
+    expect(saves()).toBe(1);
+    await alarm();
+    expect(saves()).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("短いターンの後の保存が失敗しても、次の見回りで繰り返さない（#75）", async () => {
+  try {
+    await settled();
+    latest = now + 30_000;
+    during.save = async () => {
+      throw new Error("tar failed");
+    };
+    await alarm();
+    expect([saves(), (await life.session())?.phase]).toEqual([1, "running"]);
+    for (let i = 0; i < 3; i++) await alarm();
+    expect(saves()).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("放っておかれて止めるのを短いターンでやめた台は、次の見回りで保存する（#75）", async () => {
+  try {
+    await goIdle();
+    now += 5_000;
+    latest = now - 1_000;
+    await alarm();
+    expect((await life.session())?.phase).toBe("running");
+    calls = [];
+    await alarm();
+    expect(saves()).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("run が動いて止める時刻が毎分延びても、ターンが無ければ保存しない（#75）", async () => {
+  try {
+    await settled();
+    holding = true;
+    for (let i = 0; i < 5; i++) await alarm();
+    expect([saves(), (await life.session())?.lastTurnAt]).toEqual([0, now]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("run だけの台は、今までどおり記録の時刻では保存しない（#75）", async () => {
+  try {
+    await life.start(true);
+    await alarm();
+    holding = true;
+    await alarm();
+    calls = [];
+    latest = now + 30_000;
+    for (let i = 0; i < 3; i++) await alarm();
+    expect([saves(), (await life.session())?.phase]).toEqual([0, "running"]);
   } finally {
     Date.now = realNow;
   }
