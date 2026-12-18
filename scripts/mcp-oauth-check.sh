@@ -51,7 +51,16 @@ until_js() { # <式> [秒]
 }
 press() { js "document.querySelector('$1').click(); 'ok'" >/dev/null; }
 forget() { for n in $(api GET mcp 2>/dev/null | jq -r '.servers[]|select(.url|startswith("https://mcp.127.0.0.1.nip.io:"))|.name' 2>/dev/null); do api DELETE mcp "{\"name\":\"$n\"}" >/dev/null 2>&1 || true; done; }
-server() { api GET mcp | jq -c --arg n "$1" '.servers[]|select(.name==$n)'; }
+listed() { api GET mcp | jq -ce '.servers|arrays'; }
+server() { jq -c --arg n "$1" '.[]|select(.name==$n)' <<<"$2"; } # <名前> <listed の出力>
+# 読めなかった回を「値が無い」と読むと、確かめずに通る（#78）
+not_shown() { # <名前> <探す値>
+  local mcp status page
+  if ! { mcp="$(api GET mcp)" && jq -e .servers <<<"$mcp" >/dev/null && status="$(api GET status)" && jq -e .phase <<<"$status" >/dev/null && page="$(curl -fsS "$URL/yonabe")"; }; then
+    echo "FAIL: $1"; echo "    API の応答かページが読めない"; bad=1; return
+  fi
+  check "$1" "$(grep -cF -f <(printf '%s\n' "$2") <<<"$mcp$status$page" || true)" 0
+}
 
 # workerd は、認証局とサーバを1枚で兼ねた証明書を EkuError で断るので、分けて作る
 printf 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:mcp.127.0.0.1.nip.io\nextendedKeyUsage=serverAuth\n' > "$WORK/leaf.cnf"
@@ -67,7 +76,7 @@ for i in $(seq 300); do api GET status 2>/dev/null | jq -e .phase >/dev/null 2>&
 fake | jq -e .clients >/dev/null; gfake | jq -e .clients >/dev/null
 # 途中で止まった前の回の登録が残っていると、いまの偽物が知らないクライアントでつなぎ直そうとする
 forget; before="$(api GET mcp | jq -c '.servers|length')"
-[ -z "$(server gmail)$(server gmail-work)" ] || { echo "手元に gmail か gmail-work の登録がある。この台本が上書きするので、画面で消してから流す" >&2; exit 2; }
+servers="$(listed)"; [ -z "$(server gmail "$servers")$(server gmail-work "$servers")" ] || { echo "手元に gmail か gmail-work の登録がある。この台本が上書きするので、画面で消してから流す" >&2; exit 2; }
 
 echo "## 画面の「つなぐ」から、サービスで許可して戻る"
 ab set viewport 900 1000 >/dev/null
@@ -85,7 +94,8 @@ echo "## 断ったとき"
 js "document.getElementById('mcp-name').value='oauth-denied'; document.getElementById('mcp-url').value='$FAKE/mcp'; 'ok'" >/dev/null
 press '#mcp-add'; until_js 'document.getElementById("deny")'; press '#deny'
 until_js 'document.querySelector("main[data-code]")'; shot 4-denied
-check "理由が出て、足されない" "$(js 'document.querySelector("main").dataset.code') $(server oauth-denied)" "mcp_oauth_denied "
+servers="$(listed)"
+check "理由が出て、足されない" "$(js 'document.querySelector("main").dataset.code') $(server oauth-denied "$servers")" "mcp_oauth_denied "
 
 echo "## コンテナの中から道具を呼ぶ"
 STARTED=1; api POST start | jq -c .
@@ -113,7 +123,7 @@ hits=""; while read -r v; do hits+="$(printf '%s\n' "$v" | scripts/container-sca
 check "コンテナのファイルにもプロセスにも無い" "$hits" ""
 MARK="yonabe-scan-control-$RANDOM$RANDOM"; docker exec -u node "$C" sh -c "echo $MARK > /tmp/i7-control"
 check "同じ探し方で、置いた目印は見つかる（対照）" "$(printf '%s\n' "$MARK" | scripts/container-scan.sh "$C")" /tmp/i7-control
-check "API の応答とページにも無い" "$(grep -cF -f <(printf '%s\n' "$values") <<<"$(api GET mcp)$(api GET status)$(curl -sS "$URL/yonabe")" || true)" 0
+not_shown "API の応答とページにも無い" "$values"
 
 echo "## ログインが切れたとき"
 fake '{"endGrants":true}' >/dev/null
@@ -146,7 +156,8 @@ check "Gmail のボタンは、Google の手順と戻り先の URL を出し、�
 press '#mcp-client-cancel'
 js "document.getElementById('mcp-name').value='paste-check'; document.getElementById('mcp-url').value='$GFAKE/mcp'; 'ok'" >/dev/null
 press '#mcp-add'; until_js '!document.getElementById("mcp-client").hidden && document.getElementById("mcp-client").dataset.server === "paste-check"'; shot 8-paste-panel
-check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join(" ")') $(server paste-check)" " true "
+servers="$(listed)"
+check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join(" ")') $(server paste-check "$servers")" " true "
 made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; CID="$(jq -r .id <<<"$made")"; CSECRET="$(jq -r .secret <<<"$made")"
 js "document.getElementById('mcp-client-id').value='$CID'; document.getElementById('mcp-client-secret').value='$CSECRET'; 'ok'" >/dev/null
 press '#mcp-client-connect'; until_js 'document.getElementById("allow")'; shot 9-paste-consent
@@ -158,7 +169,7 @@ gvalues="$(curl -sS --cacert "$WORK/ca.pem" "$GFAKE/control?values=1" | jq -r '.
 check "探す値に、貼った secret が入っている" "$(grep -cxF "$CSECRET" <<<"$gvalues")" 1
 hits=""; while read -r v; do hits+="$(printf '%s\n' "$v" | scripts/container-scan.sh "$C")"; done <<<"$gvalues"
 check "貼った secret とトークンは、コンテナのファイルにもプロセスにも無い" "$hits" ""
-check "貼った secret とトークンは、API の応答とページにも無い" "$(grep -cF -f <(printf '%s\n' "$gvalues") <<<"$(api GET mcp)$(api GET status)$(curl -sS "$URL/yonabe")" || true)" 0
+not_shown "貼った secret とトークンは、API の応答とページにも無い" "$gvalues"
 # 更新したばかりのトークンが断られると、1分は更新しない。その1分を空けてから、もう1回切らす
 sleep $(( 61 - (SECONDS - renewed_at) > 0 ? 61 - (SECONDS - renewed_at) : 0 ))
 gfake '{"expireAccess":true}' >/dev/null; tool2 fake-search > "$WORK/paste-2"

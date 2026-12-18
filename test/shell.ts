@@ -111,3 +111,15 @@ export function unsafeReads(src: string, roots = ["ab", "agent-browser"]): strin
   }
   return found;
 }
+
+export function functionSource(src: string, name: string): string {
+  const start = new RegExp(`^${name}\\(\\) \\{`, "m").exec(src);
+  if (!start) throw new Error(`関数が無い: ${name}`);
+  const lines = src.slice(start.index).split("\n");
+  for (let n = 1; n <= lines.length; n++) {
+    const body = lines.slice(0, n).join("\n");
+    const code = codeOutsideQuotes(body);
+    if ((code.match(/\{/g) ?? []).length === (code.match(/\}/g) ?? []).length) return body;
+  }
+  throw new Error(`関数が閉じていない: ${name}`);
+}
