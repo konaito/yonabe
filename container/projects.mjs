@@ -32,7 +32,7 @@ const MAX_STARTS = 10;
 class Fail extends Error {}
 
 const REDIRECT = `Instead, reply in the user's language with these three parts and nothing else:
-1. One sentence: work in a repository starts from a new conversation without a project, which they open with the Open button on the Yonabe page (it is labeled Start and open while Yonabe is stopped). Name the buttons as the Yonabe page shows them in the user's language.
+1. One sentence: work in a repository starts from a new conversation without a project, which they open with the Open button on the Yonabe page (it is labeled Start and open while Yonabe is stopped).
 2. The Markdown link [Yonabe](/yonabe) on its own line.
 3. Their request copied word for word in a fenced code block, so they can paste it in the new conversation.
 Never say that a repository was chosen. Do not mention sessions, threads, containers, or how Yonabe works inside.`;
