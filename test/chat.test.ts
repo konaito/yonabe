@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hideRule, markerIn, parseInline, parseMarkdown, pathOf, pollEvery, repoInHash, shouldAsk, threadIn } from "../client/chat.js";
+import { DRAFT_KEY, draftIn, hideRule, keptAfter, leave, markerIn, parseInline, parseMarkdown, pathOf, pollEvery, repoInHash, shouldAsk, stashDraft, takeStashed, threadIn } from "../client/chat.js";
 import { CHAT_PATH, chatScript, isAppPage, withChatScript } from "../lib/chat-script";
 import { chatText } from "../lib/messages";
 
@@ -45,6 +45,139 @@ test("何も変わらないまま3分たったら、口を叩く間隔を15秒�
 test("左の一覧から隠す CSS は、いま開いている会話と、形のおかしい id を除く", () => {
   expect(hideRule(["a-1", "mcp:b", "here", 'x"]{}*{display:none}'], "here")).toBe('li[data-thread-item$=":a-1"]{display:none}li[data-thread-item$=":mcp:b"]{display:none}');
   expect(hideRule([], null)).toBe("");
+});
+
+/** タブの sessionStorage。読み込み直しをまたいで残るのはこれだけ */
+function tabStorage(mode: "ok" | "blocked" | "full" = "ok") {
+  const m = new Map<string, string>();
+  const refuse = () => {
+    throw new DOMException("refused", mode === "full" ? "QuotaExceededError" : "SecurityError");
+  };
+  return {
+    m,
+    getItem: (k: string) => (mode === "blocked" ? refuse() : (m.get(k) ?? null)),
+    setItem: (k: string, v: string) => (mode === "ok" ? void m.set(k, v) : refuse()),
+    removeItem: (k: string) => (mode === "blocked" ? refuse() : void m.delete(k)),
+  };
+}
+/** t3 の入力欄。メンションなどの部品は contenteditable="false" の要素になる */
+const composerBox = (text: string, parts = false) => ({ innerText: text, querySelector: (s: string) => (parts && s === '[contenteditable="false"]' ? {} : null) });
+/** 読み込み直しの前の画面。入力欄、移った先、t3 に消したことが届くのを待ったかを記録する */
+function page(storage: ReturnType<typeof tabStorage> | null, text: string, parts = false) {
+  const log: string[] = [];
+  const box = composerBox(text, parts);
+  return {
+    log,
+    box,
+    text: draftIn(box),
+    tab: {
+      storage,
+      now: 1_000_000,
+      clear: () => void (log.push("clear"), (box.innerText = "")),
+      settle: async () => void log.push("settle"),
+      replace: (path: string) => void log.push(`replace ${path}`),
+    },
+  };
+}
+/** 読み込み直した後の画面で、控えを入力欄に入れる */
+function arrive(storage: ReturnType<typeof tabStorage>, here: string | null, now: number, fits = true) {
+  const box = composerBox("");
+  const used = takeStashed(storage, here, now, (text: string) => {
+    if (fits) box.innerText += text;
+    return fits;
+  });
+  return { used, box };
+}
+const TARGET = { env: "env-b", id: "thread-2" };
+
+test("移る前に入力欄の文をタブの控えに置き、元の入力欄から消して、行き先を読み込み直す", async () => {
+  const storage = tabStorage();
+  const before = page(storage, "  書きかけ\nの文 ");
+  await leave(before.tab, TARGET, before.text, true);
+  expect(before.log).toEqual(["clear", "settle", "replace /env-b/thread-2"]);
+  expect(before.box.innerText).toBe("");
+  expect(JSON.parse(storage.m.get(DRAFT_KEY)!)).toEqual({ to: "thread-2", text: "書きかけ\nの文", at: 1_000_000 });
+
+  const after = arrive(storage, "thread-2", 1_000_000 + 120_000);
+  expect(after.used).toBe(true);
+  expect(after.box.innerText).toBe("書きかけ\nの文");
+  expect(storage.m.has(DRAFT_KEY)).toBe(false);
+});
+
+test("「戻る」では元の会話へ文を持っていくが、対象の入力欄からは消さない", async () => {
+  const storage = tabStorage();
+  const before = page(storage, "続き");
+  await leave(before.tab, { env: "env-a", id: "thread-1" }, before.text, false);
+  expect(before.log).toEqual(["replace /env-a/thread-1"]);
+  expect(before.box.innerText).toBe("続き");
+  expect(arrive(storage, "thread-1", 1_000_001).box.innerText).toBe("続き");
+});
+
+test("部品の入った文と、控えを置けないタブの文は、取らずに元の入力欄に残して移る", async () => {
+  for (const [name, storage, parts] of [
+    ["メンションがある", tabStorage(), true],
+    ["sessionStorage を読めない", tabStorage("blocked"), false],
+    ["sessionStorage が一杯", tabStorage("full"), false],
+    ["sessionStorage が無い", null, false],
+  ] as const) {
+    const before = page(storage, "@file を見て", parts);
+    await leave(before.tab, TARGET, before.text, true);
+    expect([name, before.log, before.box.innerText]).toEqual([name, ["replace /env-b/thread-2"], "@file を見て"]);
+    expect([name, storage?.m.size ?? 0]).toEqual([name, 0]);
+  }
+});
+
+test("移った後に入力欄が空でも、前に置いた控えを空の文で上書きしない", async () => {
+  const storage = tabStorage();
+  expect(stashDraft(storage, "thread-2", "書きかけ", 1)).toBe(true);
+  const again = page(storage, "");
+  await leave(again.tab, TARGET, again.text, true);
+  expect(again.log).toEqual(["replace /env-b/thread-2"]);
+  expect(JSON.parse(storage.m.get(DRAFT_KEY)!).text).toBe("書きかけ");
+});
+
+test("行き先の違う控え、2分より古い控え、読めない控えは、入れずに消す", () => {
+  const cases: [string, string | null, string | null, number][] = [
+    ["行き先が違う", JSON.stringify({ to: "thread-9", text: "x", at: 0 }), "thread-2", 0],
+    ["今の画面が会話でない", JSON.stringify({ to: "thread-2", text: "x", at: 0 }), null, 0],
+    ["2分を過ぎた", JSON.stringify({ to: "thread-2", text: "x", at: 0 }), "thread-2", 120_001],
+    ["JSON でない", "{", "thread-2", 0],
+    ["形が違う", JSON.stringify({ to: "thread-2", text: 1, at: "0" }), "thread-2", 0],
+    ["文が空", JSON.stringify({ to: "thread-2", text: "", at: 0 }), "thread-2", 0],
+  ];
+  for (const [name, stored, here, now] of cases) {
+    const storage = tabStorage();
+    if (stored !== null) storage.m.set(DRAFT_KEY, stored);
+    const after = arrive(storage, here, now);
+    expect([name, after.used, after.box.innerText, storage.m.has(DRAFT_KEY)]).toEqual([name, false, "", false]);
+  }
+});
+
+test("控えは入力欄に入ったのを見てから消す。控えが無い、読めないタブでは何もしない", () => {
+  const storage = tabStorage();
+  stashDraft(storage, "thread-2", "書きかけ", 0);
+  expect(arrive(storage, "thread-2", 1, false).used).toBe(false);
+  expect(storage.m.has(DRAFT_KEY)).toBe(true);
+  expect(arrive(storage, "thread-2", 2).box.innerText).toBe("書きかけ");
+  expect(arrive(tabStorage(), "thread-2", 3).used).toBe(false);
+  expect(takeStashed(tabStorage("blocked"), "thread-2", 3, () => true)).toBe(false);
+  expect(takeStashed(null, "thread-2", 3, () => true)).toBe(false);
+});
+
+test("対象が台にあるとき、コミットしていない変更は残るものに入れず、戻すと開けなくなると出す", () => {
+  const after = { turns: 2, branch: "yonabe/x", pr: { number: 3, url: "https://github.com/octo/app/pull/3" }, changes: true };
+  expect(keptAfter(after, false)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: true, lost: false });
+  expect(keptAfter(after, true)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: false, lost: true });
+  expect(keptAfter({ ...after, changes: false }, true)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: false, lost: false });
+  for (const none of [null, undefined]) expect(keptAfter(none, true)).toEqual({ branch: null, pr: null, changes: false, lost: false });
+});
+
+test("会話の移動はいつもページの読み込み直しで、画面の中で移る道と、移る間に重ねる写しは無い", () => {
+  const source = readFileSync(join(import.meta.dir, "../client/chat.js"), "utf8");
+  expect(source).not.toMatch(/__TSR_ROUTER__|history\.(replace|push)(State)?\(|yonabe-cover|cloneNode/);
+  expect(source.match(/location\.replace\(/g)?.length).toBe(1);
+  expect(source).toContain(`"${DRAFT_KEY}"`);
+  expect(DRAFT_KEY).toBe("yonabe-draft");
 });
 
 test("前のやり取りの Markdown は、段落、見出し、箇条書き、コードを読み、HTML は文字のまま残す", () => {
