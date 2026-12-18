@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, usedMs } from "../lib/limits";
+import { checkOverrides, effectiveLimits, hourlyCost, LIMIT_KEYS, LIMIT_RANGE, monthlyCost, monthOf, readLimits, stopReason, turnSeenAt, usedMs } from "../lib/limits";
 import { codeOf } from "../lib/messages";
 import { containerLimit, runContainerLimit } from "../lib/limits";
 import { nextStep, pickNext, type Run } from "../lib/runs";
@@ -27,6 +27,20 @@ test("停止フラグはほかより先に効く", () => expect(stopReason({ ...
 test("月が変わったら0から数える", () => {
   expect(usedMs({ month: monthOf(now), ms: 5 }, now)).toBe(5);
   expect(usedMs({ month: "2026-11", ms: 5 }, now)).toBe(0);
+});
+test("最後にターンが動いた時刻は、動いているのを見た今か、前より新しい t3 の記録の時刻まで進め、戻さない（#72）", () => {
+  const prev = now - 10 * 60_000;
+  expect(turnSeenAt({ prev, now, active: true })).toBe(now);
+  expect(turnSeenAt({ prev, now, active: false })).toBe(prev);
+  expect(turnSeenAt({ prev, now, active: false, latest: now - 60_000 })).toBe(now - 60_000);
+  expect(turnSeenAt({ prev, now, active: false, latest: now })).toBe(now);
+  expect(turnSeenAt({ prev, now, active: true, latest: now - 60_000 })).toBe(now);
+  expect(turnSeenAt({ prev, now, active: false, latest: prev - 1 })).toBe(prev);
+});
+test("t3 の記録の、今より先の時刻と数でない値は数えない（#72）", () => {
+  const prev = now - 10 * 60_000;
+  for (const latest of [now + 1, now + 365 * 24 * H, Number.NaN, Number.POSITIVE_INFINITY, null, undefined, "2026-12-16T00:00:00.000Z", String(now - 60_000)])
+    expect([String(latest), turnSeenAt({ prev, now, active: false, latest })]).toEqual([String(latest), prev]);
 });
 test("API の run だけが起こしたコンテナは、run が終わってターンも無ければ3分で止める", () => {
   expect(stopReason({ ...base, apiOnly: true, lastTurnAt: now - 3 * 60_000 + 1 })).toBeNull();

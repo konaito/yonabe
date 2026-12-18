@@ -55,7 +55,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## No projectの会話からrepoを選ぶ
 
 - 流れ、つなぎの控え、t3の画面に足すスクリプト（`client/chat.js`）は`docs/08-project-link.md`にある。つなぎは`lib/links.ts`、コンテナの道具は`container/projects.mjs`にある
-- t3の版を上げるときは`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`を流す。Codexの版を上げるときは`scripts/codex-hook-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
+- t3の版を上げるときは`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`、`scripts/turn-time-check.sh`を流す。Codexの版を上げるときは`scripts/codex-hook-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
 - 画面、`/ws`、APIをどのコンテナへ送るかは`lib/routing.ts`が決め、`lib/relay.ts`が`routes/[...path].ts`から中継する（docs/10の「画面の振り分け」）。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。台帳の`environments`に`main`以外の台が無い導入では振り分けず、応答も変えない。中継は止まった台を起こさない。`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`を変えたときは`scripts/routing-check.sh`を流す
 
 ## 文と文書
