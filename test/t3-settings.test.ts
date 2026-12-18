@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT } from "../lib/t3-settings";
+import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT } from "../lib/t3-settings";
 
 // コンテナの中と同じく node -e で動かす
 const apply = (file: string, model: string, prev: string | null) => {
@@ -91,4 +91,49 @@ test("2回目の起動では何も書かない", () => {
   expect(providers(file)).toEqual([]);
   expect(apply(file, "claude-opus-5-5", "claude-opus-5-5")).toEqual({ written: true, current: "claude-opus-5-5" });
   expect(read(file).providerInstances).toEqual(JSON.parse(before).providerInstances);
+});
+
+// #63: main で有効にした Codex と Antigravity を、会話の台に写す
+const applyWith = (file: string, given: string) => {
+  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, "claude-opus-5-5", "", given], { env: { ...process.env, YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  return JSON.parse(r.stdout.toString()) as { written: boolean; current: string | null; disabled: string[]; enabled?: string[] };
+};
+const readProviders = (file: string) => {
+  const r = Bun.spawnSync([...T3_PROVIDERS_ARGV, file], { env: { ...process.env, YONABE_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT } });
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  return JSON.parse(r.stdout.toString());
+};
+
+test("欄が無いときは、渡された main の値で有効にする。渡されない provider は今までどおり止める", () => {
+  const file = fresh();
+  expect(applyWith(file, JSON.stringify({ codex: true, antigravity: false }))).toMatchObject({ disabled: ["antigravity"], enabled: ["codex"] });
+  expect(read(file).providerInstances).toEqual({ codex: { driver: "codex", enabled: true }, antigravity: { driver: "antigravity", enabled: false } });
+});
+
+test("台で後から変えた値は、main の値で上書きしない", () => {
+  const file = fresh({ providerInstances: { codex: { driver: "codex", enabled: false, binaryPath: "/x" } } });
+  expect(applyWith(file, JSON.stringify({ codex: true, antigravity: true }))).toEqual({ written: true, current: "claude-opus-5-5", disabled: [], enabled: ["antigravity"] });
+  expect(read(file).providerInstances.codex).toEqual({ driver: "codex", enabled: false, binaryPath: "/x" });
+});
+
+test("main の値が壊れていたら、今までどおり止める", () => {
+  const file = fresh();
+  for (const bad of ["", "x", "[]", '{"codex":"yes"}']) expect([bad, applyWith(fresh(), bad).disabled]).toEqual([bad, ["codex", "antigravity"]]);
+  expect(applyWith(file, "").disabled).toEqual(["codex", "antigravity"]);
+});
+
+test("main の Providers は、codex と antigravity が有効かだけを取り出す。ほかの欄は出さない", () => {
+  expect(readProviders(fresh({ providerInstances: { codex: { driver: "codex", enabled: true, apiKey: "sk-secret" }, antigravity: { driver: "antigravity", enabled: false }, other: { enabled: true } } }))).toEqual({ codex: true, antigravity: false });
+});
+// t3 v0.1.16 の resolveProviderInstanceEnabled と isUnconfiguredDefaultInstanceEnabled に合わせる。
+// t3 は既定の値を省いて書くので、画面で有効にした Codex は enabled の無い形になりうる
+test("有効かは t3 と同じに決める。enabled が無ければ config.enabled、それも無ければ driver の既定", () => {
+  const read = (p: unknown) => readProviders(fresh({ providerInstances: p }));
+  expect(read({ codex: { driver: "codex" }, antigravity: { driver: "antigravity" } })).toEqual({ codex: true, antigravity: false });
+  expect(read({ codex: { driver: "codex", config: { enabled: false } }, antigravity: { driver: "antigravity", config: { enabled: true } } })).toEqual({ codex: false, antigravity: true });
+  expect(read({ codex: { driver: "codex", enabled: true, config: { enabled: false } } })).toEqual({ codex: false, antigravity: false });
+  expect(read({})).toEqual({ codex: true, antigravity: false });
+  expect(read({ codex: { driver: "grok", enabled: true } })).toEqual({ codex: false, antigravity: false });
+  expect(readProviders(fresh())).toEqual({ codex: true, antigravity: false });
 });

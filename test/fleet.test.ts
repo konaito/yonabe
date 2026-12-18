@@ -60,7 +60,11 @@ type Kv = ReturnType<typeof fakeStorage>;
 const ctxOf = (kv: Kv) => ({ storage: kv.storage, waitUntil: () => {} }) as unknown as DurableObjectState;
 
 /** 台ごとの偽物のコンテナ。保存した中身は id と回数で決まる */
-type Fake = { calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread>; active: number; during: Record<string, () => Promise<unknown>> };
+type Fake = {
+  calls: string[]; up: boolean; saves: number; env: string; fail: Set<string>; threads: T3Thread[]; details: Record<string, T3Thread>; active: number; during: Record<string, () => Promise<unknown>>;
+  /** applyT3Defaults に渡した main の Providers */
+  providers?: unknown;
+};
 const fakes = new Map<string, Fake>();
 function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, env: `env-${id}`, fail: new Set(), threads: [], details: {}, active: 0, during: {} }): Container {
   fakes.set(id, f);
@@ -81,7 +85,7 @@ function fakeContainer(id: string, f: Fake = { calls: [], up: false, saves: 0, e
     applyMcp: async () => void (await call("applyMcp")),
     clearRepoEnv: async () => (await call("clearRepoEnv"), { cleared: true }),
     putRepoEnv: async () => (await call("putRepoEnv"), { names: 1 }),
-    applyT3Defaults: async () => (await call("applyT3Defaults"), { written: true, current: null, disabled: [] }),
+    applyT3Defaults: async (_model: string, _prev: string | null, providers?: unknown) => (await call("applyT3Defaults"), (f.providers = providers), { written: true, current: null, disabled: [] }),
     startT3: async () => void (await call("startT3")),
     waitForT3: async () => void (await call("waitForT3")),
     issueBearer: async () => (await call("issueBearer"), "bearer-1"),
@@ -112,6 +116,7 @@ const hosts = new Map<string, { kv: Kv; host: InstanceType<typeof UnitHost> }>()
 let unreachable: Set<string>;
 let refused: Set<string>;
 let beforeStart: (() => Promise<unknown>) | undefined;
+let linkAsks: string[];
 let afterClosed: (() => Promise<unknown>) | undefined;
 let history: Map<string, HistorySession>;
 
@@ -141,6 +146,8 @@ function ledgerApi(): LedgerApi {
       }),
     unitNote: (id, event, data) => up(async () => void notes.push({ event, container: id, ...data })),
     unitModel: () => up(async () => "claude-opus-5-5"),
+    unitLinkWork: (id) => up(async () => (linkAsks.push(id), null)),
+    unitLinkDone: () => up(async () => {}),
     unitSessions: (id, s, batch) =>
       up(async () => {
         await fleet.known(id, s);
@@ -178,6 +185,8 @@ function unitApi(id: string): UnitApi {
     unitSuspect: async () => h().suspect(),
     unitOpen: async () => h().open(),
     unitView: async () => h().view(),
+    unitLinkReady: async () => h().linkReady(),
+    unitThreadView: async (t, b, br) => h().threadView(t, b, br),
   };
 }
 const unitKv = (id: string) => hostOf(id).kv;
@@ -207,6 +216,7 @@ beforeEach(() => {
   history = new Map();
   beforeStart = undefined;
   afterClosed = undefined;
+  linkAsks = [];
   notes = [];
   ledgerDown = false;
   max = 1;
@@ -1049,6 +1059,61 @@ test("台の t3 が古いトークンを断ったら、発行し直して同じ�
     await alarm("b");
     expect(t3Calls("b")).toEqual(["t3_thread_list", "issueMcpToken", "t3_thread_list", "t3_project_list", "t3_thread_read b1"]);
     expect(history.get("b1")).toMatchObject({ container: "b" });
+  } finally {
+    restore();
+  }
+});
+
+// ---- No project の会話から始める repo の会話の台（#63）
+
+test("台は、台帳から知らされたときだけ、起こす会話を台帳に聞く。run の台の見回りには呼び出しを足さない", async () => {
+  try {
+    max = 2;
+    await bootUnit("a");
+    await alarm("a");
+    await alarm("a");
+    expect(linkAsks).toEqual([]);
+    await unitApi("a").unitLinkReady();
+    expect(unitKv("a").peek()).toBe(now);
+    await alarm("a");
+    expect(linkAsks).toEqual(["a"]);
+    await alarm("a");
+    expect(linkAsks).toEqual(["a"]);
+  } finally {
+    restore();
+  }
+});
+
+test("起きる前に知らされた台は、起動を終えたらすぐの alarm で聞く。1分待たない", async () => {
+  try {
+    max = 2;
+    expect(await fleet.start("a")).toEqual({ ok: true });
+    await unitApi("a").unitLinkReady();
+    await alarm("a");
+    expect(await phase("a")).toBe("running");
+    expect(linkAsks).toEqual([]);
+    expect(unitKv("a").peek()).toBe(now);
+    await alarm("a");
+    expect(linkAsks).toEqual(["a"]);
+  } finally {
+    restore();
+  }
+});
+
+test("main の Codex と Antigravity の有効の値は、人が開いた台にだけ渡す。run の台と、値の無い導入には渡さない", async () => {
+  try {
+    max = 4;
+    await bootUnit("a");
+    expect(fakes.get("a")!.providers).toBeUndefined();
+    ledgerKv.m.set("t3Providers", { codex: true, antigravity: false });
+    await bootUnit("b");
+    expect(fakes.get("b")!.providers).toEqual({ codex: true, antigravity: false });
+    expect(await fleet.start("c", true)).toEqual({ ok: true });
+    await alarm("c");
+    expect(fakes.get("c")!.providers).toBeUndefined();
+    ledgerKv.m.set("t3Providers", { codex: "yes" });
+    await bootUnit("d");
+    expect(fakes.get("d")!.providers).toBeUndefined();
   } finally {
     restore();
   }

@@ -7,6 +7,7 @@
 #   元の会話: No project の会話。1往復以上あり、ターンが動いていないこと
 #   対象の会話: 最初の文が [Project changed to octo/app](/yonabe/links/l_check) で始まる会話。手元なら `t3 thread start` で起こせる
 #   道は、t3 で開いたときの /<環境>/<会話>
+#   どちらの会話も、モデルの返事は要らない。鍵の無い導入で送り、失敗の表示が出た会話でも流せる
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"; . "$HERE/on-exit.sh"
 SRC="${1:?元の会話の道}"; DST="${2:?対象の会話の道}"; SHOTS="${3:-}"
@@ -21,9 +22,9 @@ until_js() { local i; for ((i = 0; i < ${2:-40}; i++)); do [ "$(js "!!($1)")" = 
 id_of() { python3 -c 'import sys,urllib.parse as u; print(u.unquote(sys.argv[1].rstrip("/").split("/")[-1]))' "$1"; }
 SID=$(id_of "$SRC"); DID=$(id_of "$DST")
 
-link() { # <state>。lost は、1時間前に起きた対象の会話が失われた形
-  jq -nc --arg s "$1" --arg sid "$SID" --arg sp "/threads$SRC" --arg did "$DID" --arg dp "/threads$DST" '
-    {id:"l_check",state:(if $s=="lost" then "failed" else $s end),repo:"octo/app",reason:null,source:{threadId:$sid,path:$sp},target:(if $s=="starting" or $s=="failed" then null else {threadId:$did,path:$dp} end),
+link() { # <state> [unit]。lost は、1時間前に起きた対象の会話が失われた形。unit を付けると、対象が台にある形
+  jq -nc --arg s "$1" --arg u "${2:-}" --arg sid "$SID" --arg sp "/threads$SRC" --arg did "$DID" --arg dp "/threads$DST" '
+    (if $u=="unit" then {unit:true} else {} end)+{id:"l_check",state:(if $s=="lost" then "failed" else $s end),repo:"octo/app",reason:null,source:{threadId:$sid,path:$sp},target:(if $s=="starting" or $s=="failed" then null else {threadId:$did,path:$dp} end),
      createdAt:(if $s=="lost" then (now-3600)*1000 else now*1000 end),readyAt:null,
      error:(if $s=="failed" then {code:"github_not_found",message:"理由 <b>x</b>"} elif $s=="lost" then {code:"link_target_lost",message:"失われた"} else null end)}'
 }
@@ -31,13 +32,23 @@ PREV='[{"role":"user","text":"続きをやろう <img src=x onerror=document.tit
 AFTER='{"turns":3,"branch":"yonabe/check","pr":{"number":12,"url":"https://github.com/octo/app/pull/12"},"changes":true}'
 answer() { ab network unroute "**/yonabe/api/links$1" >/dev/null || true; ab network route "**/yonabe/api/links$1" --body "$2" >/dev/null; }
 source_says() { answer "?thread=$(jq -rn --arg t "$SID" '$t|@uri')" "$(jq -nc --argjson l "$(link "$1")" '{link:$l,role:"source"}')"; }
-target_says() { answer "?thread=$(jq -rn --arg t "$DID" '$t|@uri')" "$(jq -nc --argjson l "$(link "$1")" --argjson p "$PREV" --argjson a "$AFTER" '{link:$l,role:"target",previous:$p,after:$a}')"; }
+target_says() { answer "?thread=$(jq -rn --arg t "$DID" '$t|@uri')" "$(jq -nc --argjson l "$(link "$1" "${2:-}")" --argjson p "$PREV" --argjson a "$AFTER" '{link:$l,role:"target",previous:$p,after:$a}')"; }
 visit() { # 手元の vite では、画面から画面へ開き直すと中継が 502 を返すことがある（差し込みが無くても起きる）ので、3回まで開き直す
   local i; for i in 1 2 3; do
     ab open "$URL$1" >/dev/null; until_js "document.querySelector('[data-timeline-row-id]')||document.body.innerText.startsWith('Yonabe: ')" 120 || true
     [ "$(js "!!document.querySelector('[data-timeline-row-id]')")" = true ] && { ab wait 1000 >/dev/null; return 0; }
   done; echo "NG   $1 の画面が出ない"; exit 1
 }
+REOPENED=0
+reached() { # <道> <条件>。読み込み直しで着くのを待つ。手元の vite が中継で失敗したら開き直す。書きかけの文の控えは2分残るので、開き直しても付く
+  until_js "$2" 80 && return 0
+  [ "$(js "document.body.innerText.startsWith('Yonabe: ')")" = true ] || return 0
+  echo "注意 読み込み直しの画面を中継が返せなかったので、開き直した"; REOPENED=1; visit "$1"; until_js "$2" 80 || true
+}
+BOX="document.querySelector('[data-testid=composer-editor]')"
+STAMP="window.__mark=1;sessionStorage.setItem('check-len',String(history.length))"
+RELOADED="window.__mark===undefined"
+SAME_HISTORY="history.length===+sessionStorage.getItem('check-len')"
 RAW="[...document.querySelectorAll('[data-user-message-bubble]')].some(b=>/Project changed to/.test(b.textContent)&&b.getBoundingClientRect().height>0)"
 AT="(p=>p.endsWith('/'+encodeURIComponent('$DID'))||p.endsWith('/$DID')?'target':p.endsWith('/$SID')?'source':p)(location.pathname)"
 BACK='[data-yonabe=back]'
@@ -47,6 +58,7 @@ on_exit 'ab network unroute >/dev/null || true; ab set media light >/dev/null ||
 
 ab network unroute >/dev/null || true
 ab set viewport 1280 800 >/dev/null
+[ -z "$SHOTS" ] || mkdir -p "$SHOTS"
 answer "" '{"hidden":[]}'; answer "/revert" "$(jq -nc --arg p "/threads$SRC" '{ok:true,path:$p}')"
 
 echo "== 対象の会話"
@@ -62,6 +74,7 @@ center; ab click "$BACK" >/dev/null; ab wait 300 >/dev/null
 see "確認が開き、「やめる」にフォーカスがある" "document.querySelector('.yonabe-dialog').open&&document.activeElement.dataset.yonabe==='cancel'"
 see "往復の数、ブランチ、PR が出る" "(t=>t.includes('3')&&t.includes('yonabe/check')&&t.includes('PR #12'))(document.querySelector('.yonabe-dialog').innerText)"
 see "コミットしていない変更も残るものに出る" "document.querySelector('[data-yonabe=kept]').childNodes.length" 6
+see "対象が main なら、戻すと開けなくなるという行は出さない" "document.querySelector('[data-yonabe=lost]').offsetHeight" 0
 ab press x >/dev/null; see "確認の間の文字は入力欄に入らない" "document.querySelector('[data-testid=composer-editor]').innerText.trim()" ""
 ab press Escape >/dev/null; ab wait 200 >/dev/null
 see "Esc で閉じ、「戻る」にフォーカスが戻る" "!document.querySelector('.yonabe-dialog')&&document.activeElement.dataset.yonabe==='back'"
@@ -71,8 +84,12 @@ see "残るものが無ければ、その行を出さない" "document.querySele
 AFTER=$FULL; target_says ready
 ab click '[data-yonabe=cancel]' >/dev/null; ab wait 200 >/dev/null
 see "やめると何も変わらない" "$AT==='target'&&!document.querySelector('.yonabe-dialog')&&document.querySelectorAll('[data-yonabe=changed]').length===1"
+target_says ready unit; ab click "$BACK" >/dev/null; ab wait 1000 >/dev/null
+see "対象が台にあれば、コミットしていない変更は残るものに入れない" "document.querySelector('[data-yonabe=kept]').childNodes.length" 4
+see "代わりに、戻すと画面から開けなくなると別の行に出す" "document.querySelector('[data-yonabe=lost]').offsetHeight>0"
+[ -z "$SHOTS" ] || ab screenshot "$SHOTS/dialog-unit-1280-light.png" >/dev/null
+ab press Escape >/dev/null; ab wait 200 >/dev/null; target_says ready
 if [ -n "$SHOTS" ]; then
-  mkdir -p "$SHOTS"
   for scheme in light dark; do for w in 1280 390; do
     ab set media "$scheme" >/dev/null; ab set viewport "$w" $([ "$w" = 390 ] && echo 844 || echo 800) >/dev/null; ab wait 800 >/dev/null; center
     js "document.activeElement.blur();1" >/dev/null; ab wait 300 >/dev/null
@@ -84,22 +101,34 @@ if [ -n "$SHOTS" ]; then
   done; done
   ab set media light >/dev/null; ab set viewport 1280 800 >/dev/null; ab wait 500 >/dev/null; center
 fi
-js "window.__posts=0;const f=window.fetch;window.fetch=(u,i)=>{if(String(u).includes('/links/revert'))window.__posts++;return f(u,i)};1" >/dev/null
+clear_box; js "document.execCommand('insertText',false,'戻る前の文');$STAMP;sessionStorage.setItem('check-posts','0');const f=window.fetch;window.fetch=(u,i)=>{if(String(u).includes('/links/revert'))sessionStorage.setItem('check-posts',String(+sessionStorage.getItem('check-posts')+1));return f(u,i)};1" >/dev/null
 ab click "$BACK" >/dev/null; ab wait 200 >/dev/null; js "const b=document.querySelector('[data-yonabe=confirm]');b.click();b.click();1" >/dev/null
-until_js "$AT==='source'" || true; ab wait 1000 >/dev/null
-see "戻すと元の会話が開き、地の文が消える" "$AT==='source'&&!document.querySelector('[data-yonabe=changed],.yonabe-dialog,.yonabe-cover')"
+reached "$SRC" "$AT==='source'&&$RELOADED&&$BOX?.innerText.trim()==='戻る前の文'"; ab wait 1000 >/dev/null
+see "戻すと元の会話を読み込み直し、地の文が消える" "$AT==='source'&&$RELOADED&&!document.querySelector('[data-yonabe=changed],.yonabe-dialog')"
+[ "$REOPENED" = 1 ] || see "読み込み直しは履歴を増やさない" "$SAME_HISTORY"
+see "対象の入力欄の書きかけの文が、元の会話の入力欄に付く" "$BOX.innerText.trim()" 戻る前の文
+see "使った控えは消える" "sessionStorage.getItem('yonabe-draft')" null
 see "戻した後は入力欄にフォーカスがある" "document.activeElement.dataset.testid" composer-editor
-see "続けて押しても、戻す要求は1回" "window.__posts" 1
+see "続けて押しても、戻す要求は1回" "sessionStorage.getItem('check-posts')" 1
+clear_box
+# 戻すときは対象の入力欄から文を消さないので、t3 が対象の下書きに残した文を消しておく
+visit "$DST"; clear_box; ab wait 1000 >/dev/null
 
 echo "== 元の会話"
 source_says starting; visit "$SRC"
 see "開いている途中の1行が出る" "!!document.querySelector('[data-yonabe=starting]')"
 [ -z "$SHOTS" ] || ab screenshot "$SHOTS/starting-1280-light.png" >/dev/null
-clear_box; js "document.execCommand('insertText',false,'書きかけ');window.__mark=1" >/dev/null
-source_says ready; until_js "$AT==='target'" 60 || true; ab wait 1500 >/dev/null
-see "始まったら、読み込み直さずに対象の会話へ移る" "$AT==='target'&&window.__mark===1&&!!document.querySelector('[data-yonabe=changed]')"
-see "書きかけの文を持ち越す" "document.querySelector('[data-testid=composer-editor]').innerText.trim()" 書きかけ
+clear_box; js "document.execCommand('insertText',false,'書きかけ');$STAMP" >/dev/null
+source_says ready; reached "$DST" "$AT==='target'&&$RELOADED&&$BOX?.innerText.trim()==='書きかけ'"; ab wait 1500 >/dev/null
+see "始まったら、ページを読み込み直して対象の会話へ移る" "$AT==='target'&&$RELOADED&&!!document.querySelector('[data-yonabe=changed]')"
+[ "$REOPENED" = 1 ] || see "読み込み直しは履歴を増やさない" "$SAME_HISTORY"
+see "書きかけの文を持ち越す" "$BOX.innerText.trim()" 書きかけ
+see "使った控えは消える" "sessionStorage.getItem('yonabe-draft')" null
+[ -z "$SHOTS" ] || ab screenshot "$SHOTS/carried-1280-light.png" >/dev/null
 clear_box
+source_says reverted; js "sessionStorage.setItem('yonabe-draft',JSON.stringify({to:'$SID',text:'古い控え',at:Date.now()-121000}));1" >/dev/null; visit "$SRC"
+see "元の会話の入力欄に、持ち越した文が残らず、2分より古い控えも入らない" "$BOX.innerText.trim()" ""
+see "使わなかった控えも消える" "sessionStorage.getItem('yonabe-draft')" null
 answer "" "$(jq -nc --arg s "$SID" '{hidden:[$s]}')"; visit "$DST"
 see "隠す会話は左の一覧に出ない" "(e=>!!e&&getComputedStyle(e).display==='none')(document.querySelector('li[data-thread-item\$=\":$SID\"]'))"
 source_says failed; visit "$SRC"

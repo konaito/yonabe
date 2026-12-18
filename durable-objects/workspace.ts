@@ -71,8 +71,10 @@ import {
   type Usage,
 } from "../lib/limits";
 import {
+  earlierIn,
   handover,
   hiddenThreads,
+  isLinkUnit,
   isScratchThread,
   joinSessions,
   KEEP_LINKS,
@@ -93,10 +95,13 @@ import {
   sourceView,
   TARGET_STOP_MS,
   threadPathOf,
+  UNIT_LAUNCH_LIMIT_MS,
   utterances,
   type ArchiveResult,
+  type LinkDone,
   type LinkState,
   type LinkView,
+  type LinkWork,
   type Start,
   type StoredLink,
 } from "../lib/links";
@@ -158,6 +163,9 @@ type Chosen = { owner: string | null };
 type LogEntry = { at: number; event: string; [k: string]: unknown };
 
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+/** 戻した台が止まり終えたら main を起こす控え。止める指示が届かず台が動き続けたときに、後で思わぬときに main を起こさないよう、時間で捨てる */
+type EntryAfter = { unit: string; at: number };
+const ENTRY_AFTER_MS = 30 * 60_000;
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
 /** 台の repo（#65）。台が無くなっても消さない。前の版はこのキーを読まない */
@@ -251,7 +259,7 @@ class WorkspaceObject extends DurableObject<Env> {
     max: containerLimit(this.env),
     unit: (id) => this.unit(id),
     note: (event, data) => this.note(event, data),
-    stopped: (id, reason) => this.failRunsAt(id, reason),
+    stopped: (id, reason) => this.unitStopped(id, reason),
     waitUntil: (p) => this.ctx.waitUntil(p),
   });
 
@@ -313,7 +321,7 @@ class WorkspaceObject extends DurableObject<Env> {
   async unitClosed(id: string, session: string, ranMs: number, reason: StopReason) {
     await this.ledgerOnly();
     await this.fleet.closed(id, session, ranMs, reason);
-    this.ctx.waitUntil(this.dispatchRuns());
+    this.ctx.waitUntil(this.startEntryAfter(id).then(() => this.dispatchRuns()));
   }
   async unitNote(id: string, event: string, data: Record<string, unknown> = {}) {
     await this.ledgerOnly();
@@ -343,6 +351,16 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.fleet.known(id, session);
     if (!isRunOp(op)) throw new Error(`not a run operation: ${op}`);
     return (this.runLedger(id)[op] as (...a: unknown[]) => Promise<unknown>)(...args);
+  }
+  async unitLinkWork(id: string, session: string): Promise<LinkWork | null> {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    return this.linkWork(id);
+  }
+  async unitLinkDone(id: string, session: string, link: string, done: LinkDone): Promise<void> {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    await this.linkDone(id, link, done);
   }
 
   // 台帳から台へ（UnitApi）。台の保存と台のコンテナだけを触り、台帳を呼ばない
@@ -377,6 +395,12 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   unitView() {
     return this.host.view();
+  }
+  unitLinkReady() {
+    return this.host.linkReady();
+  }
+  unitThreadView(threadId: string, base: string | null, branch: string) {
+    return this.host.threadView(threadId, base, branch);
   }
 
   // ---- 画面と中継から呼ぶ
@@ -435,10 +459,15 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     const [main, stored] = await Promise.all([this.life.access(), this.kv.get<Environments>("environments")]);
     const environments = stored ?? {};
-    return { main, environments, up: routingOn(environments) ? Object.keys(await this.fleet.units()) : [] };
+    if (!routingOn(environments)) return { main, environments, up: [] };
+    const starting = !main && (await this.session())?.phase === "starting";
+    return { main, environments, up: Object.keys(await this.fleet.units()), ...(starting ? { starting } : {}) };
   }
 
-  /** 人が画面から main 以外の台を開く。台を起こすのはここだけで、数え方は main と同じ。上限に当たれば起こさず理由を返す */
+  /**
+   * 人が main 以外の台を開く。止まった台の画面の「起こす」、履歴の「開く」、No project の会話から始める repo の会話（#63）が呼ぶ。
+   * 数え方は main と同じ。上限に当たれば起こさず理由を返す
+   */
   private async openUnit(id: string): Promise<Result> {
     const r = await this.fleet.start(id, false);
     if (r.ok) await this.unit(id).unitOpen();
@@ -763,8 +792,17 @@ class WorkspaceObject extends DurableObject<Env> {
     if (next.state !== "starting") await this.kv.put("linkActive", ((await this.kv.get<string[]>("linkActive")) ?? []).filter((x) => x !== id));
     return next;
   }
-  private async failLink(id: string, error: Text) {
-    if (await this.patchLink(id, { state: "failed", step: "done", error }, "starting")) await this.note("link-failed", { link: id, error: typeof error === "string" ? error : error.code });
+  /** 台に置くつなぎは、台も止める。台が止まったことでやめるとき（stop が false）は止めない */
+  private async failLink(id: string, error: Text, stop = true) {
+    const l = await this.patchLink(id, { state: "failed", step: "done", error }, "starting");
+    if (!l) return;
+    await this.note("link-failed", { link: id, error: typeof error === "string" ? error : error.code });
+    if (stop && l.container && l.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(l.container, "user"));
+  }
+  /** 台の起動が1つ終わった。run を失敗にし、その台で始めている途中のつなぎをやめる */
+  private async unitStopped(id: string, reason: StopReason) {
+    await this.failRunsAt(id, reason);
+    for (const l of await this.activeLinks()) if (l.container === id) await this.failLink(l.id, msg("link_stopped"), false);
   }
 
   /** t3 の MCP を読む。トークンが断られたら、作り直して1回だけやり直す */
@@ -797,7 +835,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const path = threadPathOf(head);
     if (!path || !isScratchThread(head, scratchProjects(projects.projects ?? []))) return void (await this.note("link-refused", { repo: s.repo, thread: s.thread, error: "not a conversation without a project" }));
     if ((await this.activeLinks()).some((l) => l.source.threadId === s.thread)) return;
-    const l = newLink(s, { threadId: s.thread, path }, Date.now());
+    const l = newLink(s, { threadId: s.thread, path }, Date.now(), containerLimit(this.env) >= 2);
     const ids = [l.id, ...((await this.kv.get<string[]>("linkIds")) ?? [])];
     const by = (await this.kv.get<string[]>(`linkBy:${s.thread}`)) ?? [];
     await this.kv.put({
@@ -807,9 +845,27 @@ class WorkspaceObject extends DurableObject<Env> {
       linkActive: [...((await this.kv.get<string[]>("linkActive")) ?? []), l.id],
     });
     for (const id of ids.slice(KEEP_LINKS)) await this.forgetLink(id);
-    await this.note("link-starting", { link: l.id, repo: l.repo });
+    await this.note("link-starting", { link: l.id, repo: l.repo, ...(l.container ? { container: l.container } : {}) });
     await this.patch({ apiOnly: false });
+    if (l.container) {
+      await this.bindUnitRepo(l.container, l.repo);
+      await this.openLinkUnit(l.id, l.container);
+    }
     await this.kv.setAlarm(Date.now());
+  }
+  /** 頼みを拾った時点で台を起こし始める。元の会話のターンが終わるのを待つ間に、台の起動を進めておく。枠が無くても main には回さない */
+  private async openLinkUnit(id: string, unit: string) {
+    const r = await this.openUnit(unit);
+    if (r.ok) return;
+    const full = typeof r.error !== "string" && r.error.code === "container_limit";
+    await this.failLink(id, full ? await this.slotsText() : r.error, false);
+  }
+  private async slotsText(): Promise<Text> {
+    const ids = Object.keys(await this.fleet.units());
+    const chats = ids.filter(isLinkUnit).length;
+    const phase = (await this.session())?.phase;
+    const main = phase && phase !== "stopped" ? 1 : 0;
+    return msg("link_container_limit", { max: containerLimit(this.env), running: main + ids.length, runs: ids.length - chats, chats });
   }
   private async forgetLink(id: string) {
     const l = await this.getLink(id);
@@ -851,7 +907,7 @@ class WorkspaceObject extends DurableObject<Env> {
         await this.note("link-step-failed", { link: l.id, error: message(e) });
         const cur = await this.getLink(l.id);
         if (cur?.step === "open" || (cur?.step === "wait" && overdue(cur, Date.now()))) await this.failLink(l.id, textOf(e));
-        else if (cur?.step === "launch") {
+        else if (cur?.step === "launch" && !cur.container) {
           // t3 がはっきり断ったものは、やり直しても同じなので止める（startRun と同じ）
           const f = startFailure(message(e), Date.now());
           if (!f.retry || cur.launches >= MAX_TRIES) await this.failLink(l.id, f.error.message);
@@ -874,10 +930,11 @@ class WorkspaceObject extends DurableObject<Env> {
       const info = await fetchRepoInfo(await this.unseal(t), l.repo);
       took.openMs = Date.now();
       took.infoMs = took.openMs - took.infoMs;
-      const opened = await container.openRepo(info.name);
-      took.openMs = Date.now() - took.openMs;
+      // 台に置くときは、台が自分の alarm で clone する
+      const opened = l.container ? null : await container.openRepo(info.name);
+      took.openMs = l.container ? 0 : Date.now() - took.openMs;
       this.took.set(id, took);
-      l = await this.patchLink(id, { repo: info.name, base: info.defaultBranch, repoPath: opened.path, step: "wait" }, "starting");
+      l = await this.patchLink(id, { repo: info.name, base: info.defaultBranch, repoPath: opened?.path ?? null, step: "wait" }, "starting");
     }
     if (l?.step === "wait") {
       const t0 = Date.now();
@@ -888,6 +945,7 @@ class WorkspaceObject extends DurableObject<Env> {
     }
     if (l?.step !== "launch") return;
     if (l.launches >= MAX_TRIES) return this.failLink(id, msg("link_start_interrupted"));
+    if (l.container) return this.callUnit(l, l.container);
     const launch = this.launchLink(l);
     this.launching.set(id, launch);
     try {
@@ -956,6 +1014,85 @@ class WorkspaceObject extends DurableObject<Env> {
     return null;
   }
 
+  /**
+   * 台に、会話を起こす仕事があると知らせる。1分ごとの見回りのたびに知らせ直すので、届かなかった知らせは次で埋まる。
+   * 台が起きないまま時間が過ぎたらやめる。台の起動が失敗したときは、台が止まった知らせ（unitStopped）が先にやめている
+   */
+  private async callUnit(l: StoredLink, unit: string) {
+    if (!(unit in (await this.fleet.units()))) return this.failLink(l.id, msg("link_stopped"), false);
+    if (Date.now() - l.createdAt > UNIT_LAUNCH_LIMIT_MS) return this.failLink(l.id, msg("link_unit_slow"));
+    await this.unit(unit).unitLinkReady();
+  }
+
+  /**
+   * 台が自分の alarm で聞く。元の会話のターンがまた動いていれば待つ段に戻し、終わっていれば main の t3 から前のやり取りを読んで、
+   * 台で起こす仕事を返す。台からは main の t3 を読めないので、読むのはここで、渡す文に入れる
+   */
+  private async linkWork(unit: string): Promise<LinkWork | null> {
+    const l = (await this.activeLinks()).find((x) => x.container === unit && x.step === "launch");
+    if (!l?.base) return null;
+    if (l.launches >= MAX_TRIES) {
+      await this.failLink(l.id, msg("link_start_interrupted"));
+      return null;
+    }
+    const next = await this.patchLink(l.id, { launches: l.launches + 1 }, "starting");
+    if (!next) return null;
+    let read: Awaited<ReturnType<typeof container.readMessages>>;
+    try {
+      if ((await this.session())?.phase !== "running" || !(await container.running())) throw new AppError(msg("not_running"));
+      const v = sourceVerdict(await this.withMcp((t) => container.readHead(t, l.source.threadId)));
+      if (v === "running") {
+        await this.patchLink(l.id, { step: "wait", launches: l.launches }, "starting");
+        return null;
+      }
+      if (v === "stopped") {
+        await this.failLink(l.id, msg("link_source_stopped"));
+        return null;
+      }
+      read = await this.withMcp((t) => container.readMessages(t, l.source.threadId));
+    } catch (e) {
+      await this.note("link-source-unreadable", { link: l.id, error: message(e) });
+      if (next.launches >= MAX_TRIES || !(await container.running().catch(() => false))) await this.failLink(l.id, msg("link_source_unreadable"));
+      return null;
+    }
+    const upTo = lastPosition(read.items);
+    const ready = await this.patchLink(l.id, { upTo }, "starting");
+    if (!ready) return null;
+    const past = pastSessions(await this.sessionList(), l.repo, [l.source.threadId], true);
+    return {
+      link: l.id,
+      repo: l.repo,
+      base: l.base,
+      branch: l.branch,
+      title: read.thread.title?.trim() || l.repo,
+      model: modelFor(modelOf(read.thread), await this.kv.get<string>("defaultModel")),
+      message: handover(ready, utterances(read.items, upTo), past, null),
+      retry: l.launches > 0,
+    };
+  }
+  private async linkDone(unit: string, id: string, done: LinkDone) {
+    const l = await this.getLink(id);
+    if (!l || l.container !== unit) return;
+    if ("error" in done) {
+      await this.note("link-step-failed", { link: id, container: unit, error: done.error });
+      const f = startFailure(done.error, Date.now());
+      if (!f.retry || l.launches >= MAX_TRIES) await this.failLink(id, f.error.message);
+      return;
+    }
+    const env = Object.entries((await this.kv.get<Environments>("environments")) ?? {}).find(([, c]) => c === unit)?.[0];
+    const path = done.path ?? (env ? l.source.path.replace(/[^/]+\/[^/]+$/, `${env}/${encodeURIComponent(done.threadId)}`) : null);
+    if (!path) {
+      await this.failLink(id, msg("environment_not_found"));
+      return;
+    }
+    await this.kv.put(`linkBy:${done.threadId}`, [id]);
+    const ready = await this.patchLink(id, { target: { threadId: done.threadId, path }, state: "ready", step: "done", readyAt: Date.now() }, "starting");
+    if (!ready) return;
+    await this.note("link-ready", { link: id, repo: l.repo, container: unit, ...this.took.get(id), ms: Date.now() - l.createdAt });
+    this.took.delete(id);
+    this.ctx.waitUntil(this.writeLinks());
+  }
+
   /** GET /yonabe/api/links?thread= の中身 */
   async linkOf(thread: string): Promise<LinkView<StoredLink>> {
     await this.pollStarts();
@@ -965,8 +1102,10 @@ class WorkspaceObject extends DurableObject<Env> {
     if (link.source.threadId === thread) {
       const target = link.target?.threadId;
       const [source, sess, session] = await Promise.all([this.kv.get<HistoryEntry>(`sess:${thread}`), target ? this.kv.get<HistoryEntry>(`sess:${target}`) : undefined, this.session()]);
-      return sourceView(link, source, sess, session?.startedAt ?? 0);
+      const startedAt = !link.container ? (session?.startedAt ?? 0) : link.state === "ready" ? ((await this.fleet.units())[link.container]?.startedAt ?? Infinity) : 0;
+      return sourceView(link, source, sess, startedAt);
     }
+    if (link.container) return this.unitTargetView(link, link.container, thread);
     if ((await this.session())?.phase !== "running" || !(await container.running())) return { link, role: "target", after: null };
     try {
       const [from, head, sess] = await Promise.all([
@@ -980,6 +1119,20 @@ class WorkspaceObject extends DurableObject<Env> {
       const left = !head.worktreePath ? { kept: false, changes: false } : link.base ? await container.worktreeLeft(head.worktreePath, branch, link.base).catch(() => unknown) : unknown;
       const pr = sess?.pr ? { number: sess.pr.number, url: sess.pr.url } : null;
       return { link, role: "target", previous: utterances(from.items, link.upTo), after: { turns: head.runCount ?? 0, branch: left.kept || pr ? branch : null, pr, changes: left.changes } };
+    } catch (e) {
+      console.error(`links: ${message(e)}`);
+      return { link, role: "target", after: null };
+    }
+  }
+  /** 台にある対象の会話の画面。前のやり取りは、台に渡した最初の文から出す。main が止まっていても出せる */
+  private async unitTargetView(link: StoredLink, unit: string, thread: string): Promise<LinkView<StoredLink>> {
+    if (!(unit in (await this.fleet.units()))) return { link, role: "target", after: null };
+    try {
+      const [v, sess] = await Promise.all([this.unit(unit).unitThreadView(thread, link.base, link.branch), this.kv.get<HistoryEntry>(`sess:${thread}`)]);
+      if (!v) return { link, role: "target", after: null };
+      const left = v.left ?? { kept: true, changes: false };
+      const pr = sess?.pr ? { number: sess.pr.number, url: sess.pr.url } : null;
+      return { link, role: "target", previous: v.first ? earlierIn(v.first) : [], after: { turns: v.turns, branch: left.kept || pr ? v.branch : null, pr, changes: left.changes } };
     } catch (e) {
       console.error(`links: ${message(e)}`);
       return { link, role: "target", after: null };
@@ -1026,12 +1179,40 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.patchLink(id, { state: "reverted", step: "done" });
       await this.note("link-reverted", { link: id, repo: l.repo });
     }
-    const running = this.retiring.get(id) ?? this.retireTarget(id).finally(() => this.retiring.delete(id));
+    const running = this.retiring.get(id) ?? (l.container ? this.retireUnit(l, l.container) : this.retireTarget(id)).finally(() => this.retiring.delete(id));
     this.retiring.set(id, running);
     await running;
     return { ok: true, path: l.source.path };
   }
   private retiring = new Map<string, Promise<void>>();
+  /**
+   * 台に置いた対象の会話は、台ごと保存して止める。アーカイブしないので、履歴から開けば続きができる。
+   * 戻る先の main が止まっていれば起こす。枠が無ければ、台が止まり終えたとき（unitClosed）に起こす
+   */
+  private async retireUnit(l: StoredLink, unit: string) {
+    const up = unit in (await this.fleet.units());
+    const s = await this.session();
+    const mainDown = !s || s.phase === "stopped";
+    if (mainDown && up) await this.kv.put("entryAfter", { unit, at: Date.now() } satisfies EntryAfter);
+    if (up) await this.fleet.stop(unit, "user");
+    if (!mainDown) return;
+    const r = await this.start(false);
+    if (r.ok) {
+      await this.kv.delete("entryAfter");
+      return;
+    }
+    if (up && typeof r.error !== "string" && r.error.code === "container_limit") return;
+    await this.kv.delete("entryAfter");
+    await this.note("entry-start-failed", { link: l.id, error: typeof r.error === "string" ? r.error : r.error.code });
+  }
+  private async startEntryAfter(unit: string) {
+    const after = await this.kv.get<EntryAfter>("entryAfter");
+    if (after?.unit !== unit) return;
+    await this.kv.delete("entryAfter");
+    if (Date.now() - after.at > ENTRY_AFTER_MS) return;
+    const r = await this.start(false);
+    if (!r.ok) await this.note("entry-start-failed", { container: unit, error: typeof r.error === "string" ? r.error : r.error.code });
+  }
   private async retireTarget(id: string) {
     await Promise.race([this.launching.get(id)?.catch(() => {}), sleep(this.launching.has(id) ? 60_000 : 0)]);
     const l = await this.getLink(id);

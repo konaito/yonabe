@@ -12,8 +12,8 @@ import { missingPage, unitPage } from "./unit-page";
 const MAIN: typeof MAIN_CONTAINER = "main";
 
 type Sandbox = { running(): Promise<boolean>; fetch(port: number, req: Request): Promise<Response> };
-/** 台帳が中継に渡すもの。main が止まっていても、台へ送るための値は返す */
-export type RelayInfo = { main: { bearer: string } | null; environments: Environments; up: string[] };
+/** 台帳が中継に渡すもの。main が止まっていても、台へ送るための値は返す。starting は main のコンテナを起こしている途中 */
+export type RelayInfo = { main: { bearer: string } | null; environments: Environments; up: string[]; starting?: boolean };
 export type RelayDeps = {
   lang: Lang;
   ledger: { relayInfo(): Promise<RelayInfo>; suspect(): Promise<void> };
@@ -25,8 +25,8 @@ export type RelayDeps = {
 export const routingOn = (envs: Environments) => Object.values(envs).some((id) => id !== MAIN);
 const envOf = (envs: Environments, id: string) => Object.keys(envs).find((env) => envs[env] === id) ?? null;
 
-/** pin は、t3 の画面に足すスクリプトとCookieが指す environmentId。null なら足さない */
-export type Plan = { to: "main"; pin: string | null } | { to: "unit"; id: string; env: string } | { to: "missing" };
+/** pin は、t3 の画面に足すスクリプトとCookieが指す environmentId。null なら足さない。named は、道か目印が main の environmentId を名指ししたとき */
+export type Plan = { to: "main"; pin: string | null; named?: true } | { to: "unit"; id: string; env: string } | { to: "missing" };
 export function plan(req: Request, envs: Environments): Plan {
   if (!routingOn(envs)) return { to: "main", pin: null };
   const main = envOf(envs, MAIN);
@@ -35,13 +35,16 @@ export function plan(req: Request, envs: Environments): Plan {
   // main の environmentId を読めなかった起動（#2、#44）では、名指しの id が main のものかを見分けられない
   if (r.to === "missing") return main ? { to: "missing" } : { to: "main", pin: null };
   const id = envs[r.env];
-  return id === MAIN ? { to: "main", pin: r.env } : { to: "unit", id, env: r.env };
+  if (id !== MAIN) return { to: "unit", id, env: r.env };
+  return r.by === "referer" || r.by === "cookie" ? { to: "main", pin: r.env } : { to: "main", pin: r.env, named: true };
 }
 
 const wantsPage = (req: Request) => req.method === "GET" && !isWebSocket(req) && (req.headers.get("accept") ?? "").includes("text/html");
 const text = (body: string, status: number) => new Response(body, { status, headers: { "content-type": "text/plain; charset=UTF-8" } });
 
-function mainDown(req: Request, lang: Lang) {
+/** 会話を名指しした画面は、台と同じ待つ画面にする。台の会話から戻る先は main の会話で、/yonabe へ移すと会話を見失う（#63） */
+function mainDown(req: Request, p: Extract<Plan, { to: "main" }>, starting: boolean, lang: Lang) {
+  if (p.named && p.pin) return unitDown(req, p.pin, starting ? "starting" : "stopped", lang);
   if (wantsPage(req)) return new Response(null, { status: 302, headers: { location: "/yonabe" } });
   return text(render(msg("stopped"), lang), 503);
 }
@@ -68,12 +71,12 @@ export async function relay(req: Request, d: RelayDeps): Promise<Response> {
   const p = plan(req, info.environments);
   if (p.to === "missing") return missing(req, d.lang);
   if (p.to === "main") {
-    if (!info.main) return mainDown(req, d.lang);
+    if (!info.main) return mainDown(req, p, info.starting === true, d.lang);
     const sandbox = await d.sandbox(MAIN);
     // sandbox.fetch は止まったコンテナを起こしてしまうので、先に確かめる
     if (!(await sandbox.running())) {
       await d.ledger.suspect();
-      return mainDown(req, d.lang);
+      return mainDown(req, p, true, d.lang);
     }
     return forward(req, sandbox, info.main.bearer, p.pin, d.lang, () => d.ledger.suspect());
   }

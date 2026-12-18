@@ -68,6 +68,7 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh env` / `env-set <owner/repo> <名前>` / `env-enter …` / `env-delete …` | repo の環境変数の一覧、保存（値は標準入力）、足りない行から保存、削除（`features/repo-env.md`） |
 | `scripts/cloud.sh history [語]` / `open-session <threadId>` | 履歴の一覧の JSON。一覧の行を押して t3 のそのスレッドに移る（`features/history.md`） |
 | `scripts/chat-check.sh <元の会話の道> <対象の会話の道> [画像の置き場]` | t3 の画面に足したスクリプトを確かめる（`features/joined-chat.md`） |
+| `scripts/cloud.sh switch '<文>' [待つ秒]` | No project の下書きから送り、対象の会話の画面が出るまでの秒数を出す（`features/joined-chat.md` の「移るまでの時間を測る」） |
 | `scripts/cloud.sh status \| scripts/logs-check.sh [時間]` | 本番だけ。status の記録が Workers Logs にも出ているかを突き合わせる。行は遅れて届く（`features/logs.md`） |
 | `scripts/measure-prod.sh starts 5` など | 速さの計測。1試行1行の JSON |
 

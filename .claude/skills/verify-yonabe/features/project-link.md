@@ -30,6 +30,17 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 戻した後に見るもの。つなぎの `state` が `reverted`、`GET /yonabe/api/links` の `hidden` から元の会話が消える、`GET /yonabe/api/history` に元の会話だけが出る。止めたことは、コンテナの中に `T3CODE_THREAD_ID` がその id の claude が無いことで見る
 - 保存の前に落ちたとき。元の会話を一度止めて起こし直し、退避に入れてから頼む。`ready` になったら、対象のターンが終わる前に自分のコンテナを `docker kill` し、`phase` が `stopped` になってから起こす。起動の直後に、`hidden` に元の会話が無く、`.link.error.code` が `link_target_lost` で、元の会話の道を開いても下書きへ飛ばされない。`/yonabe` の記録に `link-target-lost` が出る
 
+## 台数2以上（#63）
+`limits.containers` を2にした手元（`yonabe.config.json` の `limits.containers`）で、上の「本物のターン」を流す。
+
+- 頼んだ直後に、台帳の記録に `link-starting` が `container: "chat-…"` 付きで出て、`scripts/cloud.sh status | jq .runContainers` が1になる
+- `ready` になった `target.path` は、その台の environmentId を含む。対象の画面の「前のやり取り」は、`main` を止めた後も出る
+- 戻すと、台が保存して止まり、`runContainers` が0に戻る。`main` を止めてから戻すと、`main` の会話の道に止まった台の画面（`data-unit-phase`）が出て、`main` が起きると読み込み直す
+- 台が1台動いていて枠が無いときに頼むと、`.link.error.code` が `link_container_limit` になり、元の会話に上限、内訳、空け方の文が出る。`main` で clone しないことは `test/isolated/link-units-flow.ts` で見る
+- `main` の t3 で Codex を有効にしてから止め（保存で台帳に写る）、次に始めた台の t3 の `~/.t3/userdata/settings.json` で `providerInstances.codex.enabled` が `true` になり、台の Settings の Providers でも有効になっている。run の台では有効にならない
+- 台帳の `unitRepo:chat-…` がつなぎの repo になり、private の試験用の repo でも台で clone できる。範囲の外の書き込みは secret-isolation.md のとおり 403 になる
+- 台の t3 で No project の会話を作って頼んでも、つなぎはできない（docs/08 の限界）。`/#no-project` を直に開くと Cookie の台へ行くので、`/yonabe` の「開く」（Cookie を消す）から入る
+
 ## Gotchas
 - 一度 repo を開くと、t3 の新しい会話の既定がその repo になる。「or start without a project」を押してから送る
 - origin のヘッダが無い POST は 403

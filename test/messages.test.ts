@@ -30,7 +30,7 @@ test("言語は Accept-Language で一番に望まれているもの。日本語
 });
 
 // 呼ぶ側が読む名前。消す、改名するとここで落ちる。足したときは、この一覧にも足す
-const CODES = `environment_not_found session_other_container link_not_found link_source_running link_source_stopped link_start_interrupted link_stopped link_target_lost link_target_running t3_archive_failed env_name_invalid env_name_reserved env_repo_too_large env_repo_too_many env_repos_too_many env_value_invalid env_value_too_long run_needs_env about_repo api_token_allow_empty api_token_allow_entry api_token_allow_invalid api_token_allow_too_many api_token_default_outside api_token_limit api_token_no_text api_token_out_of_scope api_token_text_flag_invalid api_token_malformed api_token_missing api_token_name_invalid api_token_not_found api_token_rejected
+const CODES = `environment_not_found session_other_container link_not_found link_source_running link_source_stopped link_start_interrupted link_stopped link_target_lost link_target_running link_container_limit link_source_unreadable link_unit_slow t3_settings_unreadable t3_archive_failed env_name_invalid env_name_reserved env_repo_too_large env_repo_too_many env_repos_too_many env_value_invalid env_value_too_long run_needs_env about_repo api_token_allow_empty api_token_allow_entry api_token_allow_invalid api_token_allow_too_many api_token_default_outside api_token_limit api_token_no_text api_token_out_of_scope api_token_text_flag_invalid api_token_malformed api_token_missing api_token_name_invalid api_token_not_found api_token_rejected
 api_token_repo_invalid backup_other_container backup_missing backup_restore_failed backup_size_mismatch backup_unreadable backups_broken boot_failed
 boot_interrupted ciphertext_short claude_auth claude_auth_invalid claude_error claude_key_rejected claude_key_unchecked claude_limit
 claude_limit_hold claude_limit_previous claude_unreachable container_lost container_stopping container_unreachable destroy_failed disabled
@@ -132,4 +132,16 @@ test("表の外に日本語の文が残っていない（コメントは除く�
     for (const l of code.split("\n")) if (JA.test(l)) left.push(`${f}: ${l.trim().slice(0, 120)}`);
   }
   expect(left).toEqual([]);
+});
+
+test("枠が無くて会話の台を起こせないときの文は、画面に実際にある止め方だけを案内する（#63）", () => {
+  const args = { max: 2, running: 2, runs: 0, chats: 1 };
+  const en = render(msg("link_container_limit", args), "en");
+  const ja = render(msg("link_container_limit", args), "ja");
+  for (const [t, stop] of [[en, "Save and stop"], [ja, "保存して止める"]] as const) {
+    expect(t).toContain(stop);
+    expect(t).toContain("limits.containers");
+  }
+  expect(en).not.toContain("Stop one on the Yonabe page");
+  expect(ja).not.toContain("Yonabe の画面でどれかを止める");
 });
