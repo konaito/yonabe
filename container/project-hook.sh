@@ -1,12 +1,14 @@
 #!/bin/sh
 # managed settings の hook（/opt/agent-cloud/project-hook.sh）。No project の会話にだけ、対象の repo の選び方を伝える。
 #   project-hook.sh          SessionStart。選び方と、最近使った repo
-#   project-hook.sh prompt   UserPromptSubmit。本人が repo から戻した後だけ、戻したことを1回の発言ごとに伝える
+#   project-hook.sh prompt   UserPromptSubmit。発言を projects.mjs said に残す。本人が repo から戻した後だけ、戻したことを1回の発言ごとに伝える
 # No project の会話は cwd が ~/.t3/scratch/ の下にある。API の run と、プロジェクトのある会話では何も出さない。
 # main 以外の台では頼みを拾わないので、選び方の代わりに、入口（/yonabe の Open）から頼むよう案内する（#71）
 # 標準出力は Claude の文脈に入る。画面では1本の会話に見せるので、Claude の返事にセッションや引き継ぎの話が出ないように書く。
 # どんな失敗でもセッションを止めないよう、終了コード0で終える
 export LC_ALL=C
+INPUT=""
+[ "${1:-}" = prompt ] && [ ! -t 0 ] && INPUT=$(head -c 262144 2>/dev/null)
 [ -t 0 ] || cat >/dev/null 2>&1
 case "$(pwd -P)" in /home/node/.t3/scratch/?*) ;; *) exit 0 ;; esac
 [ -r /opt/agent-cloud/agent-context.sh ] || exit 0
@@ -19,15 +21,15 @@ if ! at_entrance; then
   exit 0
 fi
 if [ "${1:-}" = prompt ]; then
-  YONABE_THREAD="$AGENT_THREAD" timeout 5 node /opt/agent-cloud/projects.mjs back 2>/dev/null
+  printf '%s' "$INPUT" | YONABE_THREAD="$AGENT_THREAD" timeout 5 node /opt/agent-cloud/projects.mjs said 2>/dev/null
   exit 0
 fi
 cat <<'TEXT'
 Yonabe: no project is chosen for this conversation yet. Your job here is to find out which of the user's repositories a message is about. Everything else the user asks for about a repository (questions about its code, README, issues, pull requests or state included) is done right after you choose it, by Yonabe, so do not start on it, even when you could answer with gh.
 
 When a message is about one of the user's projects:
-1. Look in the recently used repositories at the end of this text. If the one the user means is there, go to step 2 without searching. Otherwise `yonabe-project find WORD...` searches every repository the user can read (names, descriptions, titles of past work). Use the names, features and domains in the message, and try other spellings and English words.
-2. If one repository clearly fits, do not ask. Run `yonabe-project start OWNER/REPO --reason CLUE`. CLUE is one short sentence, in the language of the user's message, that says what told you it is this repository: the name matches, the title of past work matches, the description matches. It is not a summary of the request.
+1. If the message names a repository that is in the recently used repositories at the end of this text, go to step 2 without searching. Otherwise search every repository the user can read with `yonabe-project find WORD...` (names, descriptions, titles of past work), even when one in that list seems to fit: one outside the list may fit better. Use the names, features and domains in the message, and try other spellings and English words. start does not take a repository the message does not name until a search has run.
+2. If one repository clearly fits, do not ask. Its name, description or past work must match what the user asked for; a match on only part of its name is not enough. Run `yonabe-project start OWNER/REPO --reason CLUE`. CLUE is one short sentence, in the language of the user's message, that says what told you it is this repository: the name matches, the title of past work matches, the description matches. It is not a summary of the request.
 3. Then write your reply and end your turn. The reply is two short sentences in the user's language and nothing else: which repository you take this to be, and the same clue. For example: "I take this to be octo/app. The name matches."
 4. If several fit equally well, look at their READMEs with `gh repo view OWNER/REPO` to tell them apart. If that does not settle it, show up to 5 with a few words each and ask which one.
 5. If none fits, say so. Create a repository only when the user asks for a new one in their own words.

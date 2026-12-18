@@ -7,6 +7,7 @@
 - 変更の前に書いたことを、対象の会話の Claude が答えられる
 - 戻すと、対象の会話が止まってアーカイブされ、元の会話がそのまま残る。ターンの途中でも、2回続けて呼んでも同じ
 - repo に関係ない質問、プロジェクトのある会話、API の run では始めない
+- 名指しでない依頼では、find を流してから選ぶ。名前の一部だけで当たった repo は、start が README を見せて1回断る（docs/08 の「名指しでない repo を確かめずに選ばない」、#81）。記録は `/tmp/agent-cloud/project-turn/` にある
 
 ## How to get to it (user POV)
 t3 の画面の新しい会話で No project を選び、「<repo の名前> の README を1行で教えて」と送る。
@@ -49,6 +50,8 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 一度 repo を開くと、t3 の新しい会話の既定がその repo になる。「or start without a project」を押してから送る
 - `/yonabe` の「開く」で下書きに着いても、パンくずの `nav ol .lucide-message-square-dashed` が出るまで送らない。入力欄はこの印より先に出ることがある。印の前に文を入れて送ると、前に開いた repo の会話になったことがある（#9 で1回）。docs/08 のとおり、書きかけの文があると画面のスクリプトは No project に選び直さない
 - 候補の選び方を本物のターンで見るときは、Claude が非公開の repo を選んで clone することがある（#9 で5回。うち2回は頼んだものと違う repo だった）。選ばれたら `starting` のうちに `POST /yonabe/api/links/revert` で戻す。依頼は読むだけにし、試験用の repo の外で書き込みが起きる依頼は送らない
+- `starting` のうちに戻しても、clone は済んでいることがある。#81 では、戻した repo が次の `find` で `already in the container` と出た。clone した repo は、手元の退避にも残る
+- つなぎは、元の会話のターンが終わった後に見えることがある（#81 で1回）。ターンの終わりで見張るのをやめると、`starting` のまま残る。終わった後も十数秒は `links?thread=` を読み、見えたら戻す
 - origin のヘッダが無い POST は 403
 - 対象の会話の id は `mcp:…` で、画面の道では `mcp%3A…` になる
 - `container/` の hook と `managed-settings.json` を変えたら、イメージから組み直す。`docker cp` で入れ替えるときは、root の持ち物にする
