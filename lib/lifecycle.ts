@@ -373,7 +373,7 @@ export class Lifecycle {
     try {
       const t = await this.container.turns(true);
       turnActive = t.active > 0;
-      latest = t.latestTurnAt;
+      if (s.apiOnly !== true) latest = t.latestTurnAt;
       codexAuthAt = t.codexAuthAt;
       await this.ledger.ingestEnvReports(t.envNeed).catch((e) => this.note("env-ingest-failed", { error: message(e) }));
       // 画面のスクリプトが動いていないときは、ここで拾って次の alarm で始める
@@ -450,7 +450,7 @@ export class Lifecycle {
     if (s.reason !== "boot-failed" && (await this.container.running())) {
       // 止めると決めてから送られたターンがあれば、止めるのをやめる。確かめている間に人が止めたら、やめない
       const t = s.reason === "idle" ? await this.container.turns().catch(() => null) : null;
-      const lastTurnAt = t ? turnSeenAt({ prev: s.lastTurnAt, now: Date.now(), active: t.active > 0, latest: t.latestTurnAt }) : s.lastTurnAt;
+      const lastTurnAt = t ? turnSeenAt({ prev: s.lastTurnAt, now: Date.now(), active: t.active > 0, latest: s.apiOnly === true ? undefined : t.latestTurnAt }) : s.lastTurnAt;
       if (t && lastTurnAt > s.lastTurnAt && (await this.session())?.reason === "idle") {
         await this.patch({ phase: "running", reason: undefined, turnActive: t.active > 0, lastTurnAt });
         await this.kv.setAlarm(Date.now() + TICK_MS);

@@ -413,3 +413,18 @@ test("run だけの台は、今までどおり run を最後に見た見回り�
     Date.now = realNow;
   }
 });
+
+test("run だけの台は、見回りの間に run を中止しても、run を最後に見た見回りから3分で止める（#72）", async () => {
+  try {
+    await life.start(true);
+    await alarm();
+    holding = true;
+    await alarm();
+    const lastHeld = now;
+    holding = false;
+    latest = now + 20_000;
+    expect((await untilStopping()) - lastHeld).toBe(3 * MIN);
+  } finally {
+    Date.now = realNow;
+  }
+});
