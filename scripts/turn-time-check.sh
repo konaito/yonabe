@@ -13,7 +13,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 PORT=$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)')
 bun scripts/fake-model.ts "$PORT" 1 >"$W/model.log" 2>&1 &
-MODEL_PID=$!
+MODEL_PID=$!; disown
 for _ in $(seq 40); do grep -qs ready "$W/model.log" && break; sleep 0.25; done
 grep -qs ready "$W/model.log" || fail "偽のモデルが起きない"
 
