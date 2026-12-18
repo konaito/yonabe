@@ -21,7 +21,7 @@ const basic = (pass: string) => `Basic ${btoa(`x-access-token:${pass}`)}`;
 const tokenAuth = (owner: string | null = null) => `token ${githubPlaceholder(owner)}`;
 
 type Nodes = (token: string, ids: string[]) => Promise<(string | null)[]>;
-const owners: Record<string, string> = { R_app: "octo/app", R_other: "octo/other", PR_app: "Octo/App", PR_other: "someone/lib", L_app: "octo/app", L_other: "octo/other" };
+const owners: Record<string, string> = { R_app: "octo/app", R_other: "octo/other", PR_app: "Octo/App", PR_other: "someone/lib", L_app: "octo/app", L_other: "octo/other", C_app: "octo/app", I_other: "octo/other", REF_other: "octo/other" };
 const looked: { token: string; ids: string[] }[] = [];
 const nodes: Nodes = async (token, ids) => (looked.push({ token, ids }), ids.map((id) => owners[id] ?? null));
 
@@ -158,6 +158,10 @@ test("台の GraphQL の mutation は、許した名前で、入力の id が全
   expect((await send(UNIT, unit(), "https://api.github.com/graphql", tokenAuth(), gql(reviewers, { input: { pullRequestId: "PR_app", userIds: ["U_1"], teamIds: [] } }))).auth).toBe(`token ${GH_ANY}`);
   const commit = `mutation { createCommitOnBranch(input: { branch: { repositoryNameWithOwner: "octo/app", branchName: "b" }, expectedHeadOid: "abc", message: { headline: "m" } }) { commit { oid } } }`;
   expect((await send(UNIT, unit(), "https://api.github.com/graphql", tokenAuth(), gql(commit))).auth).toBe(`token ${GH_ANY}`);
+  looked.length = 0;
+  const edit = `mutation { updateIssueComment(input: { id: "C_app", body: "x" }) { clientMutationId } }`;
+  expect((await send(UNIT, unit(), "https://api.github.com/graphql", tokenAuth(), gql(edit))).auth).toBe(`token ${GH_ANY}`);
+  expect(looked).toEqual([{ token: GH_ANY, ids: ["C_app"] }]);
 });
 
 test("台の GraphQL の mutation は、ほかの repo の id、許していない名前、隠した名前、確かめられない入力を 403 で断る", async () => {
@@ -179,6 +183,9 @@ test("台の GraphQL の mutation は、ほかの repo の id、許していな�
     [`mutation { updatePullRequest(input: { pullRequestId: "PR_app", projectIds: ["P_1"] }) { clientMutationId } }`],
     [`mutation { createCommitOnBranch(input: { branch: { repositoryNameWithOwner: "octo/other", branchName: "b" }, expectedHeadOid: "abc", message: { headline: "m" } }) { clientMutationId } }`],
     [`mutation { createCommitOnBranch(input: { branch: { id: "R_other" }, expectedHeadOid: "abc", message: { headline: "m" } }) { clientMutationId } }`],
+    [`mutation { updateIssue(input: { id: "I_other", title: "x" }) { clientMutationId } }`],
+    [`mutation { updateIssue(input: { id: "I_other", labelIds: ["L_app"] }) { clientMutationId } }`],
+    [`mutation { createCommitOnBranch(input: { branch: { id: "REF_other", repositoryNameWithOwner: "octo/app", branchName: "b" }, expectedHeadOid: "abc", message: { headline: "m" } }) { clientMutationId } }`],
     [`mutation { addComment(input: { subjectId: 12, body: "x" }) { clientMutationId } }`],
     [`mutation { addComment(subjectId: "PR_app", input: { body: "x" }) { clientMutationId } }`],
     ["mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }", "{\"input\":{\"subjectId\":\"PR_other\"}}"],

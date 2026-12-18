@@ -107,7 +107,7 @@ const MUTATIONS: Record<string, readonly string[]> = {
 };
 /** repo に属さない id。人、チーム、bot と、呼ぶ側が決める clientMutationId */
 const FREE_IDS = new Set(["clientMutationId", "userIds", "teamIds", "botIds", "assigneeIds", "actorIds"]);
-const ID_KEY = /Ids?$/;
+const ID_KEY = /^ids?$|Ids?$/;
 const MAX_TOKENS = 20_000;
 const MAX_IDS = 100;
 

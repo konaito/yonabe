@@ -185,7 +185,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 
 **GraphQL。** ghは、ほとんどの操作をGraphQLで行う。PRを作る`createPullRequest`は、repoを名前でなくnode id（`repositoryId`）で指す（gh 2.107.0の`api/queries_pr.go`）。本文の文字列からは、どのrepoへの操作かが決まらない。
 
-そこでmutationは、本文をgraphql-jsの`parse`で読み、許可リストの名前だけを通す。aliasとfragmentで名前を隠せないよう、文字列でなく構文木で見る。変数の既定値も読む。入力のうち`…Id`と`…Ids`の名前は、許可リストに書いたものと、人、チーム、botのidだけを受ける。受けたidは、同じトークンでGitHubの`nodes(ids:)`を1回引き、全部がその台のrepoのものかを確かめる。1つでも違えば、引けなければ、403で断る。`createCommitOnBranch`は`repositoryNameWithOwner`でも照合する。
+そこでmutationは、本文をgraphql-jsの`parse`で読み、許可リストの名前だけを通す。aliasとfragmentで名前を隠せないよう、文字列でなく構文木で見る。変数の既定値も読む。入力のうち、`id`、`ids`と、名前が`…Id`か`…Ids`で終わるものは、許可リストに書いたものと、人、チーム、botのidだけを受ける。受けたidは、同じトークンでGitHubの`nodes(ids:)`を1回引き、全部がその台のrepoのものかを確かめる。1つでも違えば、引けなければ、403で断る。`createCommitOnBranch`は`repositoryNameWithOwner`でも照合する。
 
 許可リストは、gh 2.107.0が使うmutationのうち、PR、issue、コメント、ラベル、担当、レビュー、マージに当たるものである。repoの作成、移動、設定、削除、project、discussion、ほかのissueとのつなぎは入れていない。`gh pr create --project`は、`projectIds`を送るので断られる。
 
