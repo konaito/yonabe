@@ -59,7 +59,9 @@ export type ThreadRead = {
   lastReply: string;
   asked: Asked[];
 };
-type Message = { type: string; text?: string | null; position: number };
+type Message = { type: string; text?: string | null; position: number; itemId?: string; textTruncated?: boolean; nextTextOffset?: number | null };
+/** t3 v0.1.16 の t3_thread_read は、1件の文を maxCharsPerItem（2万字まで）で切り、続きを itemId と textOffset で読ませる */
+const ITEM_MAX = 20_000;
 /**
  * 何も書かなければ capability を全部外して流す。env を渡すときは、会話の側から読ませない値かを hide に書く（lib/exec-caps.ts）。
  * user: "root" は外さない。会話が書き換えられるファイルを読み書きしない命令だけに使う
@@ -390,11 +392,27 @@ export function containerOf(id: string) {
     );
 
   /** 会話の発言を頭から読む。1000件まで */
+  /** 会話の最初の本人の発言を、切らずに読む。Yonabe が渡した文を読むので、大きさは handover の上限で決まる。10回で打ち切る */
+  async function firstMessage(token: string, threadId: string): Promise<string | null> {
+    const r = (await mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: -1, limit: 1, runLimit: 1, maxCharsPerItem: ITEM_MAX })) as { items: Message[] };
+    const first = r.items.find((i) => i.type === "user_message");
+    if (!first) return null;
+    let text = first.text ?? "";
+    let at = first.textTruncated ? (first.nextTextOffset ?? null) : null;
+    for (let page = 0; at !== null && first.itemId && page < 10; page++) {
+      const more = (await mcpTool(token, "t3_thread_read", { threadId, itemId: first.itemId, textOffset: at, runLimit: 1, maxCharsPerItem: ITEM_MAX })) as { items: Message[] };
+      const m = more.items.find((i) => i.itemId === first.itemId);
+      if (!m) break;
+      text += m.text ?? "";
+      at = m.textTruncated ? (m.nextTextOffset ?? null) : null;
+    }
+    return text;
+  }
   async function readMessages(token: string, threadId: string): Promise<{ thread: Head; items: Message[] }> {
     const items: Message[] = [];
     let after = -1;
     for (let page = 0; ; page++) {
-      const r = (await mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: after, limit: 100, runLimit: 1, maxCharsPerItem: 20_000 })) as {
+      const r = (await mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: after, limit: 100, runLimit: 1, maxCharsPerItem: ITEM_MAX })) as {
         thread: Head;
         items: Message[];
         nextPosition?: number | null;
@@ -483,6 +501,7 @@ export function containerOf(id: string) {
     readHead,
     hasThread,
     readMessages,
+    firstMessage,
     archiveThread,
   };
 }

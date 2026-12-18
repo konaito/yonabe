@@ -182,9 +182,19 @@ function tool(b: Box, name: string, args: Record<string, any>) {
   if (name === "t3_project_list") return { projects: [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }, { id: "scratch", workspaceRoot: "/home/node/.t3/scratch" }] };
   const t = b.home.threads[args.threadId];
   if (name !== "t3_thread_read" || !t) return null;
+  // t3 v0.1.16 は maxCharsPerItem を 20000 で切り詰め、続きは itemId と textOffset で読ませる
+  const max = Math.min(args.maxCharsPerItem ?? 20_000, 20_000);
+  const cut = (m: Said, from = 0) => {
+    const end = from + max;
+    return { ...m, itemId: `item:${m.position}`, text: m.text.slice(from, end), ...(m.text.length > end ? { textTruncated: true, nextTextOffset: end } : {}) };
+  };
+  if (args.itemId !== undefined) {
+    const m = (t.messages ?? []).find((x) => `item:${x.position}` === args.itemId);
+    return { thread: head(t), items: m ? [cut(m, args.textOffset ?? 0)] : [] };
+  }
   if (args.view === "messages") {
     const said = (t.messages ?? []).filter((m) => m.position > (args.afterPosition ?? -1)).slice(0, args.limit ?? 100);
-    return { thread: head(t), items: said };
+    return { thread: head(t), items: said.map((m) => cut(m)) };
   }
   const items = [...(t.failure ? [{ type: "error", text: t.failure, runId: "run:1", position: 0 }] : []), { type: "assistant_message", text: t.reply, runId: "run:1", position: 1 }];
   return { thread: head(t), items: args.view === "activity" ? items : [] };

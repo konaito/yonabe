@@ -74,6 +74,15 @@ test("対象の画面の前のやり取りは、main が止まっていても、
   ]);
   expect(v.after?.turns).toBe(1);
 });
+test("前のやり取りが t3 の1件の上限（2万字）より長くても、全部出す", async () => {
+  await mainUp();
+  const long = { user: `${"u".repeat(15_000)} ShopApp`, assistant: `${"a".repeat(15_000)} octo/app` };
+  ask(long);
+  await ledger.linkOf(SRC);
+  await ready();
+  const v = await ledger.linkOf(linkOf()!.target!.threadId);
+  expect(v.previous).toEqual([{ role: "user", text: long.user }, { role: "assistant", text: long.assistant }]);
+});
 async function mainUpUnit(id: string) {
   const r = (await (node("main") as unknown as { startEnvironment(env: string): Promise<{ ok: boolean }> }).startEnvironment(boxOf(id).home.environment)) as { ok: boolean };
   expect(r, JSON.stringify(r)).toMatchObject({ ok: true });

@@ -76,8 +76,6 @@ export function roleOf(name: string | undefined, key: string | undefined): Role 
 type Unsettled = { session: string; ranMs: number };
 const LINK_PENDING = "linkPending";
 const none = async () => {};
-/** 台に渡す最初の文の長さの上限より余裕を持たせる（lib/links.ts の handover は前のやり取りを6万字まで入れる） */
-const FIRST_MAX = 100_000;
 const no = async () => false;
 
 export class Box {
@@ -332,15 +330,10 @@ export class Box {
     await this.ctx.storage.put(LINK_PENDING, true);
     if ((await this.life.session())?.phase === "running") await this.ctx.storage.setAlarm(Date.now());
   }
-  /** 最初の文は、渡した前のやり取りを丸ごと読めるよう、1件の上限を広げて読む */
   async threadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null> {
     if ((await this.life.session())?.phase !== "running" || !(await this.container.running())) return null;
     const token = await this.t3Token();
-    const [said, head] = await Promise.all([
-      this.container.mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: -1, limit: 1, runLimit: 1, maxCharsPerItem: FIRST_MAX }) as Promise<{ items?: { type: string; text?: string | null }[] }>,
-      this.container.readHead(token, threadId),
-    ]);
-    const first = said.items?.find((i) => i.type === "user_message")?.text ?? null;
+    const [first, head] = await Promise.all([this.container.firstMessage(token, threadId), this.container.readHead(token, threadId)]);
     const at = head.branch ?? branch;
     const left = !head.worktreePath ? { kept: false, changes: false } : base ? await this.container.worktreeLeft(head.worktreePath, at, base).catch(() => null) : null;
     return { first, turns: head.runCount ?? 0, branch: at, left };
