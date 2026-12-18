@@ -123,7 +123,7 @@ async function evaluate(code: string) {
 
 switch (args[0]) {
   case "get":
-    console.log(args[1] === "url" ? `${process.env.AC_URL}${world.path ?? "/yonabe"}` : (world.error ?? ""));
+    console.log(args[1] === "url" ? (/^[a-z]+:/.test(world.path ?? "") ? world.path : `${process.env.AC_URL}${world.path ?? "/yonabe"}`) : (world.error ?? ""));
     break;
   case "click":
     writeFileSync(join(dir, "clicked"), args[1]);
@@ -135,7 +135,7 @@ switch (args[0]) {
   case "find":
     if (args[2] === "textbox" && args[3] === "fill") writeFileSync(join(dir, "composer"), args[4]);
     else if (args.includes("Submit message")) submit();
-    else if (!args.includes("Claude Haiku")) process.exit(1);
+    else if (!args.includes("Claude Haiku") && !args.includes("New thread")) process.exit(1);
     break;
   case "press":
     if (args[1] === "Enter") submit();

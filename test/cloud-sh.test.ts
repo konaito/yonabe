@@ -259,6 +259,18 @@ test("cloud.sh repo は、repo を開いて t3 の画面に移ったら、かか
   expect(JSON.parse(r.out)).toEqual({ openSeconds: expect.any(Number) });
 }, SLOW);
 
+for (const [name, path] of [
+  ["about:blank（閉じたブラウザを get url が起こし直したとき）", "about:blank"],
+  ["Yonabe の外の URL", "https://login.example.com/"],
+] as const) {
+  test(`cloud.sh repo は、${name}を t3 に移ったと読まない`, () => {
+    const r = cloud(["repo", "acme/app"], [{ dom: "stopped", api: "stopped", path, error: "repo を開けない" }]);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toMatch(/^FAIL: repo を開けない/);
+  }, SLOW);
+}
+
 test("cloud.sh repo は、URL が読めない回を t3 に移ったと読まず、画面の失敗の文で止まる", () => {
   const r = cloud(["repo", "acme/app"], [{ dom: "stopped", api: "stopped", error: "repo を開けない" }], failing("get url", "2"));
   expectStopped(r);
@@ -334,4 +346,25 @@ test("cloud.sh open は、URL が読めなければ、ログインが要る（�
   expect(r.code).not.toBe(0);
   expect(r.code).not.toBe(3);
   expect(r.out).not.toContain("login required");
+}, SLOW);
+
+test("cloud.sh open は、Yonabe の外に移されたら、クエリを落とした URL を付けて終了コード3にする", () => {
+  const r = cloud(["open"], [], { FAKE_PATH: ".example/login?kid=1" });
+  expect(r.err).toBe("");
+  expect(r.code).toBe(3);
+  expect(r.out).toBe("login required: http://yonabe.invalid.example/login\n");
+}, SLOW);
+
+test("cloud.sh new は、下書きの画面で選ぶ欄が出ていなければ、そのまま下書きを使う", () => {
+  const r = cloud(["new"], [], draft);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.out).toBe("");
+  expect(r.count("find role button click --name New thread --exact")).toBe(1);
+}, SLOW);
+
+test("cloud.sh new は、下書きの画面に移らなければ、選べないと失敗にする", () => {
+  const r = cloud(["new"], [], { FAKE_PATH: "/" });
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/^FAIL: プロジェクト demo を選べない/);
 }, SLOW);

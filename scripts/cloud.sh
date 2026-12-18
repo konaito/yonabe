@@ -152,9 +152,10 @@ case "$cmd" in
     on_panel; ab wait '#repo-section:not([hidden])' >/dev/null; T=$(now)
     ab fill '#repo' "$1" >/dev/null; ab click '#repo-open' >/dev/null
     for _ in $(seq 400); do
-      # start、switch、open-session と同じく、移る途中で読めない回は、まだ移っていないと読んで待ち続ける
+      # start、switch、open-session と同じく、移る途中で読めない回は、まだ移っていないと読んで待ち続ける。
+      # ブラウザが閉じていると、get url は起こし直した about:blank を読めた値として返す。Yonabe の外の URL も移ったと読まない
       u=$(ab get url) || u=""
-      case "$u" in "" | "$URL"/yonabe*) ;; *) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
+      case "$u" in "$URL"/yonabe*) ;; "$URL"/*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
       e=$(ab get text '#repo-error' 2>/dev/null || true); [ -n "$e" ] && die "$e"; sleep 1
     done; die "開かない" ;;
   key-delete)
