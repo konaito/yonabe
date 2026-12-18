@@ -163,6 +163,9 @@ type Chosen = { owner: string | null };
 type LogEntry = { at: number; event: string; [k: string]: unknown };
 
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+/** 戻した台が止まり終えたら main を起こす控え。止める指示が届かず台が動き続けたときに、後で思わぬときに main を起こさないよう、時間で捨てる */
+type EntryAfter = { unit: string; at: number };
+const ENTRY_AFTER_MS = 30 * 60_000;
 /** run の記録を残す数。古いものから消す */
 const KEEP_RUNS = 500;
 /** main が止まっている間に、run の台と順番待ちを見る間隔。待つのは QUEUE_MS まで、動くのは1件の上限に OVERDUE_MS を足した時間までなので、止まらない alarm にはならない */
@@ -452,10 +455,11 @@ class WorkspaceObject extends DurableObject<Env> {
   /** 中継1回ごとに呼ぶ。振り分けを通さない導入では、boxes を読まない */
   async relayInfo(): Promise<RelayInfo> {
     await this.ledgerOnly();
-    const [main, stored, s] = await Promise.all([this.life.access(), this.kv.get<Environments>("environments"), this.session()]);
+    const [main, stored] = await Promise.all([this.life.access(), this.kv.get<Environments>("environments")]);
     const environments = stored ?? {};
-    const on = routingOn(environments);
-    return { main, environments, up: on ? Object.keys(await this.fleet.units()) : [], ...(on && s?.phase === "starting" ? { starting: true } : {}) };
+    if (!routingOn(environments)) return { main, environments, up: [] };
+    const starting = !main && (await this.session())?.phase === "starting";
+    return { main, environments, up: Object.keys(await this.fleet.units()), ...(starting ? { starting } : {}) };
   }
 
   /**
@@ -1072,7 +1076,7 @@ class WorkspaceObject extends DurableObject<Env> {
     if (link.source.threadId === thread) {
       const target = link.target?.threadId;
       const [source, sess, session] = await Promise.all([this.kv.get<HistoryEntry>(`sess:${thread}`), target ? this.kv.get<HistoryEntry>(`sess:${target}`) : undefined, this.session()]);
-      const startedAt = link.container ? ((await this.fleet.units())[link.container]?.startedAt ?? Infinity) : (session?.startedAt ?? 0);
+      const startedAt = !link.container ? (session?.startedAt ?? 0) : link.state === "ready" ? ((await this.fleet.units())[link.container]?.startedAt ?? Infinity) : 0;
       return sourceView(link, source, sess, startedAt);
     }
     if (link.container) return this.unitTargetView(link, link.container, thread);
@@ -1163,7 +1167,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const up = unit in (await this.fleet.units());
     const s = await this.session();
     const mainDown = !s || s.phase === "stopped";
-    if (mainDown && up) await this.kv.put("entryAfter", unit);
+    if (mainDown && up) await this.kv.put("entryAfter", { unit, at: Date.now() } satisfies EntryAfter);
     if (up) await this.fleet.stop(unit, "user");
     if (!mainDown) return;
     const r = await this.start(false);
@@ -1176,8 +1180,10 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.note("entry-start-failed", { link: l.id, error: typeof r.error === "string" ? r.error : r.error.code });
   }
   private async startEntryAfter(unit: string) {
-    if ((await this.kv.get<string>("entryAfter")) !== unit) return;
+    const after = await this.kv.get<EntryAfter>("entryAfter");
+    if (after?.unit !== unit) return;
     await this.kv.delete("entryAfter");
+    if (Date.now() - after.at > ENTRY_AFTER_MS) return;
     const r = await this.start(false);
     if (!r.ok) await this.note("entry-start-failed", { container: unit, error: typeof r.error === "string" ? r.error : r.error.code });
   }
