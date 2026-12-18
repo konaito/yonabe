@@ -103,7 +103,12 @@ export function containerOf(id: string) {
    * Claude の値はコンテナに渡さない。種類に合わせた目印だけを渡し、Worker の中継が本物に替える。
    * exec はイメージの ENV を継がず PATH だけを継ぐ（Cloudflare の Durable Object Container の exec）。t3 に要る値は env か start-t3.sh で渡す
    */
-  const startT3 = (auth: ClaudeAuth | null) => run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: claudeLaunchEnv(auth), hide: false });
+  /**
+   * No project の会話から repo を始める頼みを拾うのは main だけなので、main 以外の台では t3 とその子の claude に入口でない印を渡し、
+   * yonabe-project と project-hook.sh に断らせる（#71）。印が無ければ入口として動く
+   */
+  const startT3 = (auth: ClaudeAuth | null, entrance = true) =>
+    run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { YONABE_ENTRANCE: "0" }) }, hide: false });
   const stopT3 = () => run(["/opt/agent-cloud/stop-t3.sh"], { timeoutMs: 60_000 });
   const waitForT3 = () =>
     run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });

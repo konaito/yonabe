@@ -9,7 +9,7 @@ import type { Container } from "./container";
 import { open, seal } from "./crypto";
 import { isUnitId, unitName, type UnitState } from "./fleet";
 import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } from "./history";
-import { threadPathOf, type LinkDone, type LinkWork, type UnitThreadView } from "./links";
+import { parseStarts, threadPathOf, type LinkDone, type LinkWork, type UnitThreadView } from "./links";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
 import { msg, type Text } from "./messages";
@@ -223,7 +223,11 @@ export class Box {
       applyT3Defaults: async () => applyT3Defaults(this.ctx.storage, this.container, await this.ledger.unitModel(), (event, data) => this.note(event, data), await this.providers()),
       writeLinks: none,
       writeClues: none,
-      ingestStarts: none,
+      // No project の会話から repo を始める頼みは、入口（main）でだけ受ける（#71）。古いイメージの台や、道具を通らずに置かれた頼みを黙って捨てない
+      ingestStarts: async (raw) => {
+        const starts = parseStarts(raw).map((s) => ({ repo: s.repo, thread: s.thread }));
+        if (starts.length) await this.note("link-refused", { error: "not the entrance", starts });
+      },
       linkTick: () => this.linkTick(),
       activeLinks: async () => [],
       failLink: none,

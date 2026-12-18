@@ -138,7 +138,8 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
   }
   if (name === "state.mjs turns") {
     const envNeed = line.includes("--env") ? b.envNeed.splice(0) : undefined;
-    return JSON.stringify({ active: Object.values(b.home.threads).filter((t) => t.status === "running").length, waiting: 0, completed: 0, failed: 0, envNeed, projectStarts: [] });
+    const projectStarts = line.includes("--env") ? b.starts.splice(0) : undefined;
+    return JSON.stringify({ active: Object.values(b.home.threads).filter((t) => t.status === "running").length, waiting: 0, completed: 0, failed: 0, envNeed, projectStarts });
   }
   if (name === "state.mjs save") {
     const body = JSON.stringify(line.includes("--no-claude-config") ? { ...b.home, claude: {} } : b.home);

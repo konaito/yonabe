@@ -175,6 +175,22 @@ test("台数1では、今までどおり main で clone して会話を起こし
   expect(await ledger.hiddenThreads()).toEqual([SRC]);
 });
 
+test("台の No project の会話からの頼みは、つなぎを作らず、断ったことを台帳の記録に残す（#71）", async () => {
+  await mainUp();
+  ask();
+  await ledger.linkOf(SRC);
+  await ready();
+  const unit = linkOf()!.container!;
+  boxOf(unit).starts.push({ repo: "octo/other", reason: "名前が一致した", thread: "t-unit" });
+  const refused = () => (stored<{ event: string; container?: string }[]>("log") ?? []).filter((e) => e.event === "link-refused" && e.container === unit);
+  await until("refusal noted", () => refused().length > 0, 10 * MIN);
+  expect(refused()).toMatchObject([{ error: "not the entrance", starts: [{ repo: "octo/other", thread: "t-unit" }] }]);
+  expect(boxOf(unit).starts).toEqual([]);
+  expect(stored("linkBy:t-unit")).toBeUndefined();
+  expect(stored<string[]>("linkActive") ?? []).toEqual([]);
+  expect(units()).toEqual([unit]);
+});
+
 test("台にある対象の元の会話は、左の一覧から隠さない", async () => {
   await mainUp();
   ask();

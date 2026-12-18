@@ -39,6 +39,7 @@ function fakeStorage() {
 
 let calls: string[];
 let up: boolean;
+let entrance: unknown;
 let saved: string;
 let active: number;
 let latest: unknown;
@@ -57,7 +58,7 @@ const container = {
   boot: async () => ((up = true), calls.push("boot"), await hook("boot")),
   trustEgressCa: async () => void calls.push("trustEgressCa"),
   restore: async (body: ReadableStream) => void calls.push(`restore ${await new Response(body).text()}`),
-  startT3: async () => void calls.push("startT3"),
+  startT3: async (_auth: unknown, e?: unknown) => void (calls.push("startT3"), (entrance = e)),
   waitForT3: async () => (calls.push("waitForT3"), await hook("waitForT3")),
   issueBearer: async () => (calls.push("issueBearer"), "bearer-1"),
   bearerWorks: async () => (calls.push("bearerWorks"), true),
@@ -123,6 +124,17 @@ test("main は、起こして止めると session、bearer、backups、usage に
     expect((await life.session())?.phase).toBe("stopped");
     expect(kv.m.get("usage")).toEqual({ month: "2026-12", ms: 60_000 });
     expect([...kv.m.keys()].sort()).toEqual(["backups", "bearer", "session", "usage"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("main は t3 を入口として起こす（#71）", async () => {
+  try {
+    entrance = "unset";
+    await life.start();
+    await alarm();
+    expect(entrance).toBe(true);
   } finally {
     Date.now = realNow;
   }

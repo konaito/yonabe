@@ -3,6 +3,7 @@
 #   project-hook.sh          SessionStart。選び方と、最近使った repo
 #   project-hook.sh prompt   UserPromptSubmit。本人が repo から戻した後だけ、戻したことを1回の発言ごとに伝える
 # No project の会話は cwd が ~/.t3/scratch/ の下にある。API の run と、プロジェクトのある会話では何も出さない。
+# main 以外の台では頼みを拾わないので、選び方の代わりに、入口（/yonabe の Open）から頼むよう案内する（#71）
 # 標準出力は Claude の文脈に入る。画面では1本の会話に見せるので、Claude の返事にセッションや引き継ぎの話が出ないように書く。
 # どんな失敗でもセッションを止めないよう、終了コード0で終える
 export LC_ALL=C
@@ -13,6 +14,10 @@ case "$(pwd -P)" in /home/node/.t3/scratch/?*) ;; *) exit 0 ;; esac
 agent_context
 [ -z "$RUN_FILE" ] || exit 0
 case "$AGENT_KIND" in codex|agy) exit 0 ;; esac
+if ! at_entrance; then
+  [ "${1:-}" = prompt ] || timeout 5 node /opt/agent-cloud/projects.mjs elsewhere 2>/dev/null
+  exit 0
+fi
 if [ "${1:-}" = prompt ]; then
   YONABE_THREAD="$AGENT_THREAD" timeout 5 node /opt/agent-cloud/projects.mjs back 2>/dev/null
   exit 0
