@@ -479,6 +479,27 @@ test("発言の記録: t3 の道具から送られた文と、読めない入力
   said({ prompt: "shop-app" }, "../x");
   expect(readdirSync(join(dir, "run/project-turn")).every((f) => /^[0-9a-f]{32}\.json$/.test(f))).toBe(true);
 });
+test("道具: 戻した repo は、本人の最後の発言に名前があるときだけ --again で始める（#82）", () => {
+  const again = () => tool(["start", "octo/site", "--reason", "x", "--again"]);
+  const nameless = said({ prompt: "Fix the typo on the landing page" });
+  const refused = again();
+  expect(refused.code).toBe(2);
+  expect(refused.err).toContain("does not name octo/site");
+  expect(nameless.out).toContain("This message does not name octo/site");
+  expect(nameless.out.indexOf("does not name")).toBeLessThan(nameless.out.indexOf("choose it as before"));
+  expect(said({ prompt: "Open the Site again" }).out).toContain("This message names octo/site");
+  expect(again().code).toBe(0);
+  said({ prompt: "octo/site please" });
+  said({ prompt: "Fix the landing page" });
+  expect(again().code).toBe(2);
+  said({ prompt: "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nsite please" });
+  expect(again().code).toBe(2);
+  said({ prompt: "site please" });
+  said({ prompt: "Fix the landing page" }, "another");
+  expect(tool(["back"]).out).toContain("This message names octo/site");
+  expect(again().code).toBe(0);
+  expect(parseStarts(JSON.parse(tool(["take"]).out)).map((x) => x.repo)).toEqual(["octo/site", "octo/site"]);
+});
 test("画面では1本の会話に見せる。Claude に渡す文は、セッションや引き継ぎの話を返事に書かないよう頼む", () => {
   const hook = readFileSync(join(root, "container/project-hook.sh"), "utf8");
   expect(hook).toContain("never mention sessions, threads, handing over, moving, switching, continuing elsewhere");
@@ -492,6 +513,7 @@ test("道具: 読めない repo、戻した repo、No project でない会話で
   expect(tool(["start", "octo/shop-app"]).code).toBe(2);
   expect(tool(["start", "octo/../x", "--reason", "x"]).code).toBe(2);
   none();
+  said({ prompt: "Back to octo/site" });
   expect(tool(["start", "octo/site", "--reason", "x", "--again"]).code).toBe(0);
   expect(tool(["start", "octo/private-one", "--reason", "x"]).code).toBe(0);
   expect(parseStarts(JSON.parse(tool(["take"]).out)).map((x) => x.repo).sort()).toEqual(["Octo/Private-One", "octo/site"]);

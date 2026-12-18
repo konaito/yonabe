@@ -50,6 +50,21 @@ has "repo の会話からは頼めない" "start works only in" "$(as /home/node
 has "API の run からは頼めない" "start works only in" "$(as "$S" mcp:run-1 "$START")"
 has "claude の外からは頼めない" "start works only in" "$(docker exec -u node -w "$S" "$C" sh -c "$START; true" 2>&1)"
 is "頼みは1件で、スレッドの id が入る" "$(ex "node /opt/agent-cloud/projects.mjs take | node -e 'const v=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\"));console.log(v.length,v[0].repo,v[0].thread)'")" "1 octo/app t-1"
+
+echo "## 戻した repo は、本人の最後の発言に名前があるときだけ --again で始める（#82）"
+said() { as "$S" t-2 "printf '%s' '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"$1\"}' | /opt/agent-cloud/project-hook.sh prompt"; }
+AGAIN='yonabe-project start octo/app --reason why --again; echo exit=$?'
+said 'fix the demo' >/dev/null
+out=$(as "$S" t-2 "$AGAIN")
+has "名前の無い発言の後の --again は断る。終了コード2" "exit=2" "$out"
+has "断るときは、名前が無いと返す" "does not name octo/app" "$out"
+has "名前の無い発言では、戻した repo を選ばないよう伝える" "This message does not name octo/app" "$(said 'fix the demo')"
+has "名前を挙げた発言では、--again で選べると伝える" "This message names octo/app" "$(said 'back to octo/app please')"
+has "名前を挙げた発言の後の --again は通る" "Done: octo/app is chosen" "$(as "$S" t-2 "$AGAIN")"
+said 'octo/app' >/dev/null
+said 'something else' >/dev/null
+has "名前を挙げた発言の後に名前の無い発言が来れば、断る" "exit=2" "$(as "$S" t-2 "$AGAIN")"
+is "頼みは名前を挙げた後の1件だけ" "$(ex "node /opt/agent-cloud/projects.mjs take | node -e 'const v=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\"));console.log(v.length,v[0]?.repo,v[0]?.thread)'")" "1 octo/app t-2"
 is "道具と hook は node から書き換えられない" "$(ex 'for f in /opt/agent-cloud/projects.mjs /opt/agent-cloud/project-hook.sh /usr/local/bin/yonabe-project; do [ -w $f ] && echo $f; done; true')" ""
 
 echo "## main 以外の台。t3 に渡した YONABE_ENTRANCE=0 を、claude が受け継いだ形（#71）"
