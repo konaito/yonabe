@@ -15,7 +15,7 @@ import { message } from "./redact";
 import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
 
 const MAIN = "main";
-export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev"];
+export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev", "envRev", "claudeConfig"];
 
 /** 台帳が台に置かせる値。トークンは目印だけで、値は入らない（lib/egress.ts） */
 export type Payload =

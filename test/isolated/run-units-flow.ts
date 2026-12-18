@@ -446,3 +446,128 @@ test("status の記録は、main のものも台のものも、同じ中身で c
   expect(of()).toEqual(expect.arrayContaining(["run-queued", "run-done", "started", "saved", "stopped"]));
   expect(logs.filter((l) => l.startsWith('{"workspace":')).map((l) => JSON.parse(l) as object).reverse()).toEqual(notes);
 });
+
+// ---- main の ~/.claude の写し（#51）
+
+type Copies = { fingerprint: string; copies: { object: string; at: number }[] };
+const copies = () => stored<Copies>("claudeConfig");
+const mainCycle = async (claude?: Record<string, string>) => {
+  expect(await api.start()).toEqual({ ok: true });
+  await until("main running", () => phaseOf("main") === "running");
+  if (claude) boxOf("main").home.claude = claude;
+  await pass(MIN);
+  await api.stop();
+  await until("main stopped", () => phaseOf("main") === "stopped");
+};
+
+test("main の ~/.claude の写しを、main が止まったままの台が起動のたびに広げる。台の書き換えは main に戻らない", async () => {
+  await mainCycle({ "skills/review/SKILL.md": "review" });
+  const saved = copies()!;
+  expect(saved.copies).toHaveLength(1);
+  expect(saved.copies[0].object.startsWith("claude-config/")).toBe(true);
+  expect(bucket.has(saved.copies[0].object)).toBe(true);
+  const r = await post();
+  await running(r.id);
+  const box = boxOf(r.container!);
+  expect(phaseOf("main")).toBe("stopped");
+  expect(box.home.claude).toEqual({ "skills/review/SKILL.md": "review" });
+  expect(box.log.indexOf("state.mjs claude-apply")).toBeGreaterThan(-1);
+  expect(box.log.indexOf("state.mjs claude-apply")).toBeLessThan(box.log.indexOf("start-t3"));
+  box.home.claude["skills/review/SKILL.md"] = "changed by the run";
+  box.home.claude["skills/extra/SKILL.md"] = "added by the run";
+  await finish(r.id, 34);
+  await stopped(r.container!);
+  expect(box.log).not.toContain("state.mjs claude-save");
+  expect(copies()).toEqual(saved);
+  expect(bucket.get(saved.copies[0].object)).toBe(JSON.stringify({ "skills/review/SKILL.md": "review" }));
+  const own = [...bucket.keys()].filter((k) => k.startsWith(`workspaces/${r.container}/`));
+  expect(own.length).toBeGreaterThan(0);
+  for (const k of own) expect(JSON.parse(bucket.get(k)!).claude).toEqual({});
+  const next = await followUp(34);
+  await running(next.id);
+  expect(box.home.claude).toEqual({ "skills/review/SKILL.md": "review" });
+  await mainCycle();
+  expect(boxOf("main").home.claude).toEqual({ "skills/review/SKILL.md": "review" });
+});
+
+test("run でない台も、起こすときに main の写しを広げる", async () => {
+  await mainCycle({ "CLAUDE.md": "rules" });
+  expect(await (api as unknown as { startUnit(id: string): Promise<{ ok: boolean }> }).startUnit("chat-1")).toEqual({ ok: true });
+  await until("chat-1 running", () => phaseOf("container:chat-1") === "running");
+  expect(boxOf("chat-1").home.claude).toEqual({ "CLAUDE.md": "rules" });
+});
+
+test("人が止まった台の画面から起こした台は、そのときの main の写しを広げる", async () => {
+  await mainCycle({ "skills/old/SKILL.md": "old" });
+  const r = await post();
+  await running(r.id);
+  await finish(r.id);
+  await stopped(r.container!);
+  await mainCycle({ "skills/new/SKILL.md": "new" });
+  const ledger = api as unknown as { startEnvironment(env: string): Promise<{ ok: boolean }> };
+  expect(await ledger.startEnvironment(boxOf(r.container!).home.environment)).toEqual({ ok: true });
+  await until("unit running", () => phaseOf(`container:${r.container}`) === "running");
+  expect(boxOf(r.container!).home.claude).toEqual({ "skills/new/SKILL.md": "new" });
+});
+
+test("写す分が変わらない保存では写しを作り直さない。写しは新しい2つまでで、消すのは写しだけ", async () => {
+  await mainCycle({ a: "1" });
+  const first = copies()!;
+  await mainCycle();
+  expect(copies()).toEqual(first);
+  await mainCycle({ a: "2" });
+  await mainCycle({ a: "3" });
+  expect(copies()!.copies.map((c) => bucket.get(c.object))).toEqual([JSON.stringify({ a: "3" }), JSON.stringify({ a: "2" })]);
+  expect(bucket.has(first.copies[0].object)).toBe(false);
+  expect([...bucket.keys()].filter((k) => k.startsWith("claude-config/"))).toHaveLength(2);
+  const backup = stored<{ object: string }[]>("backups")![0].object;
+  const sessions = [...bucket.keys()].filter((k) => !k.startsWith("claude-config/"));
+  put("claudeConfig", { ...copies()!, copies: [...copies()!.copies, { object: backup, keyBox: "", size: 1, at: 1 }] });
+  await mainCycle({ a: "4" });
+  expect(bucket.has(backup)).toBe(true);
+  expect(copies()!.copies.map((c) => bucket.get(c.object))).toEqual([JSON.stringify({ a: "4" }), JSON.stringify({ a: "3" })]);
+  const kept = stored<{ object: string }[]>("backups")!.map((b) => b.object);
+  expect(kept.every((k) => bucket.has(k))).toBe(true);
+  const removed = sessions.filter((k) => !bucket.has(k));
+  expect(removed).toHaveLength(1);
+  expect(kept).not.toContain(removed[0]);
+});
+
+test("写しが無いときも、広げられないときも、台は起きて run は進む", async () => {
+  const a = await post();
+  await running(a.id);
+  expect(boxOf(a.container!).log).not.toContain("state.mjs claude-apply");
+  await finish(a.id, 34);
+  await stopped(a.container!);
+  await mainCycle({ "skills/x/SKILL.md": "x" });
+  await mainCycle({ "skills/x/SKILL.md": "y" });
+  const [newest, older] = copies()!.copies;
+  bucket.delete(newest.object);
+  const b = await post();
+  await running(b.id);
+  expect(boxOf(b.container!).home.claude).toEqual({ "skills/x/SKILL.md": "x" });
+  await finish(b.id, 35);
+  await stopped(b.container!);
+  bucket.delete(older.object);
+  const c = await post();
+  await running(c.id);
+  expect(boxOf(c.container!).home.claude).toEqual({});
+  expect(stored<{ event: string }[]>("log")!.some((n) => n.event === "claude-config-failed")).toBe(true);
+});
+
+test("main のイメージが古く写しを作れなくても、main の保存は終わり、記録は1回だけ書く", async () => {
+  boxOf("main").fail.add("state.mjs claude-save: unknown command: claude-save");
+  expect(await api.start()).toEqual({ ok: true });
+  await until("main running", () => phaseOf("main") === "running");
+  const main = boxOf("main");
+  main.home.claude = { a: "1" };
+  main.home.threads.t = { threadId: "t", title: "t", branch: "b", status: "running", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: clock() };
+  await pass(MIN);
+  endTurn(main.home.threads.t);
+  await pass(MIN);
+  await api.stop();
+  await until("main stopped", () => phaseOf("main") === "stopped");
+  expect(stored<{ object: string; live: boolean }[]>("backups")!.map((b) => b.live)).toEqual([false, true]);
+  expect(copies()).toBeUndefined();
+  expect(stored<{ event: string }[]>("log")!.filter((n) => n.event === "claude-config-failed")).toHaveLength(1);
+});

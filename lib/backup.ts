@@ -62,7 +62,7 @@ export class Backups {
   async saveTo(live: boolean) {
     const t0 = Date.now();
     const key = toB64(crypto.getRandomValues(new Uint8Array(32)));
-    const saved = await this.container.save(live, key);
+    const saved = await this.container.save(live, key, this.id === MAIN);
     const object = `${backupPrefix(this.id)}${new Date(t0).toISOString()}.bin`;
     const bucket = createStorage(this.env.STORAGE);
     const { readable, writable } = new FixedLengthStream(saved.size);

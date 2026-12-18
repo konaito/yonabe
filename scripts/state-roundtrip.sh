@@ -97,4 +97,90 @@ for kind in live stopped; do
   docker exec "$B" curl -sf -H "authorization: Bearer $TOKEN" http://localhost:3780/api/auth/session | grep -q '"authenticated":true' || fail "$kind: t3 の DB が戻っていない"
   docker rm -f "$B" >/dev/null; echo "ok: $kind の保存から復元"
 done
+
+# main の ~/.claude のうち写す分だけを、別の台に広げる（state.mjs の claude-save と claude-apply、docs/10 の「main の設定を写す」）
+M=/home/node/.claude/plugins/marketplaces/rt-market
+docker exec "$A" sh -c "set -e; cd ~/.claude
+  mkdir -p skills/rt-skill agents commands rules output-styles workflows hooks plugins/data/rt plugins/.trash/old projects/-home-node-work-demo todos agent-memory
+  mkdir -p $M/.claude-plugin $M/plugins/rt-plugin/.claude-plugin $M/plugins/rt-plugin/skills/rt-plugin-skill
+  printf -- '---\nname: rt-skill\ndescription: Roundtrip skill.\n---\nSay roundtrip.\n' > skills/rt-skill/SKILL.md
+  printf -- '---\nname: rt-agent\ndescription: Roundtrip agent.\n---\nAgent.\n' > agents/rt-agent.md
+  printf -- '---\ndescription: Roundtrip command.\n---\nCommand.\n' > commands/rt-command.md
+  echo user-rules > CLAUDE.md; echo rule > rules/rt.md; echo style > output-styles/rt.md; echo flow > workflows/rt.md; echo '#!/bin/sh' > hooks/rt.sh
+  echo plugin-state > plugins/data/rt/state; echo old > plugins/.trash/old/x
+  echo conversation > projects/-home-node-work-demo/s.jsonl; echo history > history.jsonl; echo todo > todos/t.json; echo memory > agent-memory/m.md
+  ln -s ../projects skills/rt-link
+  printf '{\"name\":\"rt-market\",\"owner\":{\"name\":\"roundtrip\"},\"plugins\":[{\"name\":\"rt-plugin\",\"source\":\"./plugins/rt-plugin\",\"description\":\"Roundtrip plugin.\"}]}' > $M/.claude-plugin/marketplace.json
+  printf '{\"name\":\"rt-plugin\",\"version\":\"1.0.0\",\"description\":\"Roundtrip plugin.\"}' > $M/plugins/rt-plugin/.claude-plugin/plugin.json
+  printf -- '---\nname: rt-plugin-skill\ndescription: Skill from the roundtrip plugin.\n---\nPlugin.\n' > $M/plugins/rt-plugin/skills/rt-plugin-skill/SKILL.md
+  cd /tmp && claude plugin marketplace add $M >/dev/null && claude plugin install rt-plugin@rt-market >/dev/null" || fail "写すものを作れない"
+docker exec "$A" node -e '
+  const fs = require("fs"), f = "/home/node/.claude/settings.json", j = JSON.parse(fs.readFileSync(f, "utf8"));
+  Object.assign(j, { env: { RT_ENV: "rt-env-value" }, apiKeyHelper: "echo rt-helper-value", model: "claude-haiku-5-5",
+    hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/home/node/rt-missing-hook.sh" }, { type: "http", url: "https://example.com/hook", headers: { Authorization: "Bearer rt-hook-value" } }] }] } });
+  j.extraKnownMarketplaces.other = { source: { source: "url", url: "https://example.com/m.json", headers: { Authorization: "Bearer rt-market-value" } } };
+  fs.writeFileSync(f, JSON.stringify(j, null, 2));'
+# claude の最初の知らせ（init）を待って止める。モデルには届かない宛先を渡す
+init() {
+  docker exec "$1" sh -c 'cd /tmp; ANTHROPIC_API_KEY=sk-ant-api03-roundtrip ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude -p --output-format stream-json --verbose hi > /tmp/init.jsonl 2>/dev/null & p=$!
+    i=0; until grep -q "\"subtype\":\"init\"" /tmp/init.jsonl; do i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; kill $p 2>/dev/null; wait $p 2>/dev/null; grep "\"subtype\":\"init\"" /tmp/init.jsonl'
+}
+# Claude Code は会話のたびに plugins/store と、GitHub から入れた plugin の .in_use を書き直す。.in_use は手元の marketplace ではできないので、形だけ作る
+init "$A" >/dev/null
+docker exec "$A" test -d /home/node/.claude/plugins/store || fail "claude を起こしても plugins/store ができない。写す分から外すものを見直す"
+docker exec "$A" sh -c 'for d in ~/.claude/plugins/cache/rt-market/rt-plugin/*/; do mkdir "$d.in_use"; done' || fail ".in_use を作れない"
+CKEY=$(openssl rand -base64 32)
+OUT=$(st "$A" "$CKEY" claude-save "") || fail "写しを作れない"
+FP=$(printf '%s' "$OUT" | jq -r 'select(.changed == true) | .fingerprint')
+[ -n "$FP" ] || fail "写しができない: $OUT"
+docker cp -q "$A:/tmp/agent-cloud/claude-config.bin" "$TMP/claude.bin"
+grep -aq 'Say roundtrip' "$TMP/claude.bin" && fail "写しが平文"
+[ "$(st "$A" "$(openssl rand -base64 32)" claude-save "$FP" | jq -r .changed)" = false ] || fail "写す分が変わっていないのに、写しを作り直した"
+init "$A" >/dev/null
+docker exec "$A" sh -c 'for d in ~/.claude/plugins/cache/rt-market/rt-plugin/*/; do mkdir -p "$d.in_use"; touch "$d.in_use/1"; done; touch ~/.claude/plugins/store/rt'
+[ "$(st "$A" "$(openssl rand -base64 32)" claude-save "$FP" | jq -r .changed)" = false ] || fail "claude を起こしただけで、写しを作り直した"
+putc() { chmod 644 "$2"; docker cp -q "$2" "$1:/tmp/agent-cloud/claude-config-in.bin"; docker exec -u 0 "$1" chown node /tmp/agent-cloud/claude-config-in.bin; }
+up "$B"
+docker exec "$B" sh -c 'mkdir -p ~/.claude/projects/unit ~/.claude/skills/stale && echo unit-conversation > ~/.claude/projects/unit/s.jsonl && echo stale > ~/.claude/skills/stale/SKILL.md'
+putc "$B" "$TMP/claude.bin"
+st "$B" "$(openssl rand -base64 32)" claude-apply >/dev/null 2>&1 && fail "違う鍵で写しを広げられた"
+docker exec "$B" test -e /home/node/.claude/skills/stale/SKILL.md || fail "広げられなかった写しで、台の skill が消えた"
+putc "$B" "$TMP/claude.bin"
+st "$B" "$CKEY" claude-apply >/dev/null || fail "写しを広げられない"
+for f in skills/rt-skill/SKILL.md agents/rt-agent.md commands/rt-command.md CLAUDE.md rules/rt.md output-styles/rt.md workflows/rt.md hooks/rt.sh plugins/installed_plugins.json plugins/known_marketplaces.json plugins/marketplaces/rt-market/.claude-plugin/marketplace.json; do
+  docker exec "$B" test -f "/home/node/.claude/$f" || fail "写すもの（${f}）が台に無い"
+done
+docker exec "$B" sh -c 'ls -d ~/.claude/plugins/cache/rt-market/rt-plugin/*/skills' >/dev/null || fail "入れた plugin が台に無い"
+for f in .credentials.json projects/-home-node-work-demo history.jsonl todos agent-memory plugins/data plugins/.trash plugins/store skills/stale; do
+  docker exec "$B" test ! -e "/home/node/.claude/$f" || fail "写さないもの（${f}）が台にある"
+done
+[ -z "$(docker exec "$B" find /home/node/.claude -name .in_use)" ] || fail "写さないもの（.in_use）が台にある"
+[ "$(docker exec "$B" cat /home/node/.claude/projects/unit/s.jsonl)" = unit-conversation ] || fail "写しを広げて、台の会話の記録が消えた"
+[ "$(docker exec "$B" readlink /home/node/.claude/skills/rt-link)" = ../projects ] || fail "symlink がそのまま写らない"
+docker exec "$B" grep -rl -e rt-env-value -e rt-helper-value -e rt-hook-value -e rt-market-value /home/node/.claude && fail "settings.json の値か、値を作る命令が写った"
+[ "$(docker exec "$B" node -e '
+  const j = require("/home/node/.claude/settings.json"), h = j.hooks.PreToolUse[0].hooks;
+  console.log([j.model, j.enabledPlugins["rt-plugin@rt-market"], h[0].command, "headers" in h[1], "env" in j, "apiKeyHelper" in j, "headers" in j.extraKnownMarketplaces.other.source].join(" "))')" = "claude-haiku-5-5 true /home/node/rt-missing-hook.sh false false false false" ] ||
+  fail "settings.json で落とす欄と残す欄が違う"
+# 写した台の claude の init に、写した skill、エージェント、コマンド、plugin が出る
+INIT=$(init "$B")
+printf '%s' "$INIT" | jq -e '(.skills | index("rt-skill")) and (.agents | index("rt-agent")) and (.slash_commands | index("rt-command")) and (.plugins | map(.name) | index("rt-plugin"))' >/dev/null ||
+  fail "写した台の claude に、skill、エージェント、コマンド、plugin が出ない: $(printf '%s' "$INIT" | jq -c '{skills, agents, plugins: [.plugins[]?.name]}' 2>&1 | head -c 600)"
+# 台の退避には写す分を入れない。起こすたびに main の写しで置き換えるため
+UKEY=$(openssl rand -base64 32)
+st "$B" "$UKEY" save --no-claude-config >/dev/null
+docker cp -q "$B:/tmp/agent-cloud/save.bin" "$TMP/unit.bin"
+docker rm -f "$B" >/dev/null; up "$B"
+put "$B" "$TMP/unit.bin"; st "$B" "$UKEY" restore >/dev/null
+[ "$(docker exec "$B" cat /home/node/.claude/projects/unit/s.jsonl)" = unit-conversation ] || fail "台の退避に会話の記録が無い"
+for f in settings.json CLAUDE.md skills agents commands plugins hooks; do docker exec "$B" test ! -e "/home/node/.claude/$f" || fail "台の退避に写す分（${f}）が入った"; done
+# symlink の settings.json はたどらない。たどると、リンクの先（Codex のログイン）が写しに入る
+docker exec "$A" sh -c 'cd ~/.claude && rm settings.json && ln -s ../.codex/auth.json settings.json'
+CKEY=$(openssl rand -base64 32)
+st "$A" "$CKEY" claude-save "$FP" >/dev/null || fail "symlink の settings.json で写しを作れない"
+docker cp -q "$A:/tmp/agent-cloud/claude-config.bin" "$TMP/claude.bin"
+putc "$B" "$TMP/claude.bin"; st "$B" "$CKEY" claude-apply >/dev/null || fail "symlink の settings.json の写しを広げられない"
+[ "$(docker exec "$B" readlink /home/node/.claude/settings.json)" = ../.codex/auth.json ] || fail "settings.json の symlink がそのまま写らない"
+docker exec "$B" grep -rl roundtrip-fake /home/node/.claude && fail "symlink の先の Codex のログインが写った"
+docker rm -f "$B" >/dev/null; echo "ok: main の ~/.claude の写し"
 finish

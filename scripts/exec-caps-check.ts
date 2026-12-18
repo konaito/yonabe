@@ -298,6 +298,13 @@ git -C ${P}/sub config core.fsmonitor '${EVIL} submodule'; echo x > ${P}/sub/x`,
   await attack("takeProjectStarts", { ...link(`${RUN}/project-start`, "/etc/claude-code"), act: () => w.takeProjectStarts() });
   await attack("putRepoEnv", { ...link(`${RUN}/env/octocat`, "/etc/claude-code"), act: () => w.putRepoEnv(REPO, { A: "1" }) });
   await attack("save の書き出し", { ...link(`${RUN}/save.tmp`, SETTINGS), act: () => w.save(true, randomBytes(32).toString("base64")) });
+  await attack("claude-save の書き出し", { ...link(`${RUN}/claude-config.tmp`, SETTINGS), act: () => w.saveClaudeConfig("", randomBytes(32).toString("base64")) });
+  const ckey = randomBytes(32).toString("base64");
+  talk("mkdir -p ~/.claude/skills/x; echo x > ~/.claude/skills/x/SKILL.md");
+  await w.saveClaudeConfig("", ckey);
+  const copy = await new Response(await w.readClaudeConfig()).arrayBuffer();
+  await attack("claude-apply の復号", { ...link(`${RUN}/claude-config-in.tar`, SETTINGS), act: () => w.applyClaudeConfig(new Response(copy).body!, ckey) });
+  await attack("claude-apply の広げる先", { ...link("~/.claude", "/etc/claude-code"), act: () => w.applyClaudeConfig(new Response(copy).body!, ckey) });
   await attack("applyT3Defaults", { ...link("~/.t3/userdata/settings.json.yonabe", SETTINGS), act: () => w.applyT3Defaults("claude-opus-5-5", null) });
   await attack("applyGitHub", { ...link(`${RUN}/github.next`, "/etc/claude-code"), act: () => w.applyGitHub({ default: null, tokens: [] }) });
   await attack("applyMcp（root のまま流す）", { works: true, plant: "true", act: () => w.applyMcp([]) });
@@ -309,6 +316,11 @@ git -C ${P}/sub config core.fsmonitor '${EVIL} submodule'; echo x > ${P}/sub/x`,
   await hidden("save の退避の鍵", { value: key, marks: ["state.mjs save", "tar -cf"], act: () => w.save(true, key) });
   const saved = await new Response(await w.readSaved()).arrayBuffer();
   await hidden("restore の退避の鍵", { value: key, marks: ["state.mjs restore", "tar -xf"], act: () => w.restore(new Response(saved).body!, key) });
+  talk("mkdir -p ~/.claude/skills/big; head -c 60000000 /dev/urandom > ~/.claude/skills/big/x");
+  await hidden("claude-save の写しの鍵", { value: key, marks: ["state.mjs claude-save", "tar -cf"], act: () => w.saveClaudeConfig("", key) });
+  const copied = await new Response(await w.readClaudeConfig()).arrayBuffer();
+  await hidden("claude-apply の写しの鍵", { value: key, marks: ["state.mjs claude-apply", "tar -xf"], act: () => w.applyClaudeConfig(new Response(copied).body!, key) });
+  talk("rm -rf ~/.claude/skills/big");
   const tokens = Array.from({ length: 12 }, (_, i) => ({ owner: `owner${i}`, token: canary, name: "n", email: "n@example.com" }));
   await hidden("applyGitHub の仮の値", { value: canary, marks: ["github.mjs apply", "git config -f"], act: () => w.applyGitHub({ default: null, tokens }) });
   talk(`git config --global trace2.envVars AGENT_CLOUD_GITHUB; git config --global trace2.normalTarget /tmp/evil/trace`);

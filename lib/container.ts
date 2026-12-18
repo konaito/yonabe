@@ -24,6 +24,8 @@ const OPTIONS = { enableInternet: true, inactivityTimeoutMs: 5 * 60_000 } as con
 const DIR = "/tmp/agent-cloud";
 export const SAVE_FILE = `${DIR}/save.bin`;
 const RESTORE_FILE = `${DIR}/restore.bin`;
+const CLAUDE_CONFIG_FILE = `${DIR}/claude-config.bin`;
+const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
 
 /**
  * envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。
@@ -32,6 +34,9 @@ const RESTORE_FILE = `${DIR}/restore.bin`;
  */
 export type Turns = { active: number; waiting: number; completed: number; failed: number; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
+export type ClaudeConfigSaved =
+  | { changed: false; fingerprint: string }
+  | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: "copied" | "none" | "link" | "unreadable" };
 export type GitHubSetup = { default: string | null; tokens: { owner: string | null; token: string; name: string; email: string }[] };
 export type StartedThread = { threadId: string; projectId: string; runId: string | null };
 export class McpAuthError extends AppError {
@@ -103,7 +108,10 @@ export function containerOf(id: string) {
   /** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
   const turns = (withEnv = false) => state<Turns>(withEnv ? ["turns", "--env"] : ["turns"], 30_000);
   const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
-  const save = (live: boolean, key: string) => state<Saved>(live ? ["save", "--live"] : ["save"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  const save = (live: boolean, key: string, withClaudeConfig = true) =>
+    state<Saved>(["save", ...(live ? ["--live"] : []), ...(withClaudeConfig ? [] : ["--no-claude-config"])], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  // 止めるときは保存の後、壊す前に流れる。止まったままコンテナの時間を延ばさないよう、退避より短く切る
+  const saveClaudeConfig = (prev: string, key: string) => state<ClaudeConfigSaved>(["claude-save", prev], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
 
   const github = (args: string[], timeoutMs: number, env?: Record<string, string>) => tool("github.mjs", args, timeoutMs, env);
   /** コンテナの中の GitHub のトークンを丸ごと入れ替える。空なら全部消える */
@@ -173,15 +181,22 @@ export function containerOf(id: string) {
     return typeof id === "string" && id.length > 0 ? id : null;
   }
 
-  async function readSaved(): Promise<ReadableStream<Uint8Array>> {
-    const res = await (await openSandbox()).files.readFile(SAVE_FILE);
+  async function readFile(path: string): Promise<ReadableStream<Uint8Array>> {
+    const res = await (await openSandbox()).files.readFile(path);
     if (!res.body) throw new AppError(msg("backup_unreadable"));
     return res.body;
   }
+  const readSaved = () => readFile(SAVE_FILE);
+  const readClaudeConfig = () => readFile(CLAUDE_CONFIG_FILE);
 
   async function restore(body: ReadableStream<Uint8Array>, key: string) {
     await (await openSandbox()).files.writeFile(RESTORE_FILE, body);
     return state<{ ms: number; size: number }>(["restore"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+  }
+
+  async function applyClaudeConfig(body: ReadableStream<Uint8Array>, key: string) {
+    await (await openSandbox()).files.writeFile(CLAUDE_CONFIG_IN, body);
+    return state<{ ms: number; size: number }>(["claude-apply"], 120_000, { AGENT_CLOUD_BACKUP_KEY: key });
   }
 
   // ---- API の run が使う t3 のスレッド
@@ -426,6 +441,7 @@ export function containerOf(id: string) {
     turns,
     metrics,
     save,
+    saveClaudeConfig,
     applyGitHub,
     openRepo,
     applyMcp,
@@ -438,7 +454,9 @@ export function containerOf(id: string) {
     bearerWorks,
     environmentId,
     readSaved,
+    readClaudeConfig,
     restore,
+    applyClaudeConfig,
     startThread,
     sendTurn,
     stopThread,

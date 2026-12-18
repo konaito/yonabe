@@ -1,20 +1,24 @@
 // コンテナの中の状態を扱う台本。Worker の Durable Object が exec で呼び、結果を標準出力の JSON 1行で読む。
 //   node state.mjs turns [--env]      動いているターンの数と、Codex のログインを書いた時刻（codexAuthAt）。--env なら、足りない変数の名前（envNeed、repo-env.mjs の take）と、
 //                                     repo で始める頼み（projectStarts、projects.mjs の takeStarts）も読んで消す
-//   node state.mjs save [--live]      保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）
+//   node state.mjs save [--live] [--no-claude-config]   保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）。
+//                                     --no-claude-config なら、~/.claude のうち main から写す分（CLAUDE_CONFIG）を入れない。main 以外の台は起こすたびに写すため
 //   node state.mjs restore            /tmp/agent-cloud/restore.bin を復号して元の場所へ戻す
+//   node state.mjs claude-save <指紋>  ~/.claude のうち main 以外の台に写す分を、1つの暗号化したファイルにまとめる（/tmp/agent-cloud/claude-config.bin）。
+//                                     写す分の名前、大きさ、時刻から作った指紋が前と同じなら、何も作らない
+//   node state.mjs claude-apply       /tmp/agent-cloud/claude-config-in.bin を復号し、~/.claude の写す分だけを置き換える。projects などは消さない
 //   node state.mjs metrics            メモリ、CPU、プロセス
 //   node state.mjs runfiles           /tmp/agent-cloud/runfiles.json（{名前: 中身}）を、歯止めが読む run のファイルとして書く
 //   node state.mjs prune <worktree>   変更が無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
 //   node state.mjs left <worktree> <branch> <base>   worktree に残るもの。origin の base より進んだコミットか push したブランチ（kept）と、変更（changes）
-// save と restore の鍵は AGENT_CLOUD_BACKUP_KEY（base64 の32バイト。退避ごとに使い捨て）で受ける。
+// save、restore、claude-save、claude-apply の鍵は AGENT_CLOUD_BACKUP_KEY（base64 の32バイト。ファイルごとに使い捨て）で受ける。
 //
 // 保存しないもの: Claude.ai のログイン（.credentials.json）、.claude.json のログインの欄、その写しが入る .claude/backups。
 // 画面から入れた Claude と GitHub の認証の情報は、環境変数と /tmp にだけあるので、ここには入らない（docs/03）。
 // Codex と Antigravity CLI のログインは保存する。Codex は ~/.codex/auth.json、agy は .t3/userdata の下にある（docs/09）。
 import { spawn, execFileSync, spawnSync } from "node:child_process";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { chmodSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { createZstdCompress, createZstdDecompress, constants } from "node:zlib";
@@ -38,6 +42,13 @@ const CODEX_PLUGIN_STAGING = ["plugins/.remote-plugin-install-staging", "plugins
 /** ~/.codex のうち、t3 の画面から入れたバイナリと、Codex が取り直すもの（plugins の写し、ログ）。~/.codex を頭に固定して外す */
 const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_PLUGIN_STAGING, ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
+// 許可リストにするのは、Claude Code が記録の置き場を足しても写さないため。plugins の data はトークンを置く plugin がありうる。.trash は外した版
+const CLAUDE_CONFIG = ["settings.json", "CLAUDE.md", "rules", "skills", "commands", "agents", "output-styles", "workflows", "plugins", "hooks"].map((x) => `.claude/${x}`);
+const CLAUDE_CONFIG_SKIP = [".claude/plugins/data", ".claude/plugins/.trash", ".claude/plugins/store"];
+// Claude Code 2.1.347 は、会話を始めるたびに plugin の版ごとの .in_use と plugins/store を書き直す。写すと、変えていない ~/.claude でも毎回写しを作り直す
+const CLAUDE_CONFIG_SKIP_NAMES = [".in_use"];
+// 値そのものか、認証の値を作る命令なので写さない（docs/03）
+const SETTINGS_DROP = ["env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "customHeadersHelper"];
 /** 動いたまま取った DB の写し。tar の除外の名前とぶつからないよう別の名前で入れ、戻すときに元の場所へ移す */
 const LIVE_DB = ".agent-cloud-live.sqlite";
 const LIVE_CODEX = ".agent-cloud-live-codex";
@@ -141,7 +152,7 @@ function loosen(paths, dir, file) {
   };
 }
 
-async function save(live) {
+async function save(live, withClaudeConfig) {
   const t0 = Date.now();
   const stage = `${RUN}/stage`;
   rmSync(stage, { recursive: true, force: true });
@@ -170,14 +181,21 @@ async function save(live) {
     for (const n of copied) codex.push(`--exclude=${CODEX}/${n}`, `--exclude=${CODEX}/${n}-wal`);
     if (copied.length) staged.push(LIVE_CODEX);
   }
+  const claudeConfig = withClaudeConfig ? [] : CLAUDE_CONFIG.map((x) => `--exclude=${x}`);
   const paths = PATHS.filter((x) => existsSync(`${HOME}/${x}`));
-  const secret = key();
   const tmp = `${RUN}/save.tmp`;
+  await packTo(["-cf", "-", ...excludes, "--anchored", ...codex, ...claudeConfig, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], tmp, key(), paths);
+  renameSync(tmp, `${RUN}/save.bin`);
+  rmSync(stage, { recursive: true, force: true });
+  return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
+}
+
+async function packTo(args, file, secret, paths) {
   const pack = async () => {
-    const { p, done } = tar(["-cf", "-", ...excludes, "--anchored", ...codex, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], ["ignore", "pipe", "pipe"]);
+    const { p, done } = tar(args, ["ignore", "pipe", "pipe"]);
     const iv = randomBytes(IV);
     const cipher = createCipheriv("aes-256-gcm", secret, iv);
-    const sink = createWriteStream(tmp, { mode: 0o600 });
+    const sink = createWriteStream(file, { mode: 0o600 });
     sink.write(iv);
     const ends = await Promise.allSettled([pipeline(p.stdout, createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } }), cipher, sink, { end: false }), done]);
     const unwritten = await new Promise((ok) => sink.end(ends[0].status === "fulfilled" ? cipher.getAuthTag() : undefined, ok));
@@ -195,9 +213,81 @@ async function save(live) {
       undo();
     }
   }
-  renameSync(tmp, `${RUN}/save.bin`);
+}
+
+async function unpackTo(file, plain) {
+  const size = statSync(file).size;
+  if (size <= IV + TAG) throw new Error("the backup file is too short");
+  const iv = Buffer.alloc(IV);
+  const tag = Buffer.alloc(TAG);
+  const fd = openSync(file, "r");
+  readSync(fd, iv, 0, IV, 0);
+  readSync(fd, tag, 0, TAG, size - TAG);
+  closeSync(fd);
+  const decipher = createDecipheriv("aes-256-gcm", key(), iv);
+  decipher.setAuthTag(tag);
+  // 最後の認証タグまで確かめてから展開する。途中で切れたものや書き換えられたものは、ここで例外になる
+  await pipeline(createReadStream(file, { start: IV, end: size - TAG - 1 }), decipher, createZstdDecompress(), createWriteStream(plain, { mode: 0o600 }));
+  return size;
+}
+
+function settingsForUnits(j) {
+  for (const k of SETTINGS_DROP) delete j[k];
+  const values = (v) => (v && typeof v === "object" ? Object.values(v) : []);
+  for (const m of values(j.extraKnownMarketplaces)) if (m?.source && typeof m.source === "object") for (const k of ["headers", "headersHelper"]) delete m.source[k];
+  for (const group of values(j.hooks).flat()) for (const h of Array.isArray(group?.hooks) ? group.hooks : []) if (h?.type === "http") delete h.headers;
+  return j;
+}
+
+// symlink はたどらない。たどると、写さないもの（projects、Codex のログイン）がリンクから入る
+async function claudeSave(prev) {
+  const t0 = Date.now();
+  const paths = CLAUDE_CONFIG.filter((x) => lstatSync(`${HOME}/${x}`, { throwIfNoEntry: false }));
+  const prune = [...CLAUDE_CONFIG_SKIP.map((x) => ["-path", x]), ...CLAUDE_CONFIG_SKIP_NAMES.map((x) => ["-name", x])].flatMap((t, i) => (i ? ["-o", ...t] : t));
+  // ディレクトリの時刻は、中で一時のファイルを作って消すだけでも変わるので、指紋に入れない
+  const entry = ["(", "-type", "d", "-printf", "%p\\t%y\\t%m\\0", ")", "-o", "-printf", "%p\\t%y\\t%s\\t%T@\\t%m\\t%l\\0"];
+  const listed = paths.length ? spawnSync("find", [...paths, "(", ...prune, ")", "-prune", "-o", ...entry], { cwd: HOME, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).stdout : "";
+  const fingerprint = createHash("sha256").update(listed.split("\0").sort().join("\0")).digest("hex");
+  if (fingerprint === prev) return { changed: false, fingerprint };
+  const stage = `${RUN}/claude-stage`;
   rmSync(stage, { recursive: true, force: true });
-  return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
+  const staged = [];
+  const file = lstatSync(`${HOME}/.claude/settings.json`, { throwIfNoEntry: false });
+  let settings = file ? (file.isFile() ? "unreadable" : "link") : "none";
+  if (file?.isFile()) {
+    try {
+      const j = JSON.parse(readFileSync(`${HOME}/.claude/settings.json`, "utf8"));
+      if (j && typeof j === "object" && !Array.isArray(j)) {
+        mkdirSync(`${stage}/.claude`, { recursive: true });
+        writeFileSync(`${stage}/.claude/settings.json`, JSON.stringify(settingsForUnits(j), null, 2), { mode: 0o600 });
+        staged.push(".claude/settings.json");
+        settings = "copied";
+      }
+    } catch {}
+  }
+  const fromHome = paths.filter((x) => !(x === ".claude/settings.json" && file?.isFile()));
+  const tmp = `${RUN}/claude-config.tmp`;
+  const args = ["-cf", "-", "--anchored", ...CLAUDE_CONFIG_SKIP.map((x) => `--exclude=${x}`), "--no-anchored", ...CLAUDE_CONFIG_SKIP_NAMES.map((x) => `--exclude=${x}`), "--files-from=/dev/null", "-C", HOME, ...fromHome];
+  await packTo(staged.length ? [...args, "-C", stage, ...staged] : args, tmp, key(), fromHome);
+  renameSync(tmp, `${RUN}/claude-config.bin`);
+  rmSync(stage, { recursive: true, force: true });
+  return { changed: true, fingerprint, path: `${RUN}/claude-config.bin`, size: statSync(`${RUN}/claude-config.bin`).size, ms: Date.now() - t0, settings };
+}
+
+async function claudeApply() {
+  const t0 = Date.now();
+  const file = `${RUN}/claude-config-in.bin`;
+  const plain = `${RUN}/claude-config-in.tar`;
+  try {
+    const size = await unpackTo(file, plain);
+    for (const x of CLAUDE_CONFIG) rmSync(`${HOME}/${x}`, { recursive: true, force: true });
+    mkdirSync(`${HOME}/.claude`, { recursive: true });
+    await tar(["-xf", plain, "-C", HOME], ["ignore", "ignore", "pipe"]).done;
+    return { ms: Date.now() - t0, size };
+  } finally {
+    rmSync(plain, { force: true });
+    rmSync(file, { force: true });
+  }
 }
 
 /**
@@ -228,19 +318,8 @@ async function stageCodexDbs(dir) {
 async function restore() {
   const t0 = Date.now();
   const file = `${RUN}/restore.bin`;
-  const size = statSync(file).size;
-  if (size <= IV + TAG) throw new Error("the backup file is too short");
-  const iv = Buffer.alloc(IV);
-  const tag = Buffer.alloc(TAG);
-  const fd = openSync(file, "r");
-  readSync(fd, iv, 0, IV, 0);
-  readSync(fd, tag, 0, TAG, size - TAG);
-  closeSync(fd);
-  const decipher = createDecipheriv("aes-256-gcm", key(), iv);
-  decipher.setAuthTag(tag);
-  // 最後の認証タグまで確かめてから展開する。途中で切れたものや書き換えられたものは、ここで例外になる
   const plain = `${RUN}/restore.tar`;
-  await pipeline(createReadStream(file, { start: IV, end: size - TAG - 1 }), decipher, createZstdDecompress(), createWriteStream(plain, { mode: 0o600 }));
+  const size = await unpackTo(file, plain);
   for (const x of [...PATHS, ".claude.json", LIVE_CODEX]) rmSync(`${HOME}/${x}`, { recursive: true, force: true });
   const { done } = tar(["-xf", plain, "-C", HOME], ["ignore", "ignore", "pipe"]);
   await done;
@@ -350,8 +429,10 @@ if (import.meta.main) {
   mkdirSync(RUN, { recursive: true });
   try {
     if (cmd === "turns") out(rest.includes("--env") ? { ...turns(), codexAuthAt: codexAuthAt(), envNeed: envNeed(), projectStarts: projectStarts() } : { ...turns(), codexAuthAt: codexAuthAt() });
-    else if (cmd === "save") out(await save(rest.includes("--live")));
+    else if (cmd === "save") out(await save(rest.includes("--live"), !rest.includes("--no-claude-config")));
     else if (cmd === "restore") out(await restore());
+    else if (cmd === "claude-save") out(await claudeSave(rest[0] ?? ""));
+    else if (cmd === "claude-apply") out(await claudeApply());
     else if (cmd === "metrics") out(metrics());
     else if (cmd === "runfiles") out(runfiles());
     else if (cmd === "prune") out(prune(rest[0]));

@@ -62,6 +62,7 @@ const container = {
   stopT3: async () => void calls.push("stopT3"),
   save: async () => (calls.push("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
   readSaved: async () => (calls.push("readSaved"), new Blob([saved]).stream()),
+  saveClaudeConfig: async () => (calls.push("saveClaudeConfig"), { changed: false, fingerprint: "f" }),
 } as unknown as LifecycleArgs[2];
 
 const ledger = new Proxy({} as LifecycleArgs[3], {
@@ -110,7 +111,7 @@ test("main は、起こして止めると session、bearer、backups、usage に
     now += 60_000;
     expect(await life.stop()).toEqual({ ok: true });
     await alarm();
-    expect(calls.filter((c) => !c.startsWith("ledger."))).toEqual(["running", "stopT3", "save", "readSaved", "destroy"]);
+    expect(calls.filter((c) => !c.startsWith("ledger."))).toEqual(["running", "stopT3", "save", "readSaved", "saveClaudeConfig", "destroy"]);
     expect([...bucket.keys()]).toEqual(["workspaces/main/2026-12-01T00:01:00.000Z.bin"]);
     expect((await life.session())?.phase).toBe("stopped");
     expect(kv.m.get("usage")).toEqual({ month: "2026-12", ms: 60_000 });
