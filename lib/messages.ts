@@ -13,6 +13,7 @@ type Pair = readonly [en: string, ja: string];
 const ERRORS = {
   // 要求の形
   no_route: ["No such path or method", "その道か method はありません"],
+  relay_code_refused: ["Yonabe does not let this page load the container's answer as a script, worker or style", "Yonabe: コンテナの答えを、この画面の script、worker、style として読ませません"],
   invalid_body: ["The body must be a JSON object", "本文は JSON のオブジェクトにしてください"],
   unknown_field: ["Unknown field: {name}", "知らない項目です: {name}"],
   url_invalid: [

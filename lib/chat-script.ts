@@ -17,20 +17,10 @@ const make = (lang: Lang) => {
 const SCRIPTS: Record<Lang, { body: string; src: string }> = { en: make("en"), ja: make("ja") };
 export const chatScript = (lang: Lang) => SCRIPTS[lang];
 
-/**
- * t3 のアプリの画面の応答か。t3 は添付や作った HTML も同じ origin で返すので、それには足さない。
- * 枠の中の表示と、t3 が sandbox や default-src で縛った応答も除く
- */
-export function isAppPage(req: Request, res: Response): boolean {
+/** スクリプトを足すのは、Assets から返す t3 の画面を、枠の外で開いたときだけ */
+export function isAppPage(req: Request): boolean {
   const dest = req.headers.get("sec-fetch-dest");
-  return (
-    req.method === "GET" &&
-    res.status === 200 &&
-    (dest === null || dest === "document") &&
-    !/^\/(api|assets|attachments)\//.test(new URL(req.url).pathname) &&
-    (res.headers.get("content-type") ?? "").startsWith("text/html") &&
-    !/sandbox|default-src|script-src/.test(res.headers.get("content-security-policy") ?? "")
-  );
+  return req.method === "GET" && (dest === null || dest === "document");
 }
 
 export function withChatScript(res: Response, lang: Lang): Response {

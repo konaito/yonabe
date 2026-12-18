@@ -168,7 +168,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 ## 画面の振り分け（#58）
 
-画面、`/ws`、HTTPのAPIは、`routes/[...path].ts`から`lib/relay.ts`が中継する。行き先は`lib/routing.ts`がenvironmentIdで決める。
+`/ws`とHTTPのAPIは、`routes/[...path].ts`から`lib/relay.ts`が中継する。行き先は`lib/routing.ts`がenvironmentIdで決める。t3の画面のファイルはコンテナから返さず、Workerが返す（下の「画面をWorkerが返す」）。画面も、行き先の台を決めてから返す。
 
 ### 振り分けを通す条件
 
@@ -236,6 +236,51 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 - 台へ中継する前に、台のbearerを読む呼び出し（`unitAccess`）で、台がalarmを持っていなければ予約し直す。中継が届く間は、コンテナが`inactivityTimeoutMs`で止まらないためである。見るのは台ごとに30秒に1回までにした
 - 台への中継が失敗したら、`main`の`suspect`と同じく、台の次の見回りを早める（30秒に1回まで）
 - 台が止まり終えた直後に、その前に台のphaseを読んだ中継が`sandbox.fetch`を呼ぶと、空のコンテナが起きることがある。その後の要求は`boxes`と台のphaseで断るので、`inactivityTimeoutMs`の5分で止まる。台に、止めた後の1回の見回り（`main`の`strayCheck`）は足していない。足すと止めた台にalarmが残り、下の「前の版に戻す」の危険が増えるためである
+
+## 画面をWorkerが返す
+
+t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`など）は、コンテナから返さず、WorkerがVoidのAssetsから返す。コンテナの中のプロセスは、t3の画面のファイルを書き換えられ、3780番に別のサーバも立てられる。画面をコンテナから返すと、そのscriptが`/yonabe`と同じoriginで動き、`/yonabe/api/`に書き込める。
+
+### 道の分け方
+
+`lib/relay.ts`の`sort`が、中継の前に要求を分ける。
+
+| 要求 | 答え |
+| --- | --- |
+| t3のサーバの道（`/api/`、`/ws`、`/.well-known/`、`/mcp`、`/oauth/`） | コンテナへ中継する。答えに`content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`と`x-content-type-options: nosniff`を足す |
+| 上の道を、同じoriginの画面がscript、worker、styleとして読む要求（`Sec-Fetch-Site: same-origin`で、`Sec-Fetch-Dest`が`script`、`worker`、`serviceworker`、`style`など） | 中継せずに403（`relay_code_refused`） |
+| 一覧（`container/t3-client.json`）にある、HTMLでないファイル | Assetsから返す。台帳もコンテナも呼ばない |
+| 画面の移動（`Sec-Fetch-Dest`が`document`、`iframe`、`frame`か、無くて`Accept`に`text/html`） | 一覧にあるHTMLならそのファイル、ほかは`index.html`をAssetsから返す。行き先の台を決め、止まっていないことを確かめてから返す |
+| ほか | 404（`no_route`） |
+
+サーバの道の5つは、t3 0.1.16を手元のDockerで動かして測った。候補の651の道を、GET、POST、PUT、DELETEで送った。`index.html`の外を返した道は、全部この5つに入った。この外の道はコンテナへ送らないので、漏れた道があってもt3の機能が止まるだけで、コンテナの答えが画面に出ることはない。t3の版を上げるときは測り直す。
+
+sandboxの文書はoriginが`null`になる。その文書から`/yonabe/api/`への書き込みは`Origin: null`で届き、`middleware/01.access.ts`が断る。CSPは重ねると厳しい側が効くので、コンテナが返すCSPでは外せない。sandboxの語は、t3が添付のHTMLに付けるものと同じにした。PDFは、Chromeでsandboxを付けても、最上位と枠の中で表示された。CSPのsandboxは文書にしか効かないので、scriptやstyleとして読む要求は中継の手前で断る。
+
+### 版をそろえる
+
+Assetsに入れる画面と、イメージのt3のサーバは同じ版にする。
+
+- `container/t3-client.json`に、t3の版、releaseのarchiveの名前とsha256、画面の全部のファイルの名前とsha256を書く。`bun scripts/t3-client.ts update`が、`container/Dockerfile`の`T3_VERSION`のreleaseから作る
+- `vite build`と`vite`の開発サーバーの始めに、`scripts/t3-client.ts`がarchiveを落とし、sha256を照らして`public/_t3/`に広げる。archiveは`~/.cache/yonabe/t3/`に置き、次からはそれを使う。版が`T3_VERSION`と違うとき、ファイルが一覧と違うとき、1ファイルが25MiBを超えるとき、ファイルが2万個を超えるときは止まる
+- `bun run build`の最後に、`bun scripts/t3-client.ts check-build`が、出力のAssetsに画面があり、Assetsより先にWorkerが動く設定（`run_worker_first`）であることを確かめる
+- イメージを組むとき、`container/t3-client-check.mjs`が、イメージの中のt3の画面のファイルを一覧と照らす。違えばイメージを組めない
+
+更新の直後は、動いているコンテナが止まるまで前のイメージのままである。その間は、Workerの画面だけが新しいt3になる。READMEの「更新」のとおり、先に「保存して止める」を押してから更新する。
+
+t3 0.1.16の画面は1113個、156MBで、いちばん大きいファイルは23,204,334バイトのwasmである。Workersの静的なファイルの上限は、1ファイル25MiB、ファイル数はFreeで2万、Paidで10万である。
+
+### キャッシュを1回消す
+
+この変更より前の版では、コンテナが書き換えた`immutable`のJSが、本物と同じ名前でブラウザのキャッシュに残りうる。Workerは、t3の画面のHTMLに1回だけ`Clear-Site-Data: "cache"`を付け、送ったことをCookieの`yonabe-cache-cleared`（HttpOnly、1年）で覚える。`"storage"`と`"cookies"`は送らない。t3の画面の設定と下書き、Accessのログインを消さないためである。
+
+1回の決め方には印のCookieを選んだ。t3の版やYonabeの版で決めると、更新のたびにキャッシュを消し、t3の大きいJSとwasmを取り直させる。毎回送ると、`immutable`が効かない。Cookieなら、ブラウザのプロファイルごとに1回になる。Cookieを消した人には、もう1回送るだけである。
+
+### 残ること
+
+- t3のAPIと`/ws`の答えは、今までどおりコンテナが決める。乗っ取られたコンテナは、Workerが返す本物の画面に、偽の会話や偽のボタンを描かせられる。t3の画面が描く中身にXSSの弱点があれば、同じoriginでscriptが動く
+- 台の印（`x-yonabe-env`と`yonabe-env`のCookie）を書き換える手口と、Service Workerを登録する手口は、同じoriginで動くscriptが前提である。この変更でその前提が無くなった。印とCookieの扱い自体は変えていない
+- この変更より前の版に戻すと、コンテナの答えがまた同じoriginの画面として動く
 
 ## environmentId
 

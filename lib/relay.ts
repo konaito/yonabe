@@ -1,4 +1,5 @@
-// t3 の画面、API、WebSocket を、environmentId で決めたコンテナへそのまま中継する（#58、docs/10 の「画面の振り分け」）。
+// t3 の API と WebSocket を、environmentId で決めたコンテナへ中継する（#58、docs/10 の「画面の振り分け」）。
+// t3 の画面のファイルはコンテナから返さず、Assets から返す。コンテナの答えは sandbox の文書にする（docs/10 の「画面を Worker が返す」）。
 // 止まっている台も、止めている途中の台も起こさない。起こすのは人が押す POST だけ（durable-objects/workspace.ts の openUnit）
 import { isAppPage, withChatScript } from "./chat-script";
 import type { MAIN_CONTAINER } from "./container";
@@ -6,6 +7,7 @@ import type { Environments } from "./fleet";
 import { errorBody, msg, render, type Lang } from "./messages";
 import { downstreamResponse, isWebSocket, upstreamRequest } from "./proxy";
 import { route, withEnvironment, withoutMark } from "./routing";
+import { CONTAINER_SANDBOX, INDEX, isNavigation, isServerPath, loadsAsCode, t3Asset, t3File, type Assets, type T3File } from "./t3-client";
 import { missingPage, unitPage } from "./unit-page";
 
 // lib/container.ts を値で読むと void/sandbox まで読み込まれ、Workers の外の scripts/routing-relay.ts から使えない
@@ -19,6 +21,7 @@ export type RelayDeps = {
   ledger: { relayInfo(): Promise<RelayInfo>; suspect(): Promise<void> };
   unit(id: string): { unitAccess(): Promise<{ bearer: string } | null>; unitSuspect(): Promise<void> };
   sandbox(id: string): Promise<Sandbox>;
+  assets: Assets;
 };
 
 /** main 以外の台が一度でも environmentId を控えた導入でだけ振り分ける。ほかは今までどおり全部を main へ送り、応答も変えない */
@@ -51,22 +54,52 @@ function mainDown(req: Request, p: Extract<Plan, { to: "main" }>, starting: bool
 const unitDown = (req: Request, env: string, phase: "stopped" | "starting", lang: Lang) => (wantsPage(req) ? unitPage(env, phase, lang) : text(render(msg("stopped"), lang), 503));
 const missing = (req: Request, lang: Lang) => (wantsPage(req) ? missingPage(lang) : Response.json(errorBody(msg("environment_not_found"), lang), { status: 404 }));
 
-async function forward(req: Request, sandbox: Sandbox, bearer: string, pin: string | null, lang: Lang, suspect: () => Promise<void>): Promise<Response> {
+/** 中継の答えは、t3 が付けた CSP に重ねて sandbox にする。CSP は重ねると厳しい側になるので、コンテナは外せない */
+function contained(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.append("content-security-policy", CONTAINER_SANDBOX);
+  headers.set("x-content-type-options", "nosniff");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+async function appPage(req: Request, assets: Assets, page: T3File, pin: string | null, lang: Lang): Promise<Response> {
+  const res = await t3Asset(assets, req, page, pin === null);
+  if (res.status !== 200 || !isAppPage(req)) return res;
+  return withChatScript(pin ? withEnvironment(req, res, pin) : res, lang);
+}
+
+type Target = { sandbox: Sandbox; bearer: string; pin: string | null; suspect: () => Promise<void> };
+async function forward(req: Request, page: T3File | null, t: Target, d: RelayDeps): Promise<Response> {
+  if (page) return appPage(req, d.assets, page, t.pin, d.lang);
   try {
-    const res = await sandbox.fetch(3780, upstreamRequest(withoutMark(req), bearer));
+    const res = await t.sandbox.fetch(3780, upstreamRequest(withoutMark(req), t.bearer));
     if (res.status === 101) return res;
-    const out = downstreamResponse(res);
-    if (!isAppPage(req, res)) return out;
-    // withEnvironment は downstreamResponse の後。先に呼ぶと、足した Cookie が落ちる
-    return withChatScript(pin ? withEnvironment(req, out, pin) : out, lang);
+    return contained(downstreamResponse(res));
   } catch (e) {
     console.error(`relay: ${e instanceof Error ? e.message : e}`);
-    await suspect();
-    return text(render(msg("container_unreachable"), lang), 502);
+    await t.suspect();
+    return text(render(msg("container_unreachable"), d.lang), 502);
   }
 }
 
+/**
+ * コンテナへ送るのは t3 のサーバの道だけ。画面の静的なファイルと画面の移動は Assets から返し、ほかは断る。
+ * page が null でなければ、行き先の台を決めて止まっていないことを確かめた後、その HTML を Assets から返す
+ */
+function sort(req: Request, lang: Lang): { page: T3File | null } | Response {
+  const path = new URL(req.url).pathname;
+  if (isServerPath(path)) return loadsAsCode(req) ? text(render(msg("relay_code_refused"), lang), 403) : { page: null };
+  const file = t3File(path);
+  if (file && (req.method === "HEAD" || (req.method === "GET" && !file.html))) return { page: file };
+  if (isNavigation(req)) return { page: file?.html ? file : INDEX };
+  return Response.json(errorBody(msg("no_route"), lang), { status: 404 });
+}
+
 export async function relay(req: Request, d: RelayDeps): Promise<Response> {
+  const sorted = sort(req, d.lang);
+  if (sorted instanceof Response) return sorted;
+  const { page } = sorted;
+  if (page && !page.html) return t3Asset(d.assets, req, page, true);
   const info = await d.ledger.relayInfo();
   const p = plan(req, info.environments);
   if (p.to === "missing") return missing(req, d.lang);
@@ -78,7 +111,7 @@ export async function relay(req: Request, d: RelayDeps): Promise<Response> {
       await d.ledger.suspect();
       return mainDown(req, p, true, d.lang);
     }
-    return forward(req, sandbox, info.main.bearer, p.pin, d.lang, () => d.ledger.suspect());
+    return forward(req, page, { sandbox, bearer: info.main.bearer, pin: p.pin, suspect: () => d.ledger.suspect() }, d);
   }
   // 台帳が数えていない台は止まり終えている。台の Durable Object を呼ばずに断り、開いたままのタブのつなぎ直しで呼び続けない
   if (!info.up.includes(p.id)) return unitDown(req, p.env, "stopped", d.lang);
@@ -90,5 +123,5 @@ export async function relay(req: Request, d: RelayDeps): Promise<Response> {
     await unit.unitSuspect();
     return unitDown(req, p.env, "starting", d.lang);
   }
-  return forward(req, sandbox, access.bearer, p.env, d.lang, () => unit.unitSuspect());
+  return forward(req, page, { sandbox, bearer: access.bearer, pin: p.env, suspect: () => unit.unitSuspect() }, d);
 }

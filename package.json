@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && bun scripts/t3-client.ts check-build",
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "setup": "bun scripts/setup.ts",
