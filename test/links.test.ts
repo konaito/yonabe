@@ -601,6 +601,22 @@ test("find: 行ごとに何が当たったかを出し、名前の一部だけ�
   expect(gate(["find", "orbit"]).out).toContain("octo/orbit | matched: name |");
   expect(gate(["find", "rounding"]).out).toContain("octo/tax | matched: past work |");
 });
+test("門: 英字3字以下の語が説明や過去の題の途中に当たっただけでは、確かな当たりと数えない", () => {
+  ask("ST の計算と OF の解析をするツール");
+  const out = gate(["find", "st", "of"]).out;
+  expect(out).toContain("octo/shop-app | matched: short word in the description (st) |");
+  expect(out).toContain("octo/tax | matched: short word in past work (of) |");
+  expect(out).toContain("Each of these matched only part of a name or a short word");
+  expect(gate(["start", "octo/shop-app", "--reason", "説明に st"]).code).toBe(2);
+  expect(gate(["start", "octo/tax", "--reason", "題に of"]).code).toBe(2);
+  ask("領収書のカメラ");
+  expect(gate(["find", "領"]).out).toContain("octo/receipt-cam | matched: short word in the description (領) |");
+  expect(gate(["start", "octo/receipt-cam", "--reason", "x"]).code).toBe(2);
+  ask("領収書のカメラ");
+  gate(["find", "領収"]);
+  expect(gate(["start", "octo/receipt-cam", "--reason", "x"]).code).toBe(0);
+  expect(started()).toEqual(["octo/receipt-cam"]);
+});
 
 // ---- 台に置く対象の会話（#63）
 

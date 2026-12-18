@@ -220,28 +220,45 @@ function said(thread) {
   } catch {}
   return undone(thread);
 }
-/** 点の付け方は前と同じ。名前、説明、過去の題、名前の一部のどれで当たったかも返す */
+/** 説明と題は空白を詰めて部分で比べるので、英字3字以下の語は関係のない語の途中に当たる（#81 で mo が Pokemon と model に当たった） */
+const short = (w) => (/^[\x00-\x7f]*$/.test(w) ? w.length <= SHORT_NAME : w.length < 2);
+
+/** 点の付け方は前と同じ。名前、説明、過去の題、名前の一部、短い語のどれで当たったかも返す */
 export function match(r, words) {
   const name = squash(r.name.split("/")[1]);
   const full = squash(r.name);
   const about = squash(r.description ?? "");
   const titles = (r.sessions ?? []).map((s) => squash(s.title));
   const keys = [...new Set([...words.map(squash), squash(words.join(""))])].filter(Boolean);
-  const m = { n: 0, name: false, description: false, past: false, part: null };
+  const m = { n: 0, name: false, description: false, past: false, part: null, shortAbout: null, shortPast: null };
   for (const w of keys) {
     const inName = name === w ? 20 : name.includes(w) || (w.length > 3 && w.includes(name) && name.length > 3) ? 10 : full.includes(w) ? 5 : 0;
-    m.n += inName + (about.includes(w) ? 4 : 0) + (titles.some((t) => t.includes(w)) ? 6 : 0);
+    const inAbout = about.includes(w);
+    const inPast = titles.some((t) => t.includes(w));
+    m.n += inName + (inAbout ? 4 : 0) + (inPast ? 6 : 0);
     if (inName === 20) m.name = true;
     else if (inName > 0) m.part ??= w;
-    if (about.includes(w)) m.description = true;
-    if (titles.some((t) => t.includes(w))) m.past = true;
+    if (inAbout && short(w)) m.shortAbout ??= w;
+    else if (inAbout) m.description = true;
+    if (inPast && short(w)) m.shortPast ??= w;
+    else if (inPast) m.past = true;
   }
   return m;
 }
 export const score = (r, words) => match(r, words).n;
 const strong = (m) => m.name || m.description || m.past;
-const matched = (m) => `matched: ${[m.name && "name", m.description && "description", m.past && "past work", m.part && `part of the name (${m.part})`].filter(Boolean).join(", ")}`;
-const WEAK = "Each of these matched only part of a name, not a whole name, a description or past work. That alone does not show that the user means one of them. If none is clearly what the user asked for, say that no repository was found, or ask.";
+const matched = (m) =>
+  `matched: ${[
+    m.name && "name",
+    m.description && "description",
+    m.past && "past work",
+    m.part && `part of the name (${m.part})`,
+    !m.description && m.shortAbout && `short word in the description (${m.shortAbout})`,
+    !m.past && m.shortPast && `short word in past work (${m.shortPast})`,
+  ]
+    .filter(Boolean)
+    .join(", ")}`;
+const WEAK = "Each of these matched only part of a name or a short word, not a whole name, a description or past work. That alone does not show that the user means one of them. If none is clearly what the user asked for, say that no repository was found, or ask.";
 
 /** start は、その発言の後の find で Claude が見た候補と、当たり方の強さを読む */
 function recordFind(thread, hits) {
@@ -292,7 +309,7 @@ function gate(d, repo, thread) {
   writeTurn(thread, { ...t, shown: [...shown, repo].slice(-MAX_SHOWN) });
   throw new Fail(
     [
-      `Nothing was started yet. The user's message does not name ${repo}, and in the searches since that message it ${seen.length ? "matched only part of its name" : "did not come up"}. That alone does not show that the user means it. Check it against what the user asked for. ${CLUES.replace("Descriptions and titles", "The description and README")}`,
+      `Nothing was started yet. The user's message does not name ${repo}, and in the searches since that message it ${seen.length ? "matched only part of its name or a short word" : "did not come up"}. That alone does not show that the user means it. Check it against what the user asked for. ${CLUES.replace("Descriptions and titles", "The description and README")}`,
       `Description: ${about}`,
       text ? `README (the start): ${text}` : "The README could not be read, or there is none.",
       `If this shows that ${repo} is what the user asked for, run the same start command again. If not, do not start it: if other repositories may fit, show them and ask which one; if none fits, say that no repository was found.`,
