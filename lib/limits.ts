@@ -162,9 +162,11 @@ export type StopReason = "idle" | "max-session" | "month-limit" | "disabled" | "
  * latest は会話が書き換えられる DB から読むので、今より先の時刻と数でない値は数えない。少し先なだけなら、次の見回りで数える
  */
 export function turnSeenAt(a: { prev: number; now: number; active: boolean; latest?: unknown }): number {
-  const latest = typeof a.latest === "number" && Number.isFinite(a.latest) && a.latest <= a.now ? a.latest : a.prev;
-  return Math.max(a.prev, latest, a.active ? a.now : a.prev);
+  return Math.max(a.prev, recordedTurnAt(a.latest, a.now) ?? a.prev, a.active ? a.now : a.prev);
 }
+
+/** t3 の記録の一番新しいターンの時刻のうち、数えてよいもの。今より先の時刻と数でない値は undefined */
+export const recordedTurnAt = (latest: unknown, now: number) => (typeof latest === "number" && Number.isFinite(latest) && latest <= now ? latest : undefined);
 
 /**
  * 動いているコンテナを止める理由。無ければ null。

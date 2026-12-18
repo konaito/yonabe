@@ -1,4 +1,6 @@
 // 動いている間の保存（checkpoint）をいつ取るか。Workspace の Durable Object の1分ごとの見回りが呼ぶ
+import { recordedTurnAt } from "./limits";
+
 export const CHECKPOINT_MS = 10 * 60_000;
 
 export type CheckpointInput = {
@@ -12,6 +14,8 @@ export type CheckpointInput = {
   seenCodexAuthAt: number | null | undefined;
   /** いまの時刻。ファイルが無ければ null、古いイメージで分からなければ undefined */
   codexAuthAt: number | null | undefined;
+  /** t3 の記録の一番新しいターンの時刻（lib/container.ts の Turns）。前の版のイメージと run だけの台は undefined */
+  latestTurnAt?: unknown;
 };
 
 /**
@@ -21,10 +25,14 @@ export type CheckpointInput = {
 export const codexAuthChanged = (seen: number | null | undefined, now: number | null | undefined) =>
   seen !== undefined && now !== undefined && now !== null && now !== seen;
 
-/** ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に保存する */
+/**
+ * ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に保存する。
+ * 見回りの間に始まって終わったターンは、記録の時刻が前の保存より新しいことで知る（#75）。記録は会話が書き換えられるので、先の時刻は数えない
+ */
 export function checkpointDue(i: CheckpointInput): boolean {
   if (i.deferred) return false;
   if (i.wasActive && !i.active) return true;
   if (i.active && i.now - i.savedAt >= CHECKPOINT_MS) return true;
+  if (!i.active && (recordedTurnAt(i.latestTurnAt, i.now) ?? -Infinity) > i.savedAt) return true;
   return codexAuthChanged(i.seenCodexAuthAt, i.codexAuthAt);
 }
