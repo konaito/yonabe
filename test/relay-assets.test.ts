@@ -2,7 +2,7 @@
 // 偽のコンテナは、どの道にも script を入れた HTML と JS を返す。コンテナの中の node が画面のファイルを書き換えた形と、
 // 3780番に別のサーバを立てた形の両方に当たる
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { relay, type RelayDeps } from "../lib/relay";
@@ -213,4 +213,28 @@ test("void deploy が読む Build Output（.cloudflare/output）でも、同じ2
   expect(outputProblem(out)).toContain("runWorkerFirst");
   write({ assets: { runWorkerFirst: ["/**"] }, env: {} });
   expect(outputProblem(out)).toContain("ASSETS");
+});
+
+test("release を落として広げる処理は、vite が動く Node でも動く（キャッシュが空の初めてのビルド）", async () => {
+  const work = mkdtempSync(join(tmpdir(), "yonabe-node-dl-"));
+  mkdirSync(join(work, "src/t3-0.0.0/client"), { recursive: true });
+  writeFileSync(join(work, "src/t3-0.0.0/client/index.html"), INDEX);
+  expect(Bun.spawnSync(["tar", "-czf", join(work, "t3.tar.gz"), "-C", join(work, "src"), "t3-0.0.0"]).exitCode).toBe(0);
+  const body = readFileSync(join(work, "t3.tar.gz"));
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(body) });
+  try {
+    const expected = `sha256-${new Bun.CryptoHasher("sha256").update(body).digest("base64")}`;
+    const run = (want: string) =>
+      Bun.spawn(["node", "--input-type=module", "-e", `const m = await import(process.argv[1]); await m.download(process.argv[2], process.argv[3], process.argv[4]); m.untar(process.argv[3], process.argv[5]);`, join(import.meta.dir, "../scripts/t3-client.ts"), `http://127.0.0.1:${server.port}/t3.tar.gz`, join(work, "got.tar.gz"), want, join(work, "out")], { stdout: "pipe", stderr: "pipe" });
+    mkdirSync(join(work, "out"));
+    const ok = run(expected);
+    expect([await ok.exited, await new Response(ok.stderr).text()]).toEqual([0, ""]);
+    expect(readFileSync(join(work, "out/client/index.html"), "utf8")).toBe(INDEX);
+    const bad = run(`sha256-${"A".repeat(43)}=`);
+    expect(await bad.exited).not.toBe(0);
+    expect(await new Response(bad.stderr).text()).toContain("is not sha256-");
+  } finally {
+    server.stop(true);
+    rmSync(work, { recursive: true, force: true });
+  }
 });

@@ -4,9 +4,11 @@
 //   bun scripts/t3-client.ts update     container/Dockerfile の T3_VERSION の release から lock を作り直す。t3 の版を上げるときに流す
 //   bun scripts/t3-client.ts check-build  ビルドした Worker が、全部の道で Assets より先に動き、画面のファイルを持つかを確かめる（bun run build が呼ぶ）
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { T3_CLIENT_DIR, type T3ClientLock } from "../lib/t3-client.ts";
 
@@ -40,17 +42,24 @@ function listFiles(dir: string): string[] {
     .sort();
 }
 
-async function download(url: string, file: string, expected: string | null): Promise<string> {
+export async function download(url: string, file: string, expected: string | null): Promise<string> {
   const res = await fetch(url);
   if (!res.ok || !res.body) throw new Error(`GET ${url} returned HTTP ${res.status}`);
   const hash = createHash("sha256");
   const tmp = `${file}.part-${process.pid}`;
-  const sink = Bun.file(tmp).writer();
-  for await (const chunk of res.body) {
-    hash.update(chunk);
-    sink.write(chunk);
+  const sink = createWriteStream(tmp);
+  try {
+    for await (const chunk of res.body) {
+      hash.update(chunk);
+      if (!sink.write(chunk)) await new Promise((resolve) => sink.once("drain", resolve));
+    }
+    sink.end();
+    await finished(sink);
+  } catch (e) {
+    sink.destroy();
+    rmSync(tmp, { force: true });
+    throw e;
   }
-  await sink.end();
   const got = `sha256-${hash.digest("base64")}`;
   if (expected && got !== expected) {
     rmSync(tmp, { force: true });
@@ -69,11 +78,15 @@ async function extractClient(lock: Pick<T3ClientLock, "version" | "archive" | "s
     await download(`${RELEASES}/v${lock.version}/${lock.archive}`, archive, lock.sha256);
   }
   const work = mkdtempSync(join(tmpdir(), "yonabe-t3-client-"));
-  const tar = Bun.spawnSync(["tar", "-xzf", archive, "-C", work, "--strip-components=1"], { stderr: "pipe" });
-  if (tar.exitCode !== 0) throw new Error(`tar failed: ${tar.stderr.toString()}`);
+  untar(archive, work);
   const dir = join(work, "client");
   if (!existsSync(join(dir, "index.html"))) throw new Error(`${lock.archive} has no client/index.html`);
   return { dir, done: () => rmSync(work, { recursive: true, force: true }) };
+}
+
+export function untar(archive: string, into: string): void {
+  const tar = spawnSync("tar", ["-xzf", archive, "-C", into, "--strip-components=1"], { stdio: ["ignore", "ignore", "pipe"] });
+  if (tar.status !== 0) throw new Error(`tar failed: ${tar.error?.message ?? tar.stderr.toString()}`);
 }
 
 /** dir の中身が lock の配るファイルと同じか。違いを文で返す。同じなら空 */
