@@ -43,7 +43,8 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 ## Gotchas
 
-- 手元の vite では、画面を続けて開き直すと中継が「コンテナに届きませんでした」を返すことがある。差し込みを外しても出る。開き直せば出る
+- 手元の vite では、中継が「Container port connection closed unexpectedly.」で失敗し、画面が「コンテナに届きませんでした」になることがある（#2）。差し込みを外しても出る。`/yonabe` の「開く」で着く `/#no-project` でも出る。エラーの画面は、`document.contentType` が `text/plain` で、`performance.getEntriesByType('navigation')[0].responseStatus` が 502 になる
+- エラーの画面が出たら、`agent-browser reload` で読み込み直す。hash だけが違う URL を `open` しても、ページは取り直されず、エラーの画面が残る（#73、#9）。取り直したかは、前に `window` に置いた印が消えたことで見る。回数を数えるときに `open` で開き直すと、同じ失敗を何度も数える
 - `agent-browser` の `fill` の直後の Enter が効かず、文が入力欄に残ることがある。送れたかを見てから待つ
 - `client/chat.js` は長くキャッシュされる。通信を塞いでも「スクリプトが無い状態」にはならない
 - 対象の会話を開いたまま元の会話の道を開くと、つながりが ready の間は対象へ移る。正しい動き

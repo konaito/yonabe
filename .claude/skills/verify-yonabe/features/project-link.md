@@ -47,6 +47,8 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 
 ## Gotchas
 - 一度 repo を開くと、t3 の新しい会話の既定がその repo になる。「or start without a project」を押してから送る
+- `/yonabe` の「開く」で下書きに着いても、パンくずの `nav ol .lucide-message-square-dashed` が出るまで送らない。入力欄はこの印より先に出ることがある。印の前に文を入れて送ると、前に開いた repo の会話になったことがある（#9 で1回）。docs/08 のとおり、書きかけの文があると画面のスクリプトは No project に選び直さない
+- 候補の選び方を本物のターンで見るときは、Claude が非公開の repo を選んで clone することがある（#9 で5回。うち2回は頼んだものと違う repo だった）。選ばれたら `starting` のうちに `POST /yonabe/api/links/revert` で戻す。依頼は読むだけにし、試験用の repo の外で書き込みが起きる依頼は送らない
 - origin のヘッダが無い POST は 403
 - 対象の会話の id は `mcp:…` で、画面の道では `mcp%3A…` になる
 - `container/` の hook と `managed-settings.json` を変えたら、イメージから組み直す。`docker cp` で入れ替えるときは、root の持ち物にする
