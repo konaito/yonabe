@@ -27,9 +27,10 @@
 
 ```sh
 export AC_SESSION=<使ったことのない名前>
+ROOT=$PWD   # cloud.sh と同じ版の checkout の絶対パス。checkout の外から流すときは、その場所にする
 D=<本体の checkout>/artifacts/verify/<日時>; mkdir -p "$D"
 t3() { agent-browser --session "$AC_SESSION" open "$1" >/dev/null; agent-browser --session "$AC_SESSION" wait 3000 >/dev/null; }
-inside() { scripts/cloud.sh term scripts/mcp-gateway-inside.sh "$D/$1.png" "${@:2}"; }
+inside() { scripts/cloud.sh term "$ROOT/scripts/mcp-gateway-inside.sh" "$D/$1.png" "${@:2}"; }
 calls() { scripts/cloud.sh mcp | jq -r '.calls[]|"\(.at/1000|todate) \(.tool) \(.outcome) container=\(.container) runs=\(.runs|join(","))"' | head -"$1"; }
 
 # 1. 登録する前

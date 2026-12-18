@@ -1,7 +1,7 @@
 #!/bin/sh
 # Worker がコンテナで流すコマンドの capability を、会話の側から見る。本番のコンテナには docker exec が無いので、t3 の画面の端末で流す（docs/03 の「Workerのコマンドからcapabilityを外す」）。
 #
-#   scripts/cloud.sh term scripts/exec-caps-inside.sh <png> <命令>
+#   scripts/cloud.sh term "$PWD/scripts/exec-caps-inside.sh" <png> <命令>
 #
 #   watch [秒]   裏で /proc を見張り、/opt/agent-cloud/ の台本、sandbox-shim、t3 auth session issue が動いたら、capability と no-new-privs と、
 #                この端末から environ を開けるかを /tmp/exec-caps-watch.log に書く。setpriv と sh の段は飛ばし、最後に動くプロセスを書く。既定は300秒。すぐ戻る

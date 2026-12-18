@@ -1,7 +1,7 @@
 #!/bin/sh
 # 外部の MCP の中継を、コンテナの中から確かめる。本番のコンテナには docker exec が無いので、t3 の画面の端末で流す（features/mcp-gateway.md）。
 #
-#   scripts/cloud.sh term scripts/mcp-gateway-inside.sh <png> <命令>
+#   scripts/cloud.sh term "$PWD/scripts/mcp-gateway-inside.sh" <png> <命令>
 #
 #   none             登録の無い名前へ送る。名前の引き方、断り方、置かれた設定のファイルを出す
 #   tools <サーバ>   置かれた設定、get_me、許していない create_repository（名前は空で、作れない）、tools/list の数

@@ -25,7 +25,7 @@ function cloud(argv: string[], steps: Step[] = [], env: Record<string, string> =
   const found = Bun.spawnSync(["bash", "-c", "command -v agent-browser"], opts).stdout.toString().trim();
   if (found !== bin) throw new Error(`偽の agent-browser が先頭に無い: ${found}`);
   const r = Bun.spawnSync(["bash", join(root, "scripts/cloud.sh"), ...argv], opts);
-  const calls = readFileSync(join(dir, "calls.log"), "utf8");
+  const calls = existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8") : "";
   const count = (line: string) => calls.split("\n").filter((c) => c === line).length;
   const sent = Number(existsSync(join(dir, "sent")) ? readFileSync(join(dir, "sent"), "utf8") : 0);
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), calls, count, sent };
@@ -128,3 +128,48 @@ test("台本は、$ の変数のすぐ後に ASCII でない文字を続けず�
   );
   expect(found).toEqual([]);
 });
+
+const TERM = { FAKE_PATH: "/draft/d1", FAKE_TERMINAL: "1", AC_TERM_WAIT: "0" };
+const typed = (calls: string) => calls.split("\n").filter((c) => c.startsWith("keyboard inserttext "));
+const scratch = () => mkdtempSync(join(tmpdir(), "yonabe-term-"));
+function probe(body: string) {
+  const file = join(scratch(), "probe.sh");
+  writeFileSync(file, body);
+  return file;
+}
+
+test("cloud.sh term は、台本を base64 にして端末に1回だけ入れ、引数を付けて流す", () => {
+  const file = probe("echo probe\n");
+  const r = cloud(["term", file, join(scratch(), "t.png"), "watch", "300"], [], TERM);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  const body = Buffer.from("echo probe\n").toString("base64");
+  expect(typed(r.calls)).toEqual([`keyboard inserttext clear; f=$(mktemp); echo ${body} | base64 -d > $f; clear; sh $f watch 300; rm -f $f`]);
+  expect(r.count("press Enter")).toBe(1);
+}, SLOW);
+
+const unusable: [string, () => string][] = [
+  ["無い台本", () => join(scratch(), "missing.sh")],
+  ["checkout の外から相対パスで渡した台本", () => "scripts/boot-probe.sh"],
+  ["ディレクトリ", scratch],
+  ["空の台本", () => probe("")],
+];
+for (const [name, path] of unusable) {
+  test(`cloud.sh term は、${name}を渡すと、ブラウザに何も送らずに失敗にする`, () => {
+    const script = path();
+    const r = cloud(["term", script, join(scratch(), "t.png")], [], TERM);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^FAIL: /);
+    expect(r.err).toContain(script);
+    expect(r.calls).toBe("");
+  }, SLOW);
+}
+
+test.skipIf(process.getuid?.() === 0)("cloud.sh term は、読めない台本を渡すと、ブラウザに何も送らずに失敗にする", () => {
+  const script = probe("echo probe\n");
+  chmodSync(script, 0o000);
+  const r = cloud(["term", script, join(scratch(), "t.png")], [], TERM);
+  expect(r.code).toBe(1);
+  expect(r.err).toMatch(/^FAIL: /);
+  expect(r.calls).toBe("");
+}, SLOW);
