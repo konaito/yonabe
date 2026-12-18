@@ -55,7 +55,8 @@ out=$(unit "$S" t-1 "$HOOK")
 has "台の No project の会話では、/yonabe の Open へのリンクを出すよう伝える" "](/yonabe)" "$out"
 has "台の No project の会話では、頼んだ文をコードブロックで返すよう伝える" "code block" "$out"
 lacks "台の No project の会話では、repo の選び方を伝えない" "yonabe-project start" "$out"
-is "台では、戻した repo があっても発言のときに何も出さない" "$(unit "$S" t-2 "$PROMPT")" ""
+out=$(unit "$S" t-2 "$PROMPT; echo end=\$?")
+is "台では、戻した repo があっても発言のときに何も出さない" "$out" "end=0"
 out=$(unit "$S" t-1 "$START; echo exit=\$?")
 has "台からは頼めない。終了コード2で終える" "exit=2" "$out"
 has "台から頼むと、/yonabe の Open へのリンクを出すよう返す" "](/yonabe)" "$out"
@@ -63,7 +64,8 @@ lacks "台から頼んでも、選んだとは返さない" "is chosen" "$out"
 has "台では find も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project find app; echo exit=\$?")"
 has "台では一覧も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project; echo exit=\$?")"
 has "コマンドが自分の環境変数を消しても、祖先の claude の値で断る" "exit=2" "$(unit "$S" t-1 "env -u YONABE_ENTRANCE $START; echo exit=\$?")"
-is "台からの頼みは、ファイルを置かない" "$(ex 'ls /tmp/agent-cloud/project-start | wc -l')" "0"
+files=$(docker exec -u node "$C" ls -A /tmp/agent-cloud/project-start)
+is "台からの頼みは、ファイルを置かない" "$files" ""
 
 echo "## t3（$(ex 't3 --version' | tail -1)）の文書に無い口。/ws の thread.archive と、No project の会話の形"
 docker exec -u root "$C" sh -c 'mkdir -p /etc/cloudflare/certs; touch /etc/cloudflare/certs/cloudflare-containers-ca.crt'
