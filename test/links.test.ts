@@ -424,9 +424,9 @@ test("名指し: repo の名前が、本人の文の英数字の語の並びと�
   expect(named("octo/shop-app", "ShopAppの続きやろう")).toBe(true);
   expect(named("octo/shop-app", "the shop app の README")).toBe(true);
   expect(named("octo/shop-app", "ＳｈｏｐＡｐｐ の README")).toBe(true);
-  expect(named("octo/x-tl-digest", "octo/x-tl-digest の README を1行で")).toBe(true);
-  expect(named("octo/orbit", "orbit の README")).toBe(true);
-  expect(named("octo/orbit", "quantum chemistry: molecular orbital")).toBe(false);
+  expect(named("octo/my-tl-feed", "octo/my-tl-feed の README を1行で")).toBe(true);
+  expect(named("octo/atom", "atom の README")).toBe(true);
+  expect(named("octo/atom", "physics of the atomic nucleus")).toBe(false);
   expect(named("octo/home-camera", "撮った領収書が届くカメラ、camera の README")).toBe(false);
   expect(named("octo/line-chat", "LINE の chat の README")).toBe(false);
   expect(named("octo/shop-app", "shopping app")).toBe(false);
@@ -435,14 +435,14 @@ test("名指し: repo の名前が、本人の文の英数字の語の並びと�
 });
 test("名指し: 3字以下の名前は、owner/name の形で書かれたときだけ名指しと見る（#81）", async () => {
   const { named } = await import("../container/projects.mjs");
-  expect(named("octo/x", "X のタイムラインから作るニュースレター")).toBe(false);
-  expect(named("octo/pr", "PR を出して")).toBe(false);
-  expect(named("octo/app", "Tauri の app の README")).toBe(false);
-  expect(named("octo/x", "octo/x の README")).toBe(true);
-  expect(named("octo/x", "https://github.com/Octo/X.")).toBe(true);
-  expect(named("octo/x", "octo/xyz の README")).toBe(false);
-  expect(named("octo/x", "foocto/x の README")).toBe(false);
-  expect(named("octo/nim", "nim の README")).toBe(false);
+  expect(named("octo/ai", "AI で要約するニュースレター")).toBe(false);
+  expect(named("octo/qa", "QA の手順を書いて")).toBe(false);
+  expect(named("octo/ui", "Tauri の ui の README")).toBe(false);
+  expect(named("octo/ai", "octo/ai の README")).toBe(true);
+  expect(named("octo/ai", "https://github.com/Octo/AI.")).toBe(true);
+  expect(named("octo/ai", "octo/aiq の README")).toBe(false);
+  expect(named("octo/ai", "foocto/ai の README")).toBe(false);
+  expect(named("octo/sql", "sql の README")).toBe(false);
   expect(named("octo/ramen", "ramen の README")).toBe(true);
 });
 const said = (prompt: unknown, thread = "src") => {
@@ -509,13 +509,13 @@ beforeAll(() => {
   mkdirSync(join(gdir, "bin"));
   writeFileSync(
     join(gdir, "bin/gh"),
-    '#!/bin/sh\ncase "$*" in *repos/octo/orbit/readme*) printf "# Orbit\\n\\nA game about planets.\\n"; exit 0 ;; esac\nexit 1\n',
+    '#!/bin/sh\ncase "$*" in *repos/octo/atom/readme*) printf "# Atom\\n\\nA text editor.\\n"; exit 0 ;; esac\nexit 1\n',
     { mode: 0o755 },
   );
   const repos = [
     { name: "octo/home-camera", description: null, pushedAt: now, archived: false },
-    { name: "octo/orbit", description: null, pushedAt: now - 1, archived: false },
-    { name: "octo/receipt-cam", description: "撮ると Google Drive のフォルダに届く領収書カメラ", pushedAt: now - 2, archived: false },
+    { name: "octo/atom", description: null, pushedAt: now - 1, archived: false },
+    { name: "octo/paper-snap", description: "撮った領収書を Drive のフォルダに送るカメラ", pushedAt: now - 2, archived: false },
     { name: "octo/shop-app", description: "Online store", pushedAt: now - 3, archived: false },
     { name: "octo/tax", description: null, pushedAt: now - 4, archived: false },
   ];
@@ -532,8 +532,10 @@ const gate = (args: string[], thread = "g1", stdin?: unknown) => {
 };
 const ask = (prompt: string, thread = "g1") => expect(gate(["said"], thread, { prompt }).code).toBe(0);
 const started = () => JSON.parse(gate(["take"]).out).map((x: { repo: string }) => x.repo);
+const inThread = (thread: string) => ({ ask: (prompt: string) => ask(prompt, thread), gate: (args: string[]) => gate(args, thread) });
 test("門: 名指しでなく、その発言の後に find も無ければ始めず、find を求める", () => {
-  ask("撮った領収書が Google Drive に届くカメラの README");
+  const { ask, gate } = inThread("gate-1");
+  ask("撮った領収書が Drive に届くカメラの README");
   const r = gate(["start", "octo/home-camera", "--reason", "名前がカメラ"]);
   expect(r.code).toBe(2);
   expect(r.err).toContain("Nothing was started");
@@ -541,48 +543,73 @@ test("門: 名指しでなく、その発言の後に find も無ければ始め
   expect(started()).toEqual([]);
 });
 test("門: 本人の発言が名指しした repo は、find が無くても始める", () => {
+  const { ask, gate } = inThread("gate-2");
   ask("shop-app の README");
   expect(gate(["start", "octo/shop-app", "--reason", "名前が合う"]).code).toBe(0);
   expect(started()).toEqual(["octo/shop-app"]);
 });
-test("門: その発言の後の find が、説明、過去の題、名前全体のどれかで当てた repo は始める", () => {
-  ask("撮った領収書が Google Drive に届くカメラの README");
-  expect(gate(["find", "receipt", "camera", "領収書"]).code).toBe(0);
-  expect(gate(["start", "octo/receipt-cam", "--reason", "説明が合う"]).code).toBe(0);
+test("門: その発言の後の find が、説明か過去の題で当てた repo は始める", () => {
+  const { ask, gate } = inThread("gate-3");
+  ask("撮った領収書が Drive に届くカメラの README");
+  expect(gate(["find", "paper", "camera", "領収書"]).code).toBe(0);
+  expect(gate(["start", "octo/paper-snap", "--reason", "説明が合う"]).code).toBe(0);
   ask("税の丸めの続き");
   gate(["find", "rounding"]);
   expect(gate(["start", "octo/tax", "--reason", "題が合う"]).code).toBe(0);
-  ask("ゲームの README");
-  gate(["find", "orbit"]);
-  expect(gate(["start", "octo/orbit", "--reason", "名前が合う"]).code).toBe(0);
-  expect(started()).toEqual(["octo/receipt-cam", "octo/tax", "octo/orbit"]);
+  expect(started()).toEqual(["octo/paper-snap", "octo/tax"]);
+});
+test("門: find の語が repo の名前と同じだっただけでは、名指しと見ず、README を見せてから2回目で始める", () => {
+  const { ask, gate } = inThread("gate-4");
+  ask("原子の物理のツールの README");
+  expect(gate(["find", "atom"]).out).toContain("octo/atom | matched: name |");
+  const first = gate(["start", "octo/atom", "--reason", "名前が原子"]);
+  expect(first.code).toBe(2);
+  expect(first.err).toContain("A text editor.");
+  expect(gate(["start", "octo/atom", "--reason", "名前が原子"]).code).toBe(0);
+  expect(started()).toEqual(["octo/atom"]);
 });
 test("門: 名前の一部だけで当たった repo と、find に出なかった repo は、README を見せてから2回目で始める", () => {
-  ask("量子化学で分子軌道を計算するツールの README");
-  gate(["find", "quantum", "molecular", "orbital"]);
-  const first = gate(["start", "octo/orbit", "--reason", "名前が軌道"]);
+  const { ask, gate } = inThread("gate-5");
+  ask("原子核の物理を計算するツールの README");
+  gate(["find", "nuclear", "physics", "atomic"]);
+  const first = gate(["start", "octo/atom", "--reason", "名前が原子"]);
   expect(first.code).toBe(2);
-  expect(first.err).toContain("matched only part of its name");
-  expect(first.err).toContain("A game about planets.");
+  expect(first.err).toContain("matched only by its name, part of it or a short word");
+  expect(first.err).toContain("A text editor.");
   expect(started()).toEqual([]);
-  expect(gate(["start", "octo/orbit", "--reason", "名前が軌道"]).code).toBe(0);
-  expect(started()).toEqual(["octo/orbit"]);
-  ask("撮った領収書が Google Drive に届くカメラの README");
-  gate(["find", "receipt"]);
+  expect(gate(["start", "octo/atom", "--reason", "名前が原子"]).code).toBe(0);
+  expect(started()).toEqual(["octo/atom"]);
+  ask("撮った領収書が Drive に届くカメラの README");
+  gate(["find", "paper"]);
   const absent = gate(["start", "octo/home-camera", "--reason", "名前がカメラ"]);
   expect(absent.code).toBe(2);
   expect(absent.err).toContain("did not come up");
   expect(absent.err).toContain("README could not be read");
 });
-test("門: 新しい発言で find の記録と README を見せた記録を消す", () => {
-  ask("量子化学で分子軌道を計算するツールの README");
-  gate(["find", "orbital"]);
-  gate(["start", "octo/orbit", "--reason", "x"]);
-  ask("ほかの話");
-  expect(gate(["start", "octo/orbit", "--reason", "x"]).err).toContain("yonabe-project find");
-  gate(["find", "orbital"]);
-  expect(gate(["start", "octo/orbit", "--reason", "x"]).code).toBe(2);
-  expect(started()).toEqual([]);
+test("門: 前の発言の find と README を見せた記録は、次の1発言の間だけ数える", () => {
+  const { ask, gate } = inThread("gate-6");
+  ask("原子核の物理を計算するツールの README");
+  gate(["find", "atomic", "store"]);
+  gate(["start", "octo/atom", "--reason", "x"]);
+  ask("2");
+  expect(gate(["start", "octo/shop-app", "--reason", "説明が合う"]).code).toBe(0);
+  expect(gate(["start", "octo/atom", "--reason", "x"]).code).toBe(0);
+  expect(gate(["start", "octo/home-camera", "--reason", "x"]).err).toContain("yonabe-project find");
+  ask("3");
+  expect(gate(["start", "octo/shop-app", "--reason", "x"]).err).toContain("yonabe-project find");
+  expect(gate(["start", "octo/atom", "--reason", "x"]).err).toContain("yonabe-project find");
+  expect(started()).toEqual(["octo/shop-app", "octo/atom"]);
+});
+test("門: 聞いた後に番号で返されたら、前の発言の find で名前の一部だけ当たった repo は README を見せてから始める", () => {
+  const { ask, gate } = inThread("gate-7");
+  ask("原子のツールの README");
+  gate(["find", "atomic"]);
+  ask("1");
+  const first = gate(["start", "octo/atom", "--reason", "x"]);
+  expect(first.code).toBe(2);
+  expect(first.err).toContain("A text editor.");
+  expect(gate(["start", "octo/atom", "--reason", "x"]).code).toBe(0);
+  expect(started()).toEqual(["octo/atom"]);
 });
 test("門: hook が発言を残していないスレッドでも、find の後なら始め、find が無ければ始めない", () => {
   expect(gate(["start", "octo/shop-app", "--reason", "x"], "nohook").code).toBe(2);
@@ -591,31 +618,33 @@ test("門: hook が発言を残していないスレッドでも、find の後�
   expect(started()).toEqual(["octo/shop-app"]);
 });
 test("find: 行ごとに何が当たったかを出し、名前の一部だけのときは選ぶ決め手にならないと書く", () => {
+  const { ask, gate } = inThread("gate-8");
   ask("x");
-  const weak = gate(["find", "quantum", "orbital"]).out.split("\n");
-  expect(weak[1]).toBe("octo/orbit | matched: part of the name (orbital) | pushed 2026-12-16");
-  expect(weak.join("\n")).toContain("Each of these matched only part of a name");
-  const strong = gate(["find", "receipt", "領収書"]).out;
-  expect(strong).toContain("octo/receipt-cam | matched: description, part of the name (receipt) |");
-  expect(strong).not.toContain("Each of these matched only part of a name");
-  expect(gate(["find", "orbit"]).out).toContain("octo/orbit | matched: name |");
+  const weak = gate(["find", "nuclear", "atomic"]).out.split("\n");
+  expect(weak[1]).toBe("octo/atom | matched: part of the name (atomic) | pushed 2026-12-16");
+  expect(weak.join("\n")).toContain("None of these matched a description or past work");
+  const strong = gate(["find", "paper", "領収書"]).out;
+  expect(strong).toContain("octo/paper-snap | matched: description, part of the name (paper) |");
+  expect(strong).not.toContain("None of these matched a description or past work");
+  expect(gate(["find", "atom"]).out).toContain("None of these matched a description or past work");
   expect(gate(["find", "rounding"]).out).toContain("octo/tax | matched: past work |");
 });
 test("門: 英字3字以下の語が説明や過去の題の途中に当たっただけでは、確かな当たりと数えない", () => {
+  const { ask, gate } = inThread("gate-9");
   ask("ST の計算と OF の解析をするツール");
   const out = gate(["find", "st", "of"]).out;
   expect(out).toContain("octo/shop-app | matched: short word in the description (st) |");
   expect(out).toContain("octo/tax | matched: short word in past work (of) |");
-  expect(out).toContain("Each of these matched only part of a name or a short word");
+  expect(out).toContain("None of these matched a description or past work");
   expect(gate(["start", "octo/shop-app", "--reason", "説明に st"]).code).toBe(2);
   expect(gate(["start", "octo/tax", "--reason", "題に of"]).code).toBe(2);
   ask("領収書のカメラ");
-  expect(gate(["find", "領"]).out).toContain("octo/receipt-cam | matched: short word in the description (領) |");
-  expect(gate(["start", "octo/receipt-cam", "--reason", "x"]).code).toBe(2);
+  expect(gate(["find", "領"]).out).toContain("octo/paper-snap | matched: short word in the description (領) |");
+  expect(gate(["start", "octo/paper-snap", "--reason", "x"]).code).toBe(2);
   ask("領収書のカメラ");
   gate(["find", "領収"]);
-  expect(gate(["start", "octo/receipt-cam", "--reason", "x"]).code).toBe(0);
-  expect(started()).toEqual(["octo/receipt-cam"]);
+  expect(gate(["start", "octo/paper-snap", "--reason", "x"]).code).toBe(0);
+  expect(started()).toEqual(["octo/paper-snap"]);
 });
 
 // ---- 台に置く対象の会話（#63）

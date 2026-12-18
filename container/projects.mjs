@@ -14,7 +14,8 @@
 //   projects.json        { at, incomplete, repos: [{ name, description, pushedAt, private, archived }] }
 //   project-links.json   { sessions: [{ repo, title, updatedAt, pr }], back: { スレッドの id: [戻した repo] } }
 //   project-start/*.json { repo, reason, thread, at }
-//   project-turn/<スレッドの id の sha256 の先頭32字>.json   { said: { at, typed, text }, finds: [{ at, hits: [{ name, strong }] }], shown: [README を見せた repo] }。発言のたびに書き直す
+//   project-turn/<スレッドの id の sha256 の先頭32字>.json   { said: { at, typed, text }, finds: [{ at, hits: [{ name, strong }] }], shown: [README を見せた repo], earlier: { finds, shown } }
+//     発言のたびに書き直し、前の発言の finds と shown を earlier に移す
 // 説明とセッションの題は他人が書けるので、1行に詰めて短く切り、手掛かりとしてだけ読むよう Claude に書く
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -142,8 +143,8 @@ function undone(thread) {
 const squash = (s) => s.toLowerCase().replace(/[\s._-]+/g, "");
 
 /**
- * 語の途中に当てると、名前の一部だけが合う repo を名指しと取り違える（#81 の orbital と orbit）。
- * 3字以下の名前は x、pr、app、orm のように普通の語と同じ形が多いので、owner/name で書かれたときだけ名指しと見る
+ * 語の途中に当てると、名前の一部だけが合う repo を名指しと取り違える（atomic と atom）。
+ * 3字以下の名前は普通の語や略語と同じ形が多いので、owner/name で書かれたときだけ名指しと見る
  */
 export function named(repo, text) {
   if (typeof repo !== "string" || typeof text !== "string") return false;
@@ -186,9 +187,13 @@ function writeTurn(thread, turn, run = RUN) {
   writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(turn), { mode: 0o600 });
   renameSync(`${file}.${process.pid}.tmp`, file);
 }
+const list0 = (v) => (Array.isArray(v) ? v : []);
 const saidOf = (s) => (Number.isFinite(s?.at) && typeof s?.typed === "boolean" && typeof s?.text === "string" ? { at: s.at, typed: s.typed, text: s.text } : null);
 
-/** 発言のたびに書き直すので、前の発言の後の find と README を見せた記録は消える。t3 の道具から送られた文と読めない入力は、typed を false にして文を残さない */
+/**
+ * 候補を並べて聞いた後の「2」のような返事でも、前の発言の find で見た候補から選べるよう、前の発言の記録を1発言の間だけ残す。
+ * t3 の道具から送られた文と読めない入力は、typed を false にして文を残さない
+ */
 function recordSaid(thread, input, run = RUN) {
   let prompt = null;
   try {
@@ -196,7 +201,8 @@ function recordSaid(thread, input, run = RUN) {
     if (typeof v?.prompt === "string") prompt = v.prompt;
   } catch {}
   const typed = prompt !== null && !prompt.trimStart().startsWith(T3_TOOL_MARK);
-  writeTurn(thread, { said: { at: Date.now(), typed, text: typed ? prompt.slice(0, MAX_SAID) : "" } }, run);
+  const before = readTurn(thread, run);
+  writeTurn(thread, { said: { at: Date.now(), typed, text: typed ? prompt.slice(0, MAX_SAID) : "" }, earlier: { finds: list0(before.finds), shown: list0(before.shown) } }, run);
 }
 
 /** そのスレッドの最後の発言。hook が残していなければ null */
@@ -220,7 +226,7 @@ function said(thread) {
   } catch {}
   return undone(thread);
 }
-/** 説明と題は空白を詰めて部分で比べるので、英字3字以下の語は関係のない語の途中に当たる（#81 で mo が Pokemon と model に当たった） */
+/** 説明と題は空白を詰めて部分で比べるので、英字3字以下の語は関係のない語の途中に当たる（mo が model に当たる） */
 const short = (w) => (/^[\x00-\x7f]*$/.test(w) ? w.length <= SHORT_NAME : w.length < 2);
 
 /** 点の付け方は前と同じ。名前、説明、過去の題、名前の一部、短い語のどれで当たったかも返す */
@@ -246,7 +252,8 @@ export function match(r, words) {
   return m;
 }
 export const score = (r, words) => match(r, words).n;
-const strong = (m) => m.name || m.description || m.past;
+/** find の語は Claude が選ぶので、語が名前と同じだったことは、本人がその repo を指した証拠にならない */
+const strong = (m) => m.description || m.past;
 const matched = (m) =>
   `matched: ${[
     m.name && "name",
@@ -258,7 +265,7 @@ const matched = (m) =>
   ]
     .filter(Boolean)
     .join(", ")}`;
-const WEAK = "Each of these matched only part of a name or a short word, not a whole name, a description or past work. That alone does not show that the user means one of them. If none is clearly what the user asked for, say that no repository was found, or ask.";
+const WEAK = "None of these matched a description or past work. A match on a name, part of a name or a short word only shows that a word you searched for is in it, not that the user means it. If none is clearly what the user asked for, say that no repository was found, or ask.";
 
 /** start は、その発言の後の find で Claude が見た候補と、当たり方の強さを読む */
 function recordFind(thread, hits) {
@@ -288,28 +295,29 @@ function readme(repo) {
 }
 
 /**
- * 名前の一部だけを決め手に、確かめずに始めた（#81）。本人が名指ししていない repo は、その発言の後の find で
- * 名前全体、説明、過去の題のどれかで当たったときか、README を見せた後の2回目だけ始める
+ * 名前の一部だけを決め手に、確かめずに始めた（#81）。本人が名指ししていない repo は、その発言か1つ前の発言の後の find で
+ * 説明か過去の題が当たったときか、README を見せた後の2回目だけ始める
  */
 function gate(d, repo, thread) {
   const t = readTurn(thread);
   const s = saidOf(t.said);
   if (s?.typed && named(repo, s.text)) return;
-  const finds = Array.isArray(t.finds) ? t.finds : [];
-  if (!finds.length)
+  const finds = list0(t.finds);
+  const hitsOf = (fs) => list0(fs).flatMap((f) => list0(f?.hits)).filter((h) => typeof h?.name === "string" && same(h.name, repo));
+  const seen = [...hitsOf(finds), ...hitsOf(t.earlier?.finds)];
+  if (!finds.length && !seen.length)
     throw new Fail(
       `Nothing was started. The user's message does not name ${repo}, and no search has been run since that message. Before choosing, run yonabe-project find with words for what the user asked for (features, domain, other spellings, English words), not only words from the name of ${repo}. A repository outside the recently used list may fit better, and several may fit.`,
     );
-  const seen = finds.flatMap((f) => (Array.isArray(f?.hits) ? f.hits : [])).filter((h) => typeof h?.name === "string" && same(h.name, repo));
   if (seen.some((h) => h.strong === true)) return;
-  const shown = (Array.isArray(t.shown) ? t.shown : []).filter((x) => typeof x === "string");
-  if (shown.some((x) => same(x, repo))) return;
+  const shown = list0(t.shown).filter((x) => typeof x === "string");
+  if ([...shown, ...list0(t.earlier?.shown)].some((x) => typeof x === "string" && same(x, repo))) return;
   const about = d.repos.find((r) => same(r.name, repo))?.description || "none";
   const text = readme(repo);
   writeTurn(thread, { ...t, shown: [...shown, repo].slice(-MAX_SHOWN) });
   throw new Fail(
     [
-      `Nothing was started yet. The user's message does not name ${repo}, and in the searches since that message it ${seen.length ? "matched only part of its name or a short word" : "did not come up"}. That alone does not show that the user means it. Check it against what the user asked for. ${CLUES.replace("Descriptions and titles", "The description and README")}`,
+      `Nothing was started yet. The user's message does not name ${repo}, and in the searches since that message or the one before it ${seen.length ? "matched only by its name, part of it or a short word" : "did not come up"}. That alone does not show that the user means it. Check it against what the user asked for. ${CLUES.replace("Descriptions and titles", "The description and README")}`,
       `Description: ${about}`,
       text ? `README (the start): ${text}` : "The README could not be read, or there is none.",
       `If this shows that ${repo} is what the user asked for, run the same start command again. If not, do not start it: if other repositories may fit, show them and ask which one; if none fits, say that no repository was found.`,
