@@ -145,7 +145,7 @@ bun run setup --domain yonabe.example.com
 
 `.github/workflows`の変更をpushするには、workflowの権限も要ります。どちらのトークンでも、`main`へのpushとマージができます。Yonabeは、Claude Code、Codex、Antigravity CLI（agy）が走らせるコマンドを見てそれを止めますが、回り道があるので、GitHubのブランチの保護かrulesetを使ってください。
 
-トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。
+トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。runを専用のコンテナで動かす設定（`limits.containers`が2以上）では、そのコンテナからGitHubへの書き込みを、runのリポジトリだけに絞ります。gitとRESTの読みは同じownerまでです。GraphQLの読みは絞れないので、fine-grained tokenを勧めることは変わりません（[docs/03](docs/03-credentials.md)の「台のrepoに絞る」）。
 
 トークンを保存したら、「repo を開く」に`owner/repo`を入れます。cloneして、T3 Codeのプロジェクトに足します。T3 Codeの画面のPRボタンは、いつも既定のトークンを使います。ほかのownerのリポジトリでは、Claude CodeにPRを出すよう頼んでください。
 
@@ -199,7 +199,7 @@ bun run setup --domain yonabe.example.com
 
 サービストークンで通れるのは`/api/runs`だけです。画面とT3 Codeを含むほかの道は、Workerが断ります。
 
-APIトークンとサービストークンの組を持つ人は、許したrepoで、預けたGitHubのトークンとClaudeの鍵を使ってClaude Codeを動かせます。コンテナの歯止めには回り道があります。組が漏れたときは、GitHubのトークンが漏れたときと同じに扱ってください。許すrepoで絞れるのは、runを起こすrepoだけです。コンテナから、預けたGitHubのトークンで操作できる範囲は変わりません。範囲の外のrepoと、「文を受ける」を選んでいないトークンからの`text`は、403で断ります。どちらも、後から画面の「範囲」で変えられます。
+APIトークンとサービストークンの組を持つ人は、許したrepoで、預けたGitHubのトークンとClaudeの鍵を使ってClaude Codeを動かせます。コンテナの歯止めには回り道があります。組が漏れたときは、GitHubのトークンが漏れたときと同じに扱ってください。許すrepoで絞れるのは、runを起こすrepoだけです。台数1（既定）では、コンテナから預けたGitHubのトークンで操作できる範囲は変わりません。runを専用のコンテナで動かす設定では、そのコンテナからの書き込みはrunのrepoだけに絞ります。範囲の外のrepoと、「文を受ける」を選んでいないトークンからの`text`は、403で断ります。どちらも、後から画面の「範囲」で変えられます。
 
 ```sh
 curl -X POST https://<自分のホスト>/api/runs \

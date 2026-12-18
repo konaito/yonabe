@@ -32,6 +32,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - GitHubのトークンとClaudeの鍵の値はコンテナに入れない。コンテナには目印だけを置き、GitHubとAnthropicへのHTTPSはWorkerが受けて値を付ける（`lib/egress.ts`、`lib/egress-intercept.ts`、docs/03の「コンテナの外に置く」）。値が入っていないことは`scripts/secret-reach-check.sh`で見る
 - Claudeの値を付ける道は`lib/egress.ts`の`CLAUDE_ROUTES`の完全一致だけで、足すときは理由をdocs/03の「Claudeの値を付ける道」に書く
 - 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`と`startT3`だけにする
+- `main`以外の台からGitHubへの要求は、`lib/egress-scope.ts`がその台のrepoに絞る（docs/03の「台のrepoに絞る」）。台とrepoの対応は、台帳が台のidを決めたときに`bindUnitRepo`で書く。新しい種類の台を足すときも、ここで書く。台が送る履歴の行からは決めない
 
 ## コンテナと上限
 

@@ -162,6 +162,51 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - interceptが作るCA（`/etc/cloudflare/certs/cloudflare-containers-ca.crt`）は、起動のたびに作り直される。Workerがrootのexecで、OSの置き場に入れる（`lib/container.ts`の`trustEgressCa`）。git、gh、curl、Claude Codeはこれを読む。t3とnodeには`NODE_EXTRA_CA_CERTS`も渡す。CAが無いときは、interceptが登録されていないので起動を止める
 - 値はWorkspaceのDurable Objectから要求ごとに読む。中継の要求1つごとに、Workerの呼び出しとDurable Objectの呼び出しが1回ずつ増える。interceptに別の料金があるという記述は、文書に見つからなかった
 
+### 台のrepoに絞る
+
+`main`以外の台（runの台、人が開いた台、会話の台）からGitHubへ出る要求は、Workerが値を付ける範囲をその台のrepoに絞る（#65）。作りは`lib/egress-scope.ts`にある。`main`と、idの読めない要求は今までどおりである。台数1（既定）ではrunも`main`で動くので、動きは変わらない。
+
+- 付けるトークンは、その台のrepoに使う1本だけである。選び方は`tokenFor`と同じで、ownerのトークンが無ければownerを決めないものを使う。目印がどのownerを名指ししていても、この1本を使う
+- 照合するのは、目印の付いた要求だけである。目印の無い要求は今のまま通す
+- 道は、decodeして小文字にそろえてから見る。`.`、`..`、空の区切りを含む道と、ownerとrepoの名前に`%`を含む道は、どの行にも当てはめない
+
+| 要求 | 値を付ける範囲 |
+| --- | --- |
+| gitのcloneとfetch（`info/refs?service=git-upload-pack`、`git-upload-pack`） | 同じownerのrepo |
+| gitのpush（`info/refs?service=git-receive-pack`、`git-receive-pack`）とLFS（`info/lfs/…`） | その台のrepoだけ |
+| RESTの`GET`と`HEAD`の`/repos/<o>/<r>/…` | 同じownerのrepo |
+| RESTのそれ以外のmethodの`/repos/<o>/<r>/…`と、`uploads.github.com`の書き込み | その台のrepoだけ |
+| `GET /`、`GET /user`、`GET /rate_limit` | 付ける（`gh auth status`、`gh api user`） |
+| GraphQLのquery | 付ける。行き先は照合しない |
+| GraphQLのmutation | 許した名前で、入力のrepoに属するidが全部その台のrepoのものなら付ける |
+| ほかの道（`/repositories/<id>`、`/search/…`、`/user/repos`、`/orgs/…`、`/gists`など） | 付けない |
+
+範囲の外の読みは、目印を消して送る。公開のrepoは値なしで読める。非公開のrepoには、GitHubが404を返す。値なしの要求は、GitHubのIPごとの上限（1時間60回）に当たりうる。範囲の外の書き込みには、Workerが403と`Yonabe: this container only changes <owner/repo> on GitHub`を返す。どちらの場合も、Workers Logsに`egress narrowed: <台のid> <method> <ホスト><道>`の1行を出す。mutationを断ったときは、道の後ろにmutationの名前を出す。idの読めない要求に値を付けたときは、`egress unscoped: <method> <ホスト><道>`を出す。本番で`null`になるのは、古いコンテナと、Sandboxの名前を読めなかったときだけの見込みである。
+
+**GraphQL。** ghは、ほとんどの操作をGraphQLで行う。PRを作る`createPullRequest`は、repoを名前でなくnode id（`repositoryId`）で指す（gh 2.107.0の`api/queries_pr.go`）。本文の文字列からは、どのrepoへの操作かが決まらない。
+
+そこでmutationは、本文をgraphql-jsの`parse`で読み、許可リストの名前だけを通す。aliasとfragmentで名前を隠せないよう、文字列でなく構文木で見る。変数の既定値も読む。入力のうち、`id`、`ids`と、名前が`…Id`か`…Ids`で終わるものは、許可リストに書いたものと、人、チーム、botのidだけを受ける。受けたidは、同じトークンでGitHubの`nodes(ids:)`を1回引き、全部がその台のrepoのものかを確かめる。1つでも違えば、引けなければ、403で断る。`createCommitOnBranch`は`repositoryNameWithOwner`でも照合する。
+
+許可リストは、gh 2.107.0が使うmutationのうち、PR、issue、コメント、ラベル、担当、レビュー、マージに当たるものである。repoの作成、移動、設定、削除、project、discussion、ほかのissueとのつなぎは入れていない。`gh pr create --project`は、`projectIds`を送るので断られる。
+
+queryは照合しない。どのrepoから始めても、ownerの`repositories`、PRの`headRepository`、相互参照のイベントなどを通って、ほかのrepoの中身に届くためである。道の木を許可リストにすれば閉じられるが、ghの版を上げるたびに表を直すことになり、漏れるとrunが止まる。GraphQLの読みは、付けたトークンが届く範囲のままである。classicのトークンを1本だけ入れた導入では、その範囲は全部のrepoになる。
+
+mutationを確かめるたびに、WorkerからGitHubへの要求が1回増える。この問い合わせは、GitHubの数え方で1点である。上限は利用者ごとに1時間5,000点である。どちらも、GitHubが問い合わせに返した`rateLimit`の値で、手元で1回見た。`gh pr create`は、PRを作るときに1回、ラベル、担当、レビューの依頼を付けるときにそれぞれ1回のmutationを出す（gh 2.107.0の`api/queries_pr.go`）。手元のMacからGitHubへの往復は382〜561ミリ秒だった（5回）。Cloudflareの上では測っていない。
+
+**台とrepoの対応。** 台帳が台のidを決めたときに、`unitRepo:<台のid>`のキーに書く。runは`enqueue`で、新しい会話の台（idが`run-<最初のrunのid>`）を決めたときに書く。続きのrunは元の台を引き継ぐので、同じrepoになる。`"new": true`のPRのrunは新しい台で始まり、そのrunのrepoを書く。forkから出たPRは`pr_from_fork`で断るので、1つの台が2つのrepoに書く場面は無い。#58で人が開いたrunの台も、同じキーで絞る。台の画面で別のrepoをcloneしても、そのrepoへの書き込みには値が付かない。
+
+台が送る履歴の行からは決めない。台が書ける値なので、操られた台が範囲を広げられるためである。中継1回ごとにキーを1回読むだけで決まり、runの一覧はなめない。
+
+- この版より前にできたrunの台には、キーが無い。最初のrun（`run:r_<x>`）の`repo`から1回だけ決めて書く。runの記録は500件を超えると古いものから消えるので、消えた後は次の扱いになる
+- 対応の決まらない台には、GitHubの値を付けない。読みは目印を消して送り、書き込みは403で断る
+- 会話の台（#63）は、つなぎを作るときに`bindUnitRepo`で書く。書かないと、その台からはGitHubに書き込めない
+- runの後にrepoの名前を変えると、GitHubは古い名前の要求を新しい名前へ転送する。転送先は範囲の外になるので、その台からのpushは通らなくなる
+- 台帳がGitHubを直に呼ぶ処理（`fetchRepoInfo`、`fetchPull`など）は中継を通らないので、この絞り込みの外である
+
+**前の版に戻したとき。** `unitRepo:<id>`のキーが台帳に残る。前の版は読まないので、台にも全部のトークンが付く前の動きに戻る。消えるものは無い。もう一度この版にすると、残ったキーをそのまま使う。
+
+**持ち主の操作で閉じられるもの。** GraphQLの読みまで閉じるには、GitHubの側でトークンを絞る。ownerごとにfine-grainedのトークンを作ってrepoを選ぶと、台にはそのownerのトークンだけが付き、GitHubがそのrepoまでに絞る。repoごとに絞った値を発行するには、GitHub Appのインストールトークンが要る。Appを作って入れる操作が持ち主に要るので、Yonabeでは扱っていない。
+
 ### Claudeの値を付ける道
 
 はじめの作りでは、`api.anthropic.com`のどの道でも目印を値に替えていた。そのため、コンテナのコマンドが`/v1/mcp_servers`（claude.aiのコネクタの一覧）などを呼ぶと、預かった値の付いた要求がAnthropicに届いた。いまは次の4つの組だけに値を付ける（`lib/egress.ts`の`CLAUDE_ROUTES`）。
@@ -550,8 +595,8 @@ capabilityを外すと、会話が`chmod 000`にしたファイルが1つある�
 
 ## 残っている危険
 
-- 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。どの会話も同じ利用者で動き、目印も秘密ではないためである。なので、runのスレッドでも、預けた全部のトークンが届く範囲を使える。Workerが断るのはrepoの設定の変更だけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
-- propsにはコンテナのidが入り、Workerはどのコンテナからの要求かを見分けられる。いまは全部のコンテナに同じトークンを付ける。runを1件ずつ別のコンテナで動かし、コンテナとrepoの対応を台帳に持てば、そのrunのrepoのトークンだけを使わせられる（#4の案の7と9）
+- 値は読めないが、コンテナの中から使うことはできる。目印を付けてGitHubのAPIやgitを呼べば、預けたトークンの権限で動く。Workerは、どのスレッドからの要求かを見分けられない。どの会話も同じ利用者で動き、目印も秘密ではないためである。なので、`main`では、runのスレッドでも、預けた全部のトークンが届く範囲を使える。`main`以外の台では、書き込みをその台のrepoに、gitとRESTの読みを同じownerに絞るが、GraphQLの読みは絞れない（「台のrepoに絞る」）。Workerが断るのはrepoの設定の変更と、台の範囲の外への書き込みだけで、ほかは歯止め（コマンドを見るだけで、回り道がある）に頼る。トークンは、runを流すrepoだけに絞ったfine-grainedのものを使い、GitHubのブランチの保護かrulesetを有効にする
+- propsにはコンテナのidが入り、Workerはどのコンテナからの要求かを見分けられる。`main`以外の台には、その台のrepoに使うトークンだけを付け、行き先を照合する（#65）。台数1（既定）ではrunも`main`で動くので、runからの要求は絞られない
 - Claudeの値も、許した4つの道ではコンテナのどのコマンドからも使える。推論を呼んで利用枠や料金を使うことと、organizationがClaude Codeに配る設定を読むことはできる
 - `/v1/messages`の本文には、Filesのファイル、コードを実行するコンテナ、会話のスレッドのIDを書ける。同じworkspaceのIDを知っていれば、その中身を推論に使えるおそれがある。一覧を取る道は断っているが、本文は調べていない。確かめてもいない
 - MCP connectorは、呼ぶ側が書いたURLとトークンでつなぐ機能で、文書にはclaude.aiのコネクタをIDで指す方法が無い。ただし、setup-tokenのときだけ使える項目が本文にあるかは確かめていない
@@ -581,6 +626,7 @@ capabilityを外すと、会話が`chmod 000`にしたファイルが1つある�
 - Git LFSの中継。`uploads.github.com`への添付のアップロード
 - 本物のfine-grained tokenでの一覧、clone、push、`gh pr create`、PRボタン。試したのは`gh auth token`の値とclassic tokenだけである
 - 本物の2つのownerでの振り分け。偽のトークン2本での振り分けは`scripts/github-routing.sh`で確かめた
+- 本番の台からの要求の絞り込み（#65）。runの台からのpushと`gh pr create`が通り、範囲の外への書き込みが403になること。mutationを確かめる往復のCloudflareの上での時間。試験は、台帳と台のDurable Objectを分けた偽物の上と、手元のghが送ったGraphQLの本文で行った
 - organizationの承認、classicの禁止、SAMLのときの実際の表示
 - 大きいrepo、Git LFS、submodule
 - 手元の開発サーバーで、しばらく空けた後の最初の読み込みが502になることがあった原因。本番では、ターンの直後の8回と、65秒空けた後の4回の読み込みで出なかった

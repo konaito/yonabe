@@ -145,7 +145,7 @@ Use only your own credentials. Anthropic's [Legal and compliance](https://code.c
 
 Add workflow permission if you want to push changes to `.github/workflows`. Either kind can also push to `main` and merge. Yonabe checks the commands that Claude Code, Codex and Antigravity CLI (agy) run and blocks those, but the checks can be bypassed, so use branch protection or rulesets on GitHub.
 
-The token and the Claude key never enter the container. The Worker receives the container's traffic to GitHub and Anthropic and adds the credential there. The Claude key is added only to the requests Claude Code needs for model calls and for your organization's settings, not to other Anthropic APIs. Claude Code inside the container cannot read the values, but it can still act with the token's permissions. If you use runs, use a fine-grained token limited to the repositories you run on, not a classic token.
+The token and the Claude key never enter the container. The Worker receives the container's traffic to GitHub and Anthropic and adds the credential there. The Claude key is added only to the requests Claude Code needs for model calls and for your organization's settings, not to other Anthropic APIs. Claude Code inside the container cannot read the values, but it can still act with the token's permissions. If you use runs, use a fine-grained token limited to the repositories you run on, not a classic token. When runs get their own containers (`limits.containers` of 2 or more), the Worker lets such a container write to GitHub only in the run's repository, and read with git and REST only within the same owner. It cannot narrow GraphQL reads, so the advice to use a fine-grained token still holds (see "台のrepoに絞る" in [docs/03](docs/03-credentials.md)).
 
 Once a token is saved, enter `owner/repo` under **Open a repository** to clone it and add it to T3 Code. T3 Code's own pull request button always uses the default token. For other owners, ask Claude Code to open the pull request.
 
@@ -199,7 +199,7 @@ Set it up once:
 
 The service token reaches only `/api/runs`. The Worker refuses it everywhere else, including the page and T3 Code.
 
-Whoever holds an API token together with the service token can run Claude Code in the allowed repositories with the GitHub token and the Claude key you stored. The container's guard can be bypassed, so treat a leak of the pair like a leak of your GitHub token. The allowed list limits only which repositories a run can start in. It does not narrow what the container can do with your GitHub token. Requests for a repository outside the list, and `text` from a token without **Accept text**, get 403. You can change both later with **Scope** on the page.
+Whoever holds an API token together with the service token can run Claude Code in the allowed repositories with the GitHub token and the Claude key you stored. The container's guard can be bypassed, so treat a leak of the pair like a leak of your GitHub token. The allowed list limits only which repositories a run can start in. With the default of one container, it does not narrow what the container can do with your GitHub token. When runs get their own containers, a run's container can write only to the run's repository. Requests for a repository outside the list, and `text` from a token without **Accept text**, get 403. You can change both later with **Scope** on the page.
 
 ```sh
 curl -X POST https://<your host>/api/runs \
