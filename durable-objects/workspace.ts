@@ -1605,17 +1605,35 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.dispatchRuns();
       if (run.container in (await this.fleet.units())) await this.fleet.wake(run.container);
       const placed = (await this.getRun(run.id)) ?? run;
-      return placed.state === "failed" && placed.error ? { status: 429, error: placed.error.message } : { status: 202, run: placed };
+      if (placed.state !== "failed" || !placed.error) return { status: 202, run: placed };
+      await this.releaseIdempotencyKey(placed);
+      return { status: 429, error: placed.error.message };
     }
     const s = await this.session();
     if (!s || s.phase === "stopped") {
       const started = await this.start(true);
       if (!started.ok) {
         await this.endRun(run, "failed", { kind: "stopped", message: started.error });
+        await this.releaseIdempotencyKey(run);
         return { status: 429, error: started.error };
       }
     } else if (s.phase === "running") await this.kv.setAlarm(Date.now());
     return { status: 202, run };
+  }
+
+  /**
+   * 429 で断った run の Idempotency-Key を外す。同じ鍵で送り直す呼び手に、前の失敗を200で返さず、受け付け直すため。
+   * 記録の鍵も外す。残すと、後で forgetRun が同じ鍵の新しい run の対応を消す。終わった run は putRun が書かないので直接置く
+   */
+  private async releaseIdempotencyKey(r: Run) {
+    if (!r.idempotencyKey) return;
+    if ((await this.kv.get<string>(r.idempotencyKey)) === r.id) await this.kv.delete(r.idempotencyKey);
+    const stored = await this.getRun(r.id);
+    if (stored) {
+      delete stored.idempotencyKey;
+      await this.kv.put(`run:${r.id}`, stored);
+    }
+    delete r.idempotencyKey;
   }
 
   /**
