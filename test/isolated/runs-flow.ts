@@ -145,6 +145,7 @@ test("決まった命令の run は、POST と GET で決めた形を返す。�
   expect(posted.body.run).toMatchObject({ kind: "task", repo: "octo/app", task: "report", commit: HEAD, source: "scheduler", state: "queued", exitCode: null, error: null, startedAt: null, endedAt: null });
   const id = posted.body.run.id as string;
   expect(await call("POST", "/api/runs", { repo: "octo/app", task: "report" })).toMatchObject({ status: 409, body: { code: "run_exists", run: { id } } });
+  expect(await call("POST", `/api/runs/${id}/messages`, { text: "もう一度" })).toMatchObject({ status: 409, body: { code: "run_no_thread" } });
 
   await tick();
   expect((await call("GET", `/api/runs/${id}`)).body.run).toMatchObject({ state: "running", output: null });

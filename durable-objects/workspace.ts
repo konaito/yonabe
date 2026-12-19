@@ -2220,7 +2220,9 @@ class WorkspaceObject extends DurableObject<Env> {
       return { do: "none" };
     }
     if (seen.state === "running") {
-      if (r.startedAt === undefined || Date.now() - r.startedAt < minutes * 60_000 + TASK_GRACE_MS) return { do: "none" };
+      // 台本の時計は命令を起こしたときから数える。run の startedAt は repo を開く前と、始めるやり直しの前から数える
+      const since = seen.startedAt ?? r.startedAt;
+      if (since === undefined || Date.now() - since < minutes * 60_000 + TASK_GRACE_MS) return { do: "none" };
       await this.finishTask(r, seen, "failed", { kind: "timeout", message: msg("task_timeout", { minutes }) }, null);
       return { do: "clean" };
     }

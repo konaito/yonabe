@@ -36,6 +36,7 @@ test("受けたときの commit の命令を専用の台で走らせ、終了コ
   expect(r.status).toBe(202);
   expect(r.run).toMatchObject({ kind: "task", task: "report", commit: "a".repeat(40), issue: 0, source: "scheduler", container: expect.stringMatching(/^run-/) });
   expect(github.reads).toEqual(["a".repeat(40)]);
+  expect(stored(`unitRepo:${run(r.run!.id).container}`)).toEqual({ repo: "octo/app" });
   github.head = "b".repeat(40);
   const id = r.run!.id;
   const t = await launched(id);
@@ -161,12 +162,14 @@ test("時間の上限は task.mjs が止める。止めた記録は timeout で�
   expect(run(id)).toMatchObject({ state: "failed", exitCode: 143, error: { kind: "timeout", message: msg("task_timeout", { minutes: 10 }) } });
 
   const stuck = await accepted("report");
-  await launched(stuck);
-  await pass(11 * MIN);
+  const slow = await launched(stuck);
+  slow.startedAt = clock() + 2 * MIN;
+  await pass(13 * MIN);
   expect(run(stuck).state).toBe("running");
   await ended(stuck);
   expect(run(stuck)).toMatchObject({ state: "failed", exitCode: null, error: { kind: "timeout" } });
-  expect(clock() - run(stuck).startedAt!).toBeLessThan(14 * MIN);
+  expect(clock() - slow.startedAt).toBeGreaterThanOrEqual(12 * MIN);
+  expect(clock() - slow.startedAt).toBeLessThan(14 * MIN);
   expect(taskOf(stuck)).toBeUndefined();
 });
 
