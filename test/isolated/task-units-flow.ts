@@ -40,7 +40,7 @@ test("受けたときの commit の命令を専用の台で走らせ、終了コ
   github.head = "b".repeat(40);
   const id = r.run!.id;
   const t = await launched(id);
-  expect(t.launch).toEqual({ repo: "/home/node/work/octo/app", commit: "a".repeat(40), cwd: "jobs", argv: ["python3", "report.py", "--quiet"], timeoutSec: 600, env: { REPORT_TOKEN: VALUE } });
+  expect(t.launch).toEqual({ repo: "/home/node/work/octo/app", commit: "a".repeat(40), cwd: "jobs", argv: ["python3", "report.py", "--quiet"], timeoutSec: 600, env: { REPORT_TOKEN: VALUE }, redact: ["REPORT_TOKEN"] });
   expect(boxOf(run(id).container!).log).not.toContain("t3 thread start");
   endTask(t, { exitCode: 0, tail: `sent with ${VALUE}\n` });
   await ended(id);
@@ -128,7 +128,8 @@ test("claude が true の task には、預けた鍵の種類の目印だけを�
   const key = "sk-ant-oat01-" + "D".repeat(40);
   put("apiKey", { box: await seal(key, SECRET_KEY, CLAUDE_PURPOSE["setup-token"]), savedAt: 1, kind: "setup-token" });
   const t = await launched(await accepted("ai"));
-  expect(t.launch.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] });
+  expect(t.launch.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], DISABLE_TELEMETRY: "1" });
+  expect(t.launch.redact).toEqual([]);
   expect(JSON.stringify(t.launch)).not.toContain(key);
 });
 

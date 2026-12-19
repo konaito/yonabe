@@ -86,7 +86,7 @@ export type Box = {
 };
 /** 偽の container/task.mjs が覚える1件。launch は start に渡った YONABE_TASK */
 export type Task = {
-  launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string> };
+  launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[] };
   starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
 };
 /** 命令が終わった形にする */

@@ -39,8 +39,11 @@ export type ClaudeConfigSaved =
   | { changed: false; fingerprint: string }
   | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: "copied" | "none" | "link" | "unreadable" };
 export type GitHubSetup = { default: string | null; tokens: { owner: string | null; token: string; name: string; email: string }[] };
-/** 決まった命令の run で、台帳が開けて渡す分。env は HOME と PATH のほかに渡す全部（repo の環境変数と Claude の目印） */
-export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string> };
+/**
+ * 決まった命令の run で、台帳が開けて渡す分。env は HOME と PATH のほかに渡す全部（repo の環境変数と Claude の目印）。
+ * redact は出力で値を伏せる名前で、repo の環境変数だけを入れる。目印と設定の値（"1" など）まで伏せると、出力の数字が読めなくなる
+ */
+export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string>; redact: string[] };
 /** container/task.mjs read の出力。exitCode はシグナルで終わったら 128+番号、走らなかったら null */
 export type TaskSeen = {
   state: "running" | "done" | "missing";
@@ -174,7 +177,7 @@ export function containerOf(id: string) {
     JSON.parse(
       await run(["node", "/opt/agent-cloud/task.mjs", "start", a.run], {
         timeoutMs: 180_000,
-        env: { YONABE_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env }) },
+        env: { YONABE_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact }) },
         hide: false,
       }),
     );

@@ -287,7 +287,9 @@ run の形は次のとおり。命令の中身は返さない。
 - 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
 - `claude` が `true` の task には、t3 と同じ Claude の目印（`lib/egress.ts` の `claudeLaunchEnv`）と、中継の CA を読ませる `NODE_EXTRA_CA_CERTS` を足す。Claude の値は渡さない。Claude Code の要求は Worker が受けて値を付ける（docs/03 の「コンテナの外に置く」）
 - 命令は repo のコードを動かすので、capability を全部外して流す（docs/03 の「Workerのコマンドからcapabilityを外す」）。同じコンテナの会話は、命令の環境変数を読める。渡すのは repo の環境変数で、会話はもとからそのファイルを読めるので、読める範囲は広がらない
-- 値は run の記録に入れない。出力は、渡した値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である。4文字より短い値は伏せない。複数行の値は、8文字以上の各行も伏せる。値を符号化して出した文字は伏せられない
+- 値は run の記録に入れない。出力は、`env` で渡した repo の環境変数の値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である
+- Claude の目印、`DISABLE_TELEMETRY` などの設定、`NODE_EXTRA_CA_CERTS` の値は伏せない。目印は公開のソースにある固定の文字列である。`1` のような値まで伏せると、出力の数字が読めなくなる
+- 4文字より短い値は伏せない。複数行の値は、8文字以上の各行も伏せる。値を符号化して出した文字は伏せられない
 
 ### 上限
 

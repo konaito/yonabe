@@ -223,7 +223,7 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 
 止まっているコンテナは起動します。APIだけで起動したコンテナは、runが終わって3分で止まります。1件は30分までで、送るターンは3回までです。最初の依頼、Claudeが質問したときの答え1回、PRが出ないときの催促1回です。runが失敗したときは、Yonabeがissueに失敗の種類を1回書きます。人が止めたものと中止したものには書きません。同時に動くのは2件で、残りは20件まで順番を待ちます。
 
-Claudeを使わずに命令を走らせるときは、代わりに`{"repo":"owner/repo","task":"report"}`を送ります。命令は、repoの既定のブランチの`.yonabe/tasks.json`に書きます。決めるのは、そのブランチにpushできる人だけです。Yonabeは、受け付けたときの先頭のcommitでファイルを読み、そのcommitの命令をコンテナで1回走らせます。終了コードが0ならrunは`done`、ほかは`failed`で、`error.kind`は`exit`になります。会話もPRも作らず、issueにも書きません。`GET /api/runs/:id`は出力の末尾16KiBを返します。命令に渡した環境変数の値は`[redacted]`に替えます。詳しくは[docs/04-runs-api.md](docs/04-runs-api.md)の「決まった命令の run」にあります。
+Claudeを使わずに命令を走らせるときは、代わりに`{"repo":"owner/repo","task":"report"}`を送ります。命令は、repoの既定のブランチの`.yonabe/tasks.json`に書きます。決めるのは、そのブランチにpushできる人だけです。Yonabeは、受け付けたときの先頭のcommitでファイルを読み、そのcommitの命令をコンテナで1回走らせます。終了コードが0ならrunは`done`、ほかは`failed`で、`error.kind`は`exit`になります。会話もPRも作らず、issueにも書きません。`GET /api/runs/:id`は出力の末尾16KiBを返します。命令に渡したrepoの環境変数の値は`[redacted]`に替えます。詳しくは[docs/04-runs-api.md](docs/04-runs-api.md)の「決まった命令の run」にあります。
 
 runは、ふだんは画面の会話と同じコンテナで動きます。`limits.containers`を2以上にすると、runは会話ごとに専用のコンテナで動きます。1台は画面のために空けておくので、同時に動くrunのコンテナは`limits.containers`より1つ少ない数までです。空きが無ければ、空くまで待ちます。専用のコンテナのセッションは、`/yonabe`の履歴から開けます。止まっていれば、開くときにそのコンテナを起こします。台数の上限に当たると起こさず、理由を出します。人が開いたコンテナは、画面の会話と同じく、しばらく使わないと止まります。続きはAPIでも頼めます。画面の会話の中で足したClaude Codeの設定、skill、pluginは、専用のコンテナにも写ります。会話の記録、ログイン、`settings.json`の`env`は写りません（[docs/03-credentials.md](docs/03-credentials.md)）。費用は動いている台数だけかかります。
 

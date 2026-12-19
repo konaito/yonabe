@@ -2195,11 +2195,12 @@ class WorkspaceObject extends DurableObject<Env> {
       return null;
     }
     const env = await this.taskValues(r, e);
+    const redact = Object.keys(env);
     if (spec.claude) {
       const key = await this.kv.get<StoredKey>("apiKey");
       Object.assign(env, claudeLaunchEnv(key ? { kind: key.kind ?? "api-key" } : null), { NODE_EXTRA_CA_CERTS: EGRESS_CA });
     }
-    return { run: r, text: "", model: "", task: { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env } };
+    return { run: r, text: "", model: "", task: { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env, redact } };
   }
   /** tasks.json の env の名前の、repo の環境変数の値（平文） */
   private async taskValues(r: Run, e?: RepoEnv): Promise<Record<string, string>> {
