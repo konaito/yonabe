@@ -25,7 +25,7 @@ const COMMIT = git("rev-parse", "HEAD");
 type Read = { state: string; exitCode: number | null; signal: string | null; timedOut: boolean; stopped: boolean; lost: boolean; spawnError: string | null; bytes: number; tail: string; startedAt: number | null; endedAt: number | null };
 const started: string[] = [];
 let seq = 0;
-const newRun = () => `r_t${process.pid}x${++seq}`;
+const newRun = () => `r_t${String(process.pid).padStart(6, "0")}x${++seq}`;
 const place = (run: string) => join(RUN, "tasks", run);
 
 function task(cmd: string, run: string, spec?: object | string) {
