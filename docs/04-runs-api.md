@@ -265,8 +265,9 @@ run の形は次のとおり。命令の中身は返さない。
 | `timeout` | `task_timeout` | `timeoutMinutes` を過ぎた |
 | `needs-env` | `task_needs_env` | `env` の名前が repo の環境変数に無い。命令は走らせない |
 | `internal` | `task_spawn_failed` | 命令を始められなかった（`PATH` に無いなど） |
+| `internal` | `task_too_large` | 命令と渡す値の合計が120KiBを超えた。命令は走らせない |
 | `internal` | `run_start_failed` | repo を開けなかった、命令を渡せなかった |
-| `stopped` | `task_lost` など | 命令の状態がコンテナから消えた、台が止まった |
+| `stopped` | `task_lost` など | 命令の状態がコンテナから消えた、始めた後に台本の監督が止まった、台が止まった |
 
 - `output` は、標準出力と標準エラーをまとめた末尾16KiBである。`GET /api/runs/:id` だけが返し、一覧と MCP は返さない。終わる前は `null` である。`bytes` は命令が出した全部の大きさで、16KiBを超えたら `truncated` が `true` になる
 - MCP の `create_run` は task を受けない
@@ -290,6 +291,7 @@ run の形は次のとおり。命令の中身は返さない。
 - 値は run の記録に入れない。出力は、`env` で渡した repo の環境変数の値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である
 - Claude の目印、`DISABLE_TELEMETRY` などの設定、`NODE_EXTRA_CA_CERTS` の値は伏せない。目印は公開のソースにある固定の文字列である。`1` のような値まで伏せると、出力の数字が読めなくなる
 - 4文字より短い値は伏せない。複数行の値は、8文字以上の各行も伏せる。値を符号化して出した文字は伏せられない
+- 命令と渡す値は、1つの環境変数（`YONABE_TASK`）で台本に渡す。Linux は1つの環境変数を128KiB未満に限るので、合計が120KiBを超える run は走らせずに failed にする
 
 ### 上限
 
