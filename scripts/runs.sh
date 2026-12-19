@@ -4,6 +4,7 @@
 #   ./scripts/runs.sh <命令>
 #
 #   post <owner/repo> <issue> [Idempotency-Key]   run を並べる。本文は RUNS_MODEL（既定 claude-haiku-5-5、空にすると省く）と RUNS_SOURCE を足す
+#   task <owner/repo> <task> [Idempotency-Key]    .yonabe/tasks.json の決まった命令の run を並べる。本文は RUNS_SOURCE を足す
 #   get <run の id>        1件
 #   list [クエリ]          一覧（例: 'state=failed&source=ci'）
 #   cancel <run の id>     途中で止める
@@ -36,6 +37,10 @@ case "${1:-}" in
     [ $# -ge 3 ] || die "post <owner/repo> <issue> [Idempotency-Key]"
     body=$(python3 -c 'import json,sys,os; b={"repo":sys.argv[1],"issue":int(sys.argv[2])}; m=os.environ.get("RUNS_MODEL","claude-haiku-5-5"); b.update({"model":m} if m else {}); s=os.environ.get("RUNS_SOURCE"); b.update({"source":s} if s else {}); print(json.dumps(b))' "$2" "$3")
     call "200 202" -X POST "$RUNS_URL/api/runs" ${4:+-H "idempotency-key: $4"} -d "$body" ;;
+  task)
+    [ $# -ge 3 ] || die "task <owner/repo> <task> [Idempotency-Key]"
+    body=$(jq -cn --arg repo "$2" --arg task "$3" --arg source "${RUNS_SOURCE:-}" '{repo:$repo,task:$task} + (if $source == "" then {} else {source:$source} end)')
+    call "200 202" -X POST "$RUNS_URL/api/runs" ${4:+-H "idempotency-key: $4"} -d "$body" ;;
   get) call 200 "$RUNS_URL/api/runs/$2" ;;
   list) call 200 "$RUNS_URL/api/runs${2:+?$2}" ;;
   cancel) call 200 -X POST "$RUNS_URL/api/runs/$2/cancel" ;;
@@ -44,12 +49,12 @@ case "${1:-}" in
     while :; do
       r=$(call 200 "$RUNS_URL/api/runs/$2")
       s=$(printf '%s' "$r" | jq -r .run.state)
-      echo "$(date +%T) $s $(printf '%s' "$r" | jq -c '{turns:.run.turns,pr:.run.prUrl,error:.run.error.kind}')" >&2
+      echo "$(date +%T) $s $(printf '%s' "$r" | jq -c '{turns:.run.turns,pr:.run.prUrl,exitCode:.run.exitCode,error:.run.error.kind}')" >&2
       case "$s" in done|failed|cancelled) printf '%s\n' "$r"; finish ;; esac
       [ "$(date +%s)" -lt "$end" ] || die "待ちきれなかった（${s}）"
       sleep 15
     done ;;
   raw) out=$(req -X "$2" "$RUNS_URL$3" ${4:+-d "$4"}); echo "${out##*$'\n'} ${out%$'\n'*}" ;;
-  *) sed -n '2,18p' "$0"; exit 2 ;;
+  *) sed -n '2,19p' "$0"; exit 2 ;;
 esac
 finish

@@ -178,6 +178,9 @@ export class Fleet {
   async stopThread(id: string, threadId: string): Promise<void> {
     if (id in (await this.units())) await this.d.unit(id).unitStopThread(threadId);
   }
+  async cleanTask(id: string, run: string): Promise<void> {
+    if (id in (await this.units())) await this.d.unit(id).unitCleanTask(run);
+  }
 
   /** 保存していない作業が消えるので、台帳からはコンテナを消さない。台の alarm が無ければ台が予約し直す */
   check(units: Units, now: number): Promise<void> {

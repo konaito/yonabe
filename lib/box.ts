@@ -53,6 +53,8 @@ export type UnitApi = {
   unitApply(p: Payload): Promise<Applied>;
   unitWake(): Promise<void>;
   unitStopThread(threadId: string): Promise<void>;
+  /** 決まった命令の run の命令を止める（中止） */
+  unitCleanTask(run: string): Promise<void>;
   unitAccess(): Promise<{ bearer: string } | null>;
   unitSuspect(): Promise<void>;
   unitOpen(): Promise<void>;
@@ -347,6 +349,9 @@ export class Box {
   async stopThread(threadId: string) {
     if ((await this.life.session())?.phase === "running" && (await this.container.running())) await this.container.stopThread(threadId);
   }
+  async cleanTask(run: string) {
+    if ((await this.life.session())?.phase === "running" && (await this.container.running())) await this.container.cleanTask(run);
+  }
 
   /** 起動の途中の台には置かない。起動の終わりに rev を比べて置き直す（lib/lifecycle.ts の boot） */
   async apply(p: Payload): Promise<Applied> {
@@ -418,6 +423,9 @@ export class UnitHost {
   }
   async stopThread(threadId: string): Promise<void> {
     await (await this.unit())?.stopThread(threadId);
+  }
+  async cleanTask(run: string): Promise<void> {
+    await (await this.unit())?.cleanTask(run);
   }
   async access(): Promise<{ bearer: string } | null> {
     return (await this.unit())?.access() ?? null;

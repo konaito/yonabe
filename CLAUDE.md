@@ -31,7 +31,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - t3の画面の会話で選べるCodexとAntigravity CLI（agy）は、扱いが別である（`docs/09-codex-agy.md`）。ログインは本人がコンテナの中で行い、止めて起こした後も使えるよう退避に入れる。Workerは値を読まず、要求に付けない。agyのトークンを公式の実行環境の外で使う形（Workerが値を付ける形を含む）にしない。APIのrun、ラベル、MCPのrunはClaude Codeのままにする。Codexとagyの会話に付く歯止めは、gitのhook、`gh`と`git`のラッパー、Codexだけに付く`/etc/codex/requirements.toml`のhookで、見分けは`container/agent-context.sh`が祖先のcodexとagyで行う。Claude Code専用の道具（`yonabe-env`、`yonabe-project`）はCodexとagyからは断る（`scripts/guard-check.sh`）
 - GitHubのトークンとClaudeの鍵の値はコンテナに入れない。コンテナには目印だけを置き、GitHubとAnthropicへのHTTPSはWorkerが受けて値を付ける（`lib/egress.ts`、`lib/egress-intercept.ts`、docs/03の「コンテナの外に置く」）。値が入っていないことは`scripts/secret-reach-check.sh`で見る
 - Claudeの値を付ける道は`lib/egress.ts`の`CLAUDE_ROUTES`の完全一致だけで、足すときは理由をdocs/03の「Claudeの値を付ける道」に書く
-- 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`と`startT3`だけにする
+- 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`、`startT3`、`startTask`だけにする
 - `main`以外の台からGitHubへの要求は、`lib/egress-scope.ts`がその台のrepoに絞る（docs/03の「台のrepoに絞る」）。台とrepoの対応は、台帳が台のidを決めたときに`bindUnitRepo`で書く。新しい種類の台を足すときも、ここで書く。台が送る履歴の行からは決めない
 
 ## コンテナと上限
@@ -48,6 +48,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## APIのrunとMCP
 
 - APIのrun（`POST /api/runs`）の決まりは`lib/runs.ts`、流れと止める条件は`docs/04-runs-api.md`にある。t3のスレッドを起こすのと続きを送るのはCLI、読むのは読むだけのトークンのMCP、止めるのはclaudeのプロセスにTERM。t3のMCPのトークンはfull-accessのスレッドを操作できない
+- 決まった命令のrun（`{repo, task}`）は、repoの既定のブランチの`.yonabe/tasks.json`に書いた命令だけを走らせる（docs/04の「決まった命令のrun」）。決まりは`lib/runs.ts`の`parseTasksFile`、コンテナの台本は`container/task.mjs`にある。t3のスレッドを作らず、issueに書かない。Claudeの利用上限で止めるのは`claude`が`true`のtaskだけにする（`usesClaude`）
 - 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
 - コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
 - OAuthでログインする外部のMCPは`lib/mcp-sign-in.ts`と`lib/mcp-oauth.ts`が扱う。更新は呼び出しのときだけ、サーバごとに1つずつ行う。同じrefresh tokenを2回送ると、ログインごと取り消すサービスがある

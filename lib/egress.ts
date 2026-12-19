@@ -48,14 +48,14 @@ export const githubPlaceholder = (owner: string | null) => `yonabe-github-placeh
 const GITHUB_PLACEHOLDER = /^yonabe-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0,38})$/;
 
 /** コンテナに渡す Claude の環境変数。値の代わりに目印を入れる */
-export const claudePlaceholderEnv = (a: ClaudeAuth | null): Record<string, string> =>
+export const claudePlaceholderEnv = (a: Pick<ClaudeAuth, "kind"> | null): Record<string, string> =>
   !a ? {} : a.kind === "setup-token" ? { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] } : { ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] };
 
 /**
  * 値を預けたときに t3 を起こす exec に渡す環境変数。目印と、目印で呼ぶと Worker が断る要求を Claude Code に送らせない設定。
  * 断る道の機能はもともと動かないので、止めても使える機能は変わらない。/login した人には渡さない（docs/03）
  */
-export const claudeLaunchEnv = (a: ClaudeAuth | null): Record<string, string> =>
+export const claudeLaunchEnv = (a: Pick<ClaudeAuth, "kind"> | null): Record<string, string> =>
   !a ? {} : { ...claudePlaceholderEnv(a), DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
 
 // 預かった Claude の値を付ける method と道。ここに無い道で目印を使う要求は断り、コンテナのコマンドが預かった値で

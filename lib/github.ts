@@ -151,6 +151,28 @@ export async function fetchRepoInfo(token: string, name: string, fetchFn: typeof
   return { name: full, private: r.private === true, defaultBranch: branch, archived: r.archived === true };
 }
 
+/** ブランチの先頭の commit の sha */
+export async function fetchBranchHead(token: string, repo: string, branch: string, fetchFn: typeof fetch = fetch): Promise<string> {
+  const r = (await get(`/repos/${repo}/branches/${branch.split("/").map(encodeURIComponent).join("/")}`, token, fetchFn)) as { commit?: { sha?: unknown } };
+  const sha = r.commit?.sha;
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new GitHubError(msg("github_repo_unreadable"));
+  return sha;
+}
+
+/** その commit のファイルの中身。無ければ null。ディレクトリや大きすぎて中身の無い答えは、読めないものとして投げる */
+export async function fetchFileAt(token: string, repo: string, path: string, sha: string, fetchFn: typeof fetch = fetch): Promise<string | null> {
+  let r: { type?: unknown; encoding?: unknown; content?: unknown };
+  try {
+    r = (await get(`/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`, token, fetchFn)) as typeof r;
+  } catch (e) {
+    if (e instanceof GitHubError && e.status === 404) return null;
+    throw e;
+  }
+  if (r.type !== "file" || r.encoding !== "base64" || typeof r.content !== "string") throw new GitHubError(msg("github_file_unreadable", { path }));
+  const bin = atob(r.content.replace(/\s+/g, ""));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
 /**
  * 持ち主、組織のメンバー、協力者。issue、コメント、レビューの author_association がこのどれかなら、run の依頼に文を入れる。
  * 公開の repo ではだれでも書けるので、ほかの人（bot を含む）の文は full-access の run に入れない

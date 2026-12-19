@@ -23,8 +23,8 @@ const out = (r: Request | Response) => {
 const basic = (user: string, pass: string) => `Basic ${btoa(`${user}:${pass}`)}`;
 
 test("コンテナに渡す値は目印だけで、預かった値の形の検査も通る", () => {
-  expect(claudePlaceholderEnv({ kind: "api-key", value: API_KEY })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] });
-  expect(claudePlaceholderEnv({ kind: "setup-token", value: OAT })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] });
+  expect(claudePlaceholderEnv({ kind: "api-key" })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"] });
+  expect(claudePlaceholderEnv({ kind: "setup-token" })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"] });
   expect(claudePlaceholderEnv(null)).toEqual({});
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["api-key"])).toMatchObject({ kind: "api-key" });
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["setup-token"])).toMatchObject({ kind: "setup-token" });
@@ -34,8 +34,8 @@ test("コンテナに渡す値は目印だけで、預かった値の形の検�
 
 test("値を預けたときだけ、Worker が断る要求を Claude Code に送らせない設定を目印と一緒に渡す", () => {
   const quiet = { DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" };
-  expect(claudeLaunchEnv({ kind: "api-key", value: API_KEY })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
-  expect(claudeLaunchEnv({ kind: "setup-token", value: OAT })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
+  expect(claudeLaunchEnv({ kind: "api-key" })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
+  expect(claudeLaunchEnv({ kind: "setup-token" })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
   expect(claudeLaunchEnv(null)).toEqual({});
   expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { YONABE_ENTRANCE: "0" }) }, hide: false })');
 });

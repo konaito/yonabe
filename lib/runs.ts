@@ -6,13 +6,14 @@
 // 1件の上限は時間（limits.runMs）と送るターンの数（limits.runTurns）。Claude の失敗は classifyFailure で分け、
 // 利用上限は再試行しない、認証と権限は1回で止める、それ以外の一時的な失敗だけ間隔を伸ばして3回まで「続けて」を送る
 import { isTrusted, parseRepo } from "./github";
+import { checkName } from "./repo-env";
 import type { Limits } from "./limits";
 import { msg, render, type Code, type Lang, type Msg, type Text } from "./messages";
 import { redact } from "./redact";
 
-export type RunKind = "issue" | "follow-up" | "pr";
+export type RunKind = "issue" | "follow-up" | "pr" | "task";
 export type RunState = "queued" | "starting" | "running" | "done" | "failed" | "cancelled";
-export type FailureKind = "limit" | "auth" | "transient" | "needs-input" | "needs-env" | "timeout" | "no-pr" | "stopped" | "github" | "internal";
+export type FailureKind = "limit" | "auth" | "transient" | "needs-input" | "needs-env" | "timeout" | "no-pr" | "stopped" | "github" | "internal" | "exit";
 /** message は訳す前の文。以前の版の記録では日本語の文字列 */
 export type RunError = { kind: FailureKind; message: Text; resetAt?: number | null };
 
@@ -80,6 +81,11 @@ export type Run = {
   expectPr?: boolean;
   /** この run を動かす台の id。無ければ main。同じ会話の続きは、同じ台で動かす（docs/10） */
   container?: string;
+  /** 決まった命令の run（kind が task）だけ。tasks.json の名前、読んだ commit、検査した定義、命令の終了コード（走らなかったら null） */
+  task?: string;
+  commit?: string;
+  spec?: TaskSpec;
+  exitCode?: number | null;
 };
 
 // lib/container の MAIN_CONTAINER と同じ値。lib/container を読むと、client/ の型の確かめに Workers の型が混ざる
@@ -95,10 +101,12 @@ const ISSUE_URL = /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/(is
 const SOURCE = /^[A-Za-z0-9._:\/-]{1,64}$/;
 const MODEL = /^[a-z0-9][a-z0-9.\-]{0,63}$/;
 
-/** issue を直す依頼か、PR への続きの依頼（pr、text、new）。issue と pr はどちらか1つ */
+/** issue を直す依頼か、PR への続きの依頼（pr、text、new）か、決まった命令の依頼（task）。どれか1つ */
 export type RunRequest =
-  | { repo: string; issue: number; pr?: undefined; source: string | null; model: string | null }
-  | { repo: string; issue?: undefined; pr: number; text: string | null; new: boolean; source: string | null; model: string | null };
+  | { repo: string; issue: number; pr?: undefined; task?: undefined; source: string | null; model: string | null }
+  | { repo: string; issue?: undefined; pr: number; task?: undefined; text: string | null; new: boolean; source: string | null; model: string | null }
+  | TaskRequest;
+export type TaskRequest = { repo: string; issue?: undefined; pr?: undefined; task: string; source: string | null; model: null };
 
 const intOf = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
 const okNumber = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 1e9;
@@ -110,6 +118,7 @@ const okNumber = (n: number | null): n is number => n !== null && Number.isInteg
 export function parseRunRequest(body: unknown, defaultRepo: string | null): RunRequest | { error: Msg } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { error: msg("invalid_body") };
   const b = body as Record<string, unknown>;
+  if (b.task !== undefined) return parseTaskRequest(b, defaultRepo);
   for (const k of Object.keys(b)) if (!["repo", "issue", "pr", "url", "text", "new", "source", "model"].includes(k)) return { error: msg("unknown_field", { name: k }) };
   let repo: string | null = null;
   let issue: number | null = null;
@@ -143,6 +152,102 @@ export function parseRunRequest(body: unknown, defaultRepo: string | null): RunR
   if (b.text !== undefined || b.new !== undefined) return { error: msg("pr_only_fields") };
   if (!repo || !okNumber(issue)) return { error: msg("issue_invalid") };
   return { repo, issue, source, model };
+}
+
+// ---- 決まった命令の run（docs/04 の「決まった命令の run」）
+//
+// repo の既定のブランチの .yonabe/tasks.json に書いた命令だけを走らせる。命令は要求の本文では受けない。
+// t3 のスレッドを作らず、PR を探さず、issue に書かない。成否は命令の終了コードで決まる
+
+export const TASKS_FILE = ".yonabe/tasks.json";
+const TASK_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const TASK_ENV = /^[A-Z_][A-Z0-9_]*$/;
+const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude"];
+const TASKS_FILE_BYTES = 64 * 1024;
+const MAX_TASKS = 50;
+const MAX_ARGS = 32;
+const MAX_ARG_CHARS = 4_096;
+const MAX_TASK_ENV = 50;
+/** 命令に常に渡す HOME と PATH のほかに渡す、tasks.json の1件 */
+export type TaskSpec = { command: string[]; cwd: string; timeoutMinutes: number; env: string[]; claude: boolean };
+
+/** task は issue、url、pr、text、new、model と一緒に使えない。名前の形が違えば、その名前の task は無いので task_not_found にする */
+function parseTaskRequest(b: Record<string, unknown>, defaultRepo: string | null): TaskRequest | { error: Msg } {
+  for (const k of Object.keys(b)) if (!["repo", "task", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
+  const repo = b.repo === undefined ? defaultRepo : parseRepo(b.repo);
+  if (!repo) return { error: msg(b.repo === undefined ? "repo_required" : "repo_invalid") };
+  if (typeof b.task !== "string" || !TASK_NAME.test(b.task)) return { error: msg("task_not_found", { repo, task: String(b.task).slice(0, 40) }) };
+  if (b.source !== undefined && (typeof b.source !== "string" || !SOURCE.test(b.source))) return { error: msg("source_invalid") };
+  return { repo, task: b.task, source: (b.source as string | undefined) ?? null, model: null };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function parseTask(name: string, t: unknown, maxMinutes: number): TaskSpec | string {
+  if (!isObject(t)) return `task ${name} must be an object`;
+  const unknown = Object.keys(t).find((k) => !TASK_KEYS.includes(k));
+  if (unknown) return `task ${name} has an unknown key: ${unknown.slice(0, 40)}`;
+  const c = t.command;
+  if (!Array.isArray(c) || c.length < 1 || c.length > MAX_ARGS) return `command of ${name} must be a list of 1 to ${MAX_ARGS} strings`;
+  if (!c.every((a) => typeof a === "string" && a.length <= MAX_ARG_CHARS && !a.includes("\0"))) return `command of ${name} must be strings of up to ${MAX_ARG_CHARS} characters without NUL`;
+  if (!c[0]) return `command of ${name} must start with a program name`;
+  const cwd = t.cwd ?? ".";
+  if (typeof cwd !== "string" || !cwd || cwd.length > 512 || cwd.includes("\0") || cwd.startsWith("/") || cwd.split("/").includes(".."))
+    return `cwd of ${name} must be a path inside the repository, without .. or a leading /`;
+  const minutes = t.timeoutMinutes;
+  if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > maxMinutes) return `timeoutMinutes of ${name} must be a whole number from 1 to ${maxMinutes}`;
+  const env = t.env ?? [];
+  if (!Array.isArray(env) || env.length > MAX_TASK_ENV) return `env of ${name} must be a list of up to ${MAX_TASK_ENV} names`;
+  for (const n of env) {
+    if (typeof n !== "string" || !TASK_ENV.test(n)) return `env of ${name} must be names such as REPORT_TOKEN`;
+    if (checkName(n)) return `env of ${name} cannot use the reserved name ${n}`;
+  }
+  if (t.claude !== undefined && typeof t.claude !== "boolean") return `claude of ${name} must be true or false`;
+  return { command: c as string[], cwd, timeoutMinutes: minutes, env: [...new Set(env as string[])], claude: t.claude === true };
+}
+
+/** .yonabe/tasks.json を読む。決まりに合わなければ、ファイルの全部の task を不可にし、理由を1つ返す。maxMinutes は1件の時間の上限 */
+export function parseTasksFile(text: string, maxMinutes: number): { tasks: Record<string, TaskSpec> } | { error: string } {
+  if (new TextEncoder().encode(text).length > TASKS_FILE_BYTES) return { error: `the file is larger than ${TASKS_FILE_BYTES / 1024} KiB` };
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return { error: "the file is not JSON" };
+  }
+  if (!isObject(v)) return { error: "the file must be a JSON object" };
+  const extra = Object.keys(v).find((k) => k !== "tasks");
+  if (extra) return { error: `unknown key at the top: ${extra.slice(0, 40)}` };
+  if (!isObject(v.tasks)) return { error: "tasks must be an object from task names to tasks" };
+  const names = Object.keys(v.tasks);
+  if (names.length > MAX_TASKS) return { error: `up to ${MAX_TASKS} tasks` };
+  const tasks: Record<string, TaskSpec> = {};
+  for (const name of names) {
+    if (!TASK_NAME.test(name)) return { error: `task name ${name.slice(0, 40)} must match ${TASK_NAME.source}` };
+    const t = parseTask(name, v.tasks[name], maxMinutes);
+    if (typeof t === "string") return { error: t };
+    tasks[name] = t;
+  }
+  return { tasks };
+}
+
+/** 命令に Claude の目印を渡し、Claude の利用上限の間は止める run か。task でない run は全部そう */
+export const usesClaude = (r: Pick<Run, "kind" | "spec">) => r.kind !== "task" || r.spec?.claude === true;
+
+const OUTPUT_BYTES = 16 * 1024;
+export type TaskOutput = { tail: string; bytes: number; truncated: boolean };
+
+/**
+ * 命令の出力の末尾。コンテナの台本が渡した値を伏せた後の末尾を受け、lib/redact の形と、渡した値をもう一度伏せてから末尾16KiBに切る。
+ * 4文字より短い値は伏せない（ふつうの文字まで消すため）。複数行の値は、8文字以上の各行も伏せる
+ */
+export function taskOutput(seen: { tail: string; bytes: number }, values: string[]): TaskOutput {
+  const parts = values.flatMap((v) => [v, ...v.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 8)]).filter((v) => v.length >= 4);
+  let tail = redact(seen.tail);
+  for (const v of [...new Set(parts)].sort((a, b) => b.length - a.length)) tail = tail.split(v).join("[redacted]");
+  const bytes = new TextEncoder().encode(tail);
+  if (bytes.length > OUTPUT_BYTES) tail = new TextDecoder().decode(bytes.slice(bytes.length - OUTPUT_BYTES)).replace(/^\uFFFD+/, "");
+  return { tail, bytes: seen.bytes, truncated: seen.bytes > OUTPUT_BYTES };
 }
 
 // ---- モデル
@@ -422,6 +527,7 @@ const FAILURE_KINDS: Record<FailureKind, string> = {
   stopped: "stopped partway",
   github: "GitHub operation failed",
   internal: "the thread could not start, or an internal failure",
+  exit: "the command exited with a code other than 0",
 };
 
 /**
@@ -453,7 +559,17 @@ export function bearerOf(header: string | null): string | null {
  * 画面の中継が届くのは main だけなので、ほかの台のスレッドの URL は返さない（#4 の案の8で開けるようにする）
  */
 export function publicRun(r: Run, origin: string | null, lang: Lang) {
+  if (r.kind === "task") return publicTaskRun(r, lang);
   const { tokenId: _t, idempotencyKey: _k, sentRunCount: _s, startTries: _st, background: _b, waitUntil, error, questions, ...rest } = r;
   const shown = error && { ...error, message: render(error.message, lang), code: typeof error.message === "string" ? null : (error.message.code satisfies Code), ...(questions ? { questions } : {}) };
   return { ...rest, ...(shown ? { error: shown } : {}), waitUntil: waitUntil ?? null, threadUrl: r.threadPath && origin && placeOf(r) === MAIN ? `${origin}${r.threadPath}` : null };
+}
+
+/** 決まった命令の run が API で返す形（docs/04）。命令の中身は返さない。output は GET /api/runs/:id だけが足す */
+function publicTaskRun(r: Run, lang: Lang) {
+  const error = r.error ? { kind: r.error.kind, message: render(r.error.message, lang), code: typeof r.error.message === "string" ? null : r.error.message.code } : null;
+  return {
+    id: r.id, kind: "task" as const, repo: r.repo, task: r.task ?? null, commit: r.commit ?? null, source: r.source, state: r.state, exitCode: r.exitCode ?? null,
+    createdAt: r.createdAt, updatedAt: r.updatedAt, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, waitUntil: r.waitUntil ?? null, error,
+  };
 }

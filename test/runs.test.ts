@@ -260,7 +260,7 @@ test("API が返す run に、トークンの id と冪等の鍵は入らない"
   const r = publicRun(run({ idempotencyKey: "runIdem:x", threadPath: "/threads/e/t" }), "https://y.example.com", "en");
   expect(JSON.stringify(r)).not.toContain("t_1");
   expect(JSON.stringify(r)).not.toContain("runIdem");
-  expect(r.threadUrl).toBe("https://y.example.com/threads/e/t");
+  expect(r).toMatchObject({ threadUrl: "https://y.example.com/threads/e/t" });
   expect(publicRun({ ...run({ threadPath: "/threads/e/t" }), container: "run-x" }, "https://y.example.com", "en")).toMatchObject({ threadUrl: null, container: "run-x" });
 });
 test("人が画面で止めたスレッドには、続けてを送らない", () => {

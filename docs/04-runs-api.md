@@ -16,10 +16,10 @@ curl -X POST https://<host>/api/runs \
 
 | 道 | 働き |
 | --- | --- |
-| `POST /api/runs` | run を並べ、すぐ 202 と run を返す。本文は `{repo, issue}` か `{url}`。`source`（絞り込み用の任意の文字列）と `model` を足せる。`model` を省けば、画面で選んだ既定のモデル、それも無ければ `claude-opus-5-5` を使う（下の「モデル」）。`{repo, pr, text?, new?}` か PR の URL を送ると、その PR を出したセッションに続きを頼む（docs/05） |
+| `POST /api/runs` | run を並べ、すぐ 202 と run を返す。本文は `{repo, issue}` か `{url}`。`source`（絞り込み用の任意の文字列）と `model` を足せる。`model` を省けば、画面で選んだ既定のモデル、それも無ければ `claude-opus-5-5` を使う（下の「モデル」）。`{repo, pr, text?, new?}` か PR の URL を送ると、その PR を出したセッションに続きを頼む（docs/05）。`{repo, task}` を送ると、repo に書いた決まった命令を走らせる（下の「決まった命令の run」） |
 | `POST /api/runs/:id/messages` | その run のスレッドに続きを頼む。本文は `{text?}`（docs/05） |
 | `GET /api/runs` | 新しい順の一覧。`repo`、`state`、`source`、`limit` で絞る |
-| `GET /api/runs/:id` | 1件。状態、t3 のスレッドの URL、PR の URL、失敗の理由 |
+| `GET /api/runs/:id` | 1件。状態、t3 のスレッドの URL、PR の URL、失敗の理由。決まった命令の run は出力の末尾も返す |
 | `POST /api/runs/:id/cancel` | 途中で止める。スレッドは画面に残る |
 
 認証は2段ある。Cloudflare Access のサービストークンで `/api/runs` まで通り、Worker が画面で作った API トークンを確かめる。
@@ -162,7 +162,131 @@ t3 はプロジェクトに既定のモデルが無いと、モデルを省い�
 
 ## run の記録
 
-run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/threads/<環境>/<スレッド>`）、`worktreePath`、`branch`、`prNumber`、`prUrl`、`turns`、`error` を持つ。専用のコンテナで動かす run は `container` にそのコンテナの id を持ち、`main` の run には無い。API が返す `threadUrl` は、専用のコンテナの run では `null` である。画面がまだそのスレッドを開けないためである。Durable Object に `run:<id>` の1件1キーで置き、新しい順の id を500件まで持つ。続きの run は、このほかに `kind`（`issue`、`follow-up`、`pr`）、`parent`、`pr`、`text` を持つ。履歴と続きの決まりは docs/05 にある。
+run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/threads/<環境>/<スレッド>`）、`worktreePath`、`branch`、`prNumber`、`prUrl`、`turns`、`error` を持つ。専用のコンテナで動かす run は `container` にそのコンテナの id を持ち、`main` の run には無い。API が返す `threadUrl` は、専用のコンテナの run では `null` である。画面がまだそのスレッドを開けないためである。Durable Object に `run:<id>` の1件1キーで置き、新しい順の id を500件まで持つ。続きの run は、このほかに `kind`（`issue`、`follow-up`、`pr`）、`parent`、`pr`、`text` を持つ。履歴と続きの決まりは docs/05 にある。決まった命令の run は `kind` が `task` で、下の節の欄を持つ。
+
+## 決まった命令の run
+
+Refs #92。repo の既定のブランチの `.yonabe/tasks.json` に書いた命令を、コンテナで1回走らせる。定期の仕事のように、PR も issue も要らない仕事に使う。t3 のスレッドを作らず、PR を探さず、issue に書かない。成否は命令の終了コードで決まる。
+
+```sh
+curl -X POST https://<host>/api/runs \
+  -H "Authorization: Bearer yon_…" \
+  -H "Idempotency-Key: report-2026-12-20T09" \
+  -H "content-type: application/json" \
+  -d '{"repo":"owner/name","task":"report","source":"scheduler"}'
+```
+
+Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。
+
+### `.yonabe/tasks.json`
+
+```json
+{
+  "tasks": {
+    "report": {
+      "command": ["python3", "report.py", "--quiet"],
+      "cwd": ".",
+      "timeoutMinutes": 20,
+      "env": ["REPORT_TOKEN"],
+      "claude": false
+    }
+  }
+}
+```
+
+| キー | 型 | 決まり |
+| --- | --- | --- |
+| `tasks` | 名前から task への表 | 名前は `^[a-z0-9][a-z0-9-]{0,31}$`。50個まで。ほかの最上位のキーは不可 |
+| `command` | 文字列の配列 | 1〜32個。シェルを通さずに実行する。先頭は `PATH` から探す |
+| `cwd` | 文字列 | 省くと `.`。repo の根からの相対パスで、`..` と絶対パスは不可 |
+| `timeoutMinutes` | 整数 | 1以上、1件の上限（`limits.runMs`、既定30分）以下 |
+| `env` | 文字列の配列 | 省くと空。repo の環境変数のうち、この名前のものだけを渡す。名前は `^[A-Z_][A-Z0-9_]*$` で、repo の環境変数で断る名前（`PATH`、`GITHUB_TOKEN` など）は不可 |
+| `claude` | 真偽 | 省くと `false`。`true` の task だけに Claude の目印と `NODE_EXTRA_CA_CERTS` を渡す |
+
+- 知らないキーが1つでもあれば、そのファイルの全部の task を不可にする。ファイルは64KiBまで
+- `HOME` と `PATH` は常に渡す
+
+### 受けるときと返す値
+
+受けるとき、Worker が GitHub の API で既定のブランチの先頭の commit を読み、その commit の `.yonabe/tasks.json` を検査する。読んだ commit を run に残し、コンテナではその commit を取り出して走らせる。受けた後に既定のブランチが進んでも、走らせる命令は変わらない。API トークンの許す repo の決まりは、ほかの run と同じに当てる。
+
+| 返す値 | とき |
+| --- | --- |
+| 202 | 受け付けた。`Location: /api/runs/<id>` が付く |
+| 200 | 同じ Idempotency-Key の2回目 |
+| 400 `task_invalid` | `.yonabe/tasks.json` が無い、JSON でない、上の決まりに合わない。`error` に理由を1つ入れる |
+| 400 `task_not_found` | その名前の task が無い。名前の形が違うときも同じ |
+| 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task の run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す |
+| 409 `repo_archived` | アーカイブされた repo |
+| 422 | その owner の GitHub のトークンが無い、GitHub で repo かファイルを読めない |
+| 429 | 月の上限、順番待ちが20件、台の枠を取れない。Claude の利用上限の間は `claude` が `true` の task だけを断り、`Retry-After` を付ける |
+| 503 | 設定の `disabled`、コンテナを止めている途中 |
+
+run の形は次のとおり。命令の中身は返さない。
+
+```json
+{
+  "run": {
+    "id": "r_…",
+    "kind": "task",
+    "repo": "owner/name",
+    "task": "report",
+    "commit": "<40桁>",
+    "source": "scheduler",
+    "state": "failed",
+    "exitCode": 1,
+    "createdAt": 1766192400000,
+    "updatedAt": 1766192515000,
+    "startedAt": 1766192433000,
+    "endedAt": 1766192515000,
+    "waitUntil": null,
+    "error": { "kind": "exit", "message": "終了コード 1 で終わりました", "code": "task_exit" },
+    "output": { "tail": "…", "bytes": 5321, "truncated": false }
+  }
+}
+```
+
+- 終了コード0で `done` にし、`error` は `null`。0以外は `failed` にし、`error.kind` は `exit` にする
+- ほかの `failed` は次のとおり。`exitCode` は、命令が走らなかったときと、終わりを読めなかったときに `null` である
+
+| `error.kind` | `code` | とき |
+| --- | --- | --- |
+| `timeout` | `task_timeout` | `timeoutMinutes` を過ぎた |
+| `needs-env` | `task_needs_env` | `env` の名前が repo の環境変数に無い。命令は走らせない |
+| `internal` | `task_spawn_failed` | 命令を始められなかった（`PATH` に無いなど） |
+| `internal` | `run_start_failed` | repo を開けなかった、命令を渡せなかった |
+| `stopped` | `task_lost` など | 命令の状態がコンテナから消えた、台が止まった |
+
+- `output` は、標準出力と標準エラーをまとめた末尾16KiBである。`GET /api/runs/:id` だけが返し、一覧と MCP は返さない。終わる前は `null` である。`bytes` は命令が出した全部の大きさで、16KiBを超えたら `truncated` が `true` になる
+- MCP の `create_run` は task を受けない
+
+### コンテナでの流れ
+
+1. 台の決め方、順番待ち、同時に動かす数は、ほかの run と同じである（上の「run の流れ」の2〜4）
+2. Durable Object が `env` の名前を repo の環境変数と比べる。足りなければ、命令を走らせずに failed（needs-env）で終え、足りない名前を画面の「repo の環境変数」に出す。スレッドが無いので、値を保存しても続きの run は並ばない。呼び手が次の回を頼む
+3. repo を開き、`container/task.mjs start` を流す。台本は run ごとの作業場所に受けたときの commit を `git worktree add --detach` で取り出し、命令を `setsid` で切り離して走らせる。出力と終了コードはファイルに書く。exec は始めた後すぐ戻り、開いたまま待たない（#57）
+4. 1分ごとの見回りで `task.mjs read` を流し、終わりを読む。終わっていれば Worker が出力を伏せて保存し、`task.mjs clean` で作業場所を消す
+5. `timeoutMinutes` を過ぎたら、台本が命令の組に TERM を送り、3秒後に KILL する。台本の記録を読めないまま上限から2分を過ぎたら、Durable Object が timeout で終え、命令を止めて消す
+6. 中止（`POST /api/runs/:id/cancel`）は、命令の組を止めて作業場所を消す
+
+台本は同じ run の id で命令を1回しか走らせない。始めた後に Durable Object への知らせが届かずにやり直しても、2回目の `start` は走らせずに戻る。
+
+### 渡す値と伏せ方
+
+- 命令に渡す環境変数は、`HOME`、イメージの `PATH`、`env` に書いた名前の repo の環境変数だけである。Worker が要る名前だけを開けて、exec の環境変数で渡す。repo の環境変数のファイルと SessionStart の hook は使わない
+- `claude` が `true` の task には、t3 と同じ Claude の目印（`lib/egress.ts` の `claudeLaunchEnv`）と、中継の CA を読ませる `NODE_EXTRA_CA_CERTS` を足す。Claude の値は渡さない。Claude Code の要求は Worker が受けて値を付ける（docs/03 の「コンテナの外に置く」）
+- 命令は repo のコードを動かすので、capability を全部外して流す（docs/03 の「Workerのコマンドからcapabilityを外す」）。同じコンテナの会話は、命令の環境変数を読める。渡すのは repo の環境変数で、会話はもとからそのファイルを読めるので、読める範囲は広がらない
+- 値は run の記録に入れない。出力は、渡した値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である。4文字より短い値は伏せない。複数行の値は、8文字以上の各行も伏せる。値を符号化して出した文字は伏せられない
+
+### 上限
+
+- 月の時間と順番待ちは、ほかの run と同じである
+- Claude の利用上限で待つ間は、`claude` が `true` の task を受けず、並んでいても始めない。`claude` が `false` の task は受けて走らせる。issue の run が利用上限に当たったときも、まだ始めていない `claude` が `false` の task は残す
+- 命令の中の `claude -p` が利用上限に当たっても、Yonabe は利用上限として扱わない。命令の終了コードで終わる
+
+### 危険
+
+`.yonabe/tasks.json` は、repo の既定のブランチに書ける人が決める。API トークンを持つ人が走らせられるのは、既定のブランチに入った命令だけである。issue の run でも同じ repo で任意の命令を走らせられるので、範囲は広がらない見込みである。
 
 ## API トークン
 

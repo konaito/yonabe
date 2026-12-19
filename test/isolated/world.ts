@@ -19,6 +19,9 @@ export const t3 = {
   reads: [] as string[],
 };
 export const comments: string[] = [];
+/** 偽の container/task.mjs の read が返す状態 */
+export const task = { seen: { state: "running", exitCode: null, signal: null, timedOut: false, stopped: false, spawnError: null, bytes: 0, tail: "", startedAt: 1, endedAt: null } as Record<string, unknown> };
+export const HEAD = "c".repeat(40);
 export const logs: string[] = [];
 
 const store = new Map<string, unknown>();
@@ -43,6 +46,8 @@ async function exec(argv: string[]) {
   else if (line.includes("t3 thread start")) out = JSON.stringify({ threadId: `mcp:${++t3.threads}`, projectId: "p", runId: "run:1" });
   else if (line.includes("t3 thread send")) t3.sent.push(argv.at(-2)!);
   else if (line.includes("repo-env.mjs take")) out = "[]";
+  else if (line.includes("task.mjs start")) out = JSON.stringify({ started: true });
+  else if (line.includes("task.mjs read")) out = JSON.stringify(task.seen);
   return { exitCode: 0, stdout: bytes(out), stderr: new ArrayBuffer(0) };
 }
 function tool(name: string, args: Record<string, unknown>) {
@@ -75,6 +80,8 @@ mock.module("void/sandbox", () => ({ VoidPlatformSandbox: class {}, getSandbox: 
 const api: Record<string, unknown> = {
   "/repos/octo/app": { full_name: "octo/app", private: true, default_branch: "main", archived: false },
   "/repos/octo/app/pulls": [],
+  "/repos/octo/app/branches/main": { name: "main", commit: { sha: HEAD } },
+  "/repos/octo/app/contents/.yonabe/tasks.json": { type: "file", encoding: "base64", content: btoa(JSON.stringify({ tasks: { report: { command: ["true"], timeoutMinutes: 5 } } })) },
 };
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const req = new Request(input, init);
