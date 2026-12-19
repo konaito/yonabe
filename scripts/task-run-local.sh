@@ -100,6 +100,13 @@ check "動いている同じ task は 409 run_exists" "$(code_of "$(jq -nc --arg
 wait_run "$slow" slow > /dev/null
 check "slow は timeout で止まる" "$(jq -c '.run|{state,kind:.error.kind,code:.error.code}' "$ART/run-slow.json")" '{"state":"failed","kind":"timeout","code":"task_timeout"}'
 
+echo "## 中止"
+c="$(post slow)"
+for _ in $(seq 1 60); do [ "$(scripts/runs.sh get "$c" | jq -r .run.state)" = running ] && break; sleep 5; done
+scripts/runs.sh cancel "$c" > "$ART/cancel.json"
+wait_run "$c" cancel > /dev/null
+check "動いている run を中止すると cancelled で終わる" "$(jq -r .run.state "$ART/run-cancel.json")" cancelled
+
 echo "## 足りない環境変数（needs-env）"
 api DELETE env "$(jq -nc --arg repo "$REPO" '{repo:$repo,name:"TASK_SECRET"}')" > /dev/null
 needs="$(post secret)"

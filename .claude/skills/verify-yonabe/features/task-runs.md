@@ -51,7 +51,7 @@ AC_URL=http://localhost:5291 ART=<本体の checkout>/artifacts/verify/<日時> 
 AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task-run-local.sh <owner/repo>
 ```
 
-`ok:` と `FAIL:` の行で判定し、最後に `PASS` と終了コード0が出れば通っている。1回でおよそ8分かかる。見回りが1分ごとなので、run は短い命令でも1件に約65秒かかる。
+`ok:` と `FAIL:` の行で判定し、最後に `PASS` と終了コード0が出れば通っている。手元の台1つの設定で、1回に約5〜7分かかった（2回測った）。`limits.containers` を2にすると、run の台は1台ずつ起こし、前の台が止まる（`apiIdleMinutes` の3分）まで次が始まらないので、run 1件に約5分かかる。見回りが1分ごとなので、run は短い命令でも1件に約65秒かかる。`AC_ENV_FILE` を渡す道（claude の task）は、台本ではまだ流していない。手で同じ手順を1回流し、done で `ok` が返った
 
 | 確かめること | 終わったと言える状態 |
 | --- | --- |
@@ -62,6 +62,7 @@ AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task
 | PyPI の依存 | deps が `done` で `httpx <版>` が出る。`uv cache` と `took` の行を見る |
 | 断り方 | 無い名前は 400 `task_not_found`、`task` と `issue` を一緒に送ると 400 `unknown_field`、動いている同じ task は 409 `run_exists` |
 | 時間切れ | slow が約1分で `failed`、`error.kind` が timeout |
+| 中止 | 動いている slow を `cancel` すると `cancelled` で終わる |
 | 足りない環境変数 | `failed`、`error.kind` が needs-env、`output` が null。`/yonabe/api/env` の `need` に名前が出る。保存し直しても `continued` が0で、run は増えない |
 | Claude の目印 | claude が `done` で、`output.tail` が ok |
 
