@@ -44,13 +44,14 @@ export type GitHubSetup = { default: string | null; tokens: { owner: string | nu
  * redact は出力で値を伏せる名前で、repo の環境変数だけを入れる。目印と設定の値（"1" など）まで伏せると、出力の数字が読めなくなる
  */
 export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string>; redact: string[] };
-/** container/task.mjs read の出力。exitCode はシグナルで終わったら 128+番号、走らなかったら null */
+/** container/task.mjs read の出力。exitCode はシグナルで終わったら 128+番号、走らなかったら null。lost は始めた後に監督を見失ったこと */
 export type TaskSeen = {
   state: "running" | "done" | "missing";
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
   stopped: boolean;
+  lost: boolean;
   spawnError: string | null;
   bytes: number;
   tail: string;

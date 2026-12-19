@@ -20,7 +20,7 @@ export const t3 = {
 };
 export const comments: string[] = [];
 /** 偽の container/task.mjs の read が返す状態 */
-export const task = { seen: { state: "running", exitCode: null, signal: null, timedOut: false, stopped: false, spawnError: null, bytes: 0, tail: "", startedAt: 1, endedAt: null } as Record<string, unknown> };
+export const task = { seen: { state: "running", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: 1, endedAt: null } as Record<string, unknown> };
 export const HEAD = "c".repeat(40);
 export const logs: string[] = [];
 

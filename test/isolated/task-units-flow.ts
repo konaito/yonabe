@@ -186,6 +186,12 @@ test("命令を始められなかったときと、状態が消えたときは f
   delete boxOf(run(lost).container!).tasks[lost];
   await ended(lost);
   expect(run(lost)).toMatchObject({ state: "failed", error: { kind: "stopped", message: msg("task_lost") } });
+
+  const gone = await accepted("report");
+  endTask(await launched(gone), { exitCode: null, lost: true, tail: "half\n" });
+  await ended(gone);
+  expect(run(gone)).toMatchObject({ state: "failed", exitCode: null, error: { kind: "stopped", message: msg("task_lost") } });
+  expect((await api.runOutput(gone, "t_1"))?.tail).toBe("half\n");
 });
 
 test("repo を開けなければ、命令を走らせずに failed にする。issue には書かない", async () => {
@@ -196,6 +202,16 @@ test("repo を開けなければ、命令を走らせずに failed にする。i
   expect(run(id)).toMatchObject({ state: "failed", error: { kind: "internal", message: { code: "run_start_failed" } } });
   expect(Object.values(boxOf(run(id).container!).tasks)).toEqual([]);
   expect(github.comments).toEqual([]);
+});
+
+test("命令と環境変数が1つの環境変数に入らない大きさなら、走らせずに failed にする", async () => {
+  const command = Array.from({ length: 15 }, () => "x".repeat(4_000));
+  await setup(undefined, JSON.stringify({ tasks: { big: { command, timeoutMinutes: 5, env: ["BIG_ONE", "BIG_TWO"] } } }));
+  for (const name of ["BIG_ONE", "BIG_TWO"]) expect(await api.setRepoEnv("octo/app", name, "y".repeat(32_000))).toMatchObject({ ok: true });
+  const id = await accepted("big");
+  await ended(id);
+  expect(run(id)).toMatchObject({ state: "failed", error: { kind: "internal", message: msg("task_too_large", { kib: 120 }) } });
+  expect(Object.values(boxOf(run(id).container!).tasks)).toEqual([]);
 });
 
 test("中止すると、台の命令を組ごと止めて作業場所を消す", async () => {

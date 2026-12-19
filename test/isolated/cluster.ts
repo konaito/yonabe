@@ -87,10 +87,10 @@ export type Box = {
 /** 偽の container/task.mjs が覚える1件。launch は start に渡った YONABE_TASK */
 export type Task = {
   launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[] };
-  starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
+  starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; lost: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
 };
 /** 命令が終わった形にする */
-export function endTask(t: Task, how: Partial<Pick<Task, "exitCode" | "timedOut" | "spawnError" | "tail">> = {}) {
+export function endTask(t: Task, how: Partial<Pick<Task, "exitCode" | "timedOut" | "lost" | "spawnError" | "tail">> = {}) {
   Object.assign(t, { state: "done", exitCode: 0, endedAt: now, ...how });
   t.bytes = new TextEncoder().encode(t.tail).length;
 }
@@ -183,12 +183,12 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     const seen = (x: Task | undefined) =>
       JSON.stringify(
         x
-          ? { state: x.state, exitCode: x.exitCode, signal: null, timedOut: x.timedOut, stopped: x.stopped, spawnError: x.spawnError, bytes: x.bytes, tail: x.tail, startedAt: x.startedAt, endedAt: x.endedAt }
-          : { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null },
+          ? { state: x.state, exitCode: x.exitCode, signal: null, timedOut: x.timedOut, stopped: x.stopped, lost: x.lost, spawnError: x.spawnError, bytes: x.bytes, tail: x.tail, startedAt: x.startedAt, endedAt: x.endedAt }
+          : { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null },
       );
     if (name === "task.mjs start") {
       if (t) return JSON.stringify({ started: false });
-      b.tasks[id] = { launch: JSON.parse(envs.YONABE_TASK!), starts: 1, state: "running", exitCode: null, timedOut: false, spawnError: null, tail: "", bytes: 0, stopped: false, startedAt: now, endedAt: null };
+      b.tasks[id] = { launch: JSON.parse(envs.YONABE_TASK!), starts: 1, state: "running", exitCode: null, timedOut: false, lost: false, spawnError: null, tail: "", bytes: 0, stopped: false, startedAt: now, endedAt: null };
       return JSON.stringify({ started: true });
     }
     if (name === "task.mjs read") return seen(t);

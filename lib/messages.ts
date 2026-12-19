@@ -199,6 +199,10 @@ const ERRORS = {
   task_exit: ["Exited with code {code}", "終了コード {code} で終わりました"],
   task_timeout: ["Stopped at the task's time limit ({minutes} minutes)", "task の時間の上限（{minutes}分）に届いたので止めました"],
   task_spawn_failed: ["Could not start the command: {reason}", "命令を始められませんでした: {reason}"],
+  task_too_large: [
+    "The command and the environment variables passed to it are larger than {kib} KiB, the most one command can take",
+    "命令と、命令に渡す環境変数が、1つの命令に渡せる {kib}KiB を超えています",
+  ],
   task_lost: ["The command's state was lost in the container", "コンテナの中で命令の状態が見つからなくなりました"],
   task_needs_env: [
     "Did not run because these repository environment variables are not set: {names}. Save them on the Yonabe page and start the task again",

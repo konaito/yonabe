@@ -205,6 +205,8 @@ const isIssueRun = (r: Run) => (r.kind ?? "issue") === "issue";
 /** 決まった命令の run が、命令の時間の上限を過ぎても終わりを読めないときに待つ分。台本が止めた後の見回り1回分 */
 const TASK_GRACE_MS = 2 * 60_000;
 const outputKey = (id: string) => `runOut:${id}`;
+/** YONABE_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
+const TASK_LAUNCH_BYTES = 120 * 1024;
 export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
 class WorkspaceObject extends DurableObject<Env> {
@@ -2200,7 +2202,12 @@ class WorkspaceObject extends DurableObject<Env> {
       const key = await this.kv.get<StoredKey>("apiKey");
       Object.assign(env, claudeLaunchEnv(key ? { kind: key.kind ?? "api-key" } : null), { NODE_EXTRA_CA_CERTS: EGRESS_CA });
     }
-    return { run: r, text: "", model: "", task: { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env, redact } };
+    const task = { argv: spec.command, cwd: spec.cwd, timeoutSec: spec.timeoutMinutes * 60, env, redact };
+    if (new TextEncoder().encode(JSON.stringify(task)).length + 1024 > TASK_LAUNCH_BYTES) {
+      await this.endRun(r, "failed", { kind: "internal", message: msg("task_too_large", { kib: TASK_LAUNCH_BYTES / 1024 }) });
+      return null;
+    }
+    return { run: r, text: "", model: "", task };
   }
   /** tasks.json の env の名前の、repo の環境変数の値（平文） */
   private async taskValues(r: Run, e?: RepoEnv): Promise<Record<string, string>> {
@@ -2227,7 +2234,8 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.finishTask(r, seen, "failed", { kind: "timeout", message: msg("task_timeout", { minutes }) }, null);
       return { do: "clean" };
     }
-    if (seen.spawnError !== null) {
+    if (seen.lost) await this.finishTask(r, seen, "failed", { kind: "stopped", message: msg("task_lost") }, null);
+    else if (seen.spawnError !== null) {
       const reason = taskOutput({ tail: seen.spawnError.slice(0, 300), bytes: 0 }, Object.values(await this.taskValues(r))).tail;
       await this.finishTask(r, seen, "failed", { kind: "internal", message: msg("task_spawn_failed", { reason }) }, null);
     } else if (seen.timedOut) await this.finishTask(r, seen, "failed", { kind: "timeout", message: msg("task_timeout", { minutes }) }, seen.exitCode);
