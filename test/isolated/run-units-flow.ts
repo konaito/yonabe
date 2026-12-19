@@ -376,6 +376,39 @@ test("待っている間に月の上限に届いたら、失敗にする", async
   expect(boxes.has(b.container!)).toBe(false);
 });
 
+const postWithKey = (key: string) => api.createRun({ repo: "octo/app", issue: 900, source: null, model: null }, "t_1", key);
+
+test("台を起こせずに429を返した run は、同じ Idempotency-Key で送り直すと、前の失敗を返さずに受け付け直す（専用の台）", async () => {
+  await reset({ MAX_CONTAINERS: "3" });
+  const a = await post();
+  await running(a.id);
+  await pass(2 * MIN);
+  put("usage", { month: "2026-12", ms: 40 * 60 * MIN - MIN });
+  const first = await postWithKey("key-unit");
+  expect([first.status, first.error?.code]).toEqual([429, "month_limit"]);
+  const again = await postWithKey("key-unit");
+  expect([again.status, again.error?.code]).toEqual([429, "month_limit"]);
+  put("usage", { month: "2026-12", ms: 0 });
+  const later = await postWithKey("key-unit");
+  expect(later.status).toBe(202);
+  expect((await postWithKey("key-unit"))).toMatchObject({ status: 200, run: { id: later.run!.id } });
+});
+
+test("台を起こせずに429を返した run は、同じ Idempotency-Key で送り直すと、前の失敗を返さずに受け付け直す（main）", async () => {
+  const a = await post();
+  await running(a.id);
+  redeploy({ MAX_CONTAINERS: "1" });
+  const first = await postWithKey("key-main");
+  expect([first.status, first.error?.code]).toEqual([429, "container_limit"]);
+  const again = await postWithKey("key-main");
+  expect([again.status, again.error?.code]).toEqual([429, "container_limit"]);
+  await finish(a.id, 34);
+  await stopped(a.container!);
+  const later = await postWithKey("key-main");
+  expect(later.status).toBe(202);
+  expect((await postWithKey("key-main"))).toMatchObject({ status: 200, run: { id: later.run!.id } });
+});
+
 test("main で動いているか並んでいる run は、台数を2にして出し直しても main で終わる。その後の run から専用の台になる", async () => {
   await reset({ MAX_PARALLEL_RUNS: "1" });
   const [a, b] = [await post(), await post()];

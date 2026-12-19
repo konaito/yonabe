@@ -1,4 +1,4 @@
-// GET /api/runs/:id: 状態、t3 のスレッドの URL、PR の URL、失敗の理由
+// GET /api/runs/:id: 状態、t3 のスレッドの URL、PR の URL、失敗の理由。決まった命令の run は、終わった後の出力の末尾（output）も返す
 import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { caller } from "../../../lib/runs-auth";
@@ -13,5 +13,7 @@ export const GET = defineHandler(async (c) => {
   const id = c.req.param("id") ?? "";
   if (!/^r_[a-z0-9]{6,20}$/.test(id)) return c.json(errorBody(msg("run_not_found"), lang), 404);
   const r = await workspace().run(id, who.id);
-  return r.status === 200 ? c.json({ run: publicRun(r.run, new URL(c.req.url).origin, lang) }) : c.json(errorBody(r.error, lang), r.status);
+  if (r.status !== 200) return c.json(errorBody(r.error, lang), r.status);
+  const run = publicRun(r.run, new URL(c.req.url).origin, lang);
+  return c.json({ run: r.run.kind === "task" ? { ...run, output: await workspace().runOutput(id, who.id) } : run });
 });

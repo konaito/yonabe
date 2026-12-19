@@ -53,9 +53,23 @@ RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | se
 # t3 の実行環境を焼く層より後に置き、台本を直しても 530MB の層を作り直さない。
 # /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh と git は root の持ち物にし、node（Claude Code）からは書き換えられない
 USER root
+# repo が宣言した決まった命令（task.mjs、#92）が使う python3 と uv。~/.local は退避に入らず、止めるたびに消える（docs/09）。
+# t3 の実行環境の層より後に置き、版を上げても 530MB の層を作り直さない。
+# uv が Python を取りに行くと、GitHub への要求になって Worker の中継に当たる。task の命令に渡る環境変数は HOME、PATH、宣言した名前だけなので、
+# 取りに行かない設定はシステムの設定ファイルに置く。repo の pyproject.toml と uv.toml の設定は、これより強い
+ARG UV_VERSION=0.14.0
+ARG UV_SHA256=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 \
+  && rm -rf /var/lib/apt/lists/* \
+  && curl -fsSL -o /tmp/uv.tgz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+  && echo "${UV_SHA256}  /tmp/uv.tgz" | sha256sum -c - \
+  && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 --no-same-owner uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx && rm /tmp/uv.tgz \
+  && mkdir -p /etc/uv && printf 'python-downloads = "never"\n' > /etc/uv/uv.toml \
+  && uv --version | grep -q "^uv ${UV_VERSION}[ ]" && python3 --version
 COPY entrypoint.sh /usr/local/bin/agent-cloud-entrypoint
-# 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本
-COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-git.mjs repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh /opt/agent-cloud/
+# 復元、t3 の起動、ターンの有無、退避、GitHub、repo ごとの環境変数、No project の会話から対象の repo を選ぶ台本、repo が宣言した命令を走らせる台本
+COPY start-t3.sh state.mjs stop-t3.sh github.mjs git-credential-agent-cloud.sh agent-context.sh secret-scan.sh repo-git.mjs repo-env.mjs repo-env-hook.sh projects.mjs project-hook.sh task.mjs /opt/agent-cloud/
 COPY sandbox-shim.sh /usr/local/bin/sandbox-shim
 # repo ごとの環境変数の名前を見る、足りない名前を知らせる道具。Claude Code が Bash で呼ぶ
 COPY yonabe-env.sh /usr/local/bin/yonabe-env

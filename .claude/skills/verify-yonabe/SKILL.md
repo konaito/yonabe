@@ -57,6 +57,9 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh turn '<文>'` | Haiku 5.5 で送り、「Stop generation」が消えるか、終わったターンの数が増えるまで待つ。Enter が拾われなければ1回だけ送り直す |
 | `scripts/cloud.sh status` / `metrics` | 状態、ターンの数、メモリの JSON |
 | `scripts/runs.sh post <owner/repo> <issue>` / `wait <id>` / `cancel <id>` / `raw` | `POST /api/runs` を外から叩く。トークンはファイルで渡す（`features/runs-api.md`） |
+| `scripts/runs.sh task <owner/repo> <task>` | `.yonabe/tasks.json` の決まった命令の run を並べる。`wait` と `get` で `exitCode` と `output` を見る（`features/task-runs.md`） |
+| `scripts/task-run-check.sh <イメージ>` | 手元の Docker だけ。コンテナの台本 `task.mjs` を、本番と同じく capability を外した exec で流す（`features/task-runs.md`） |
+| `scripts/task-run-local.sh <owner/repo>` | 手元だけ。決まった命令の run を本物の GitHub の試験用 repo で通しで見る。値を入れて消すのも台本が行う。`AC_ENV_FILE` を渡すと claude の task も流す（`features/task-runs.md`） |
 | `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |
 | `scripts/mcp-gateway-check.sh` | 手元だけ。外部の MCP の中継を、登録から消すまで通しで見る（`features/mcp-gateway.md`） |
 | `scripts/mcp-oauth-check.sh [画像の置き場]` | 手元だけ。OAuth でログインする外部の MCP を、偽のサービスを相手に「つなぐ」から消すまで通しで見る。vite も自分で起こす（`features/mcp-oauth.md`） |

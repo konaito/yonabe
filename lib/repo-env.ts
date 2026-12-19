@@ -109,6 +109,7 @@ export function readyThreads(before: RepoEnv, name: string): string[] {
 export function resumable(runs: Run[], e: RepoEnv, now: number): Run[] {
   return runs.filter(
     (r) =>
+      r.kind !== "task" &&
       r.repo.toLowerCase() === e.repo.toLowerCase() &&
       r.state === "failed" &&
       r.error?.kind === "needs-env" &&

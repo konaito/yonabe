@@ -11,6 +11,7 @@
 | スレッドとターン | [turn.md](turn.md) | 差分にファイルの変更が出る |
 | 無人での完走と自動停止 | [idle-stop.md](idle-stop.md) | 閉じている間にターンが終わり、15分後に `running` が 0 |
 | issue の番号から PR を出す API | [runs-api.md](runs-api.md) | 止まった状態から POST して、Closes #N の PR が run のブランチにできる |
+| 決まった命令の run | [task-runs.md](task-runs.md) | `scripts/task-run-local.sh` が `PASS`。終了コード0の task が done、0以外が failed（exit）。`output` の値が `[redacted]` |
 | MCP から run を使う | [mcp.md](mcp.md) | `discover` と `call list_runs` が終了コード0。値なしは 401 |
 | 外部の MCP の中継 | [mcp-gateway.md](mcp-gateway.md) | `scripts/mcp-gateway-check.sh` が PASS。claude が許した道具を呼べ、許していない道具は断られ、上流のトークンがコンテナに無い。本番は同じファイルの「本番」の表 |
 | OAuth でログインする外部の MCP | [mcp-oauth.md](mcp-oauth.md) | `scripts/mcp-oauth-check.sh` が PASS。画面の「つなぐ」からコンテナの中の道具の呼び出しまで通り、トークンがコンテナに無い |

@@ -19,7 +19,7 @@ type Store = Map<string, unknown>;
 type Node = { name: string; store: Store; alarm: number | null; instance: Record<string, (...a: unknown[]) => Promise<unknown>>; busy: boolean };
 const nodes = new Map<string, Node>();
 export const pendingWork: Promise<unknown>[] = [];
-/** 名前の Durable Object に届かない呼び出し。`main.unitClosed` のように書く */
+/** 名前の Durable Object に届かない呼び出し。`main.unitClosed` のように書く。台帳の run の操作は `main.unitRun:started` のように1つだけ切れる */
 export const cut = new Set<string>();
 export const rpc: string[] = [];
 let startsToCut = 0;
@@ -58,7 +58,7 @@ const stub = (name: string) =>
         ? undefined
         : async (...args: unknown[]) => {
             rpc.push(`${name}.${op}${op === "unitRun" ? `:${args[2]}` : ""}`);
-            if (cut.has(`${name}.${op}`) || (op === "unitStart" && startsToCut > 0 && startsToCut--)) throw new Error(`${name} is unreachable`);
+            if (cut.has(`${name}.${op}`) || cut.has(`${name}.${op}:${args[2]}`) || (op === "unitStart" && startsToCut > 0 && startsToCut--)) throw new Error(`${name} is unreachable`);
             const sent = structuredClone(args);
             try {
               return structuredClone(await nodeOf(name).instance[op](...sent));
@@ -81,14 +81,26 @@ export type Box = {
   id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[];
   /** No project の会話の Claude が yonabe-project start で置いた頼み */
   starts: unknown[];
+  /** container/task.mjs が run ごとに置く状態。コンテナが落ちると無くなる */
+  tasks: Record<string, Task>;
 };
+/** 偽の container/task.mjs が覚える1件。launch は start に渡った YONABE_TASK */
+export type Task = {
+  launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[] };
+  starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; lost: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
+};
+/** 命令が終わった形にする */
+export function endTask(t: Task, how: Partial<Pick<Task, "exitCode" | "timedOut" | "lost" | "spawnError" | "tail">> = {}) {
+  Object.assign(t, { state: "done", exitCode: 0, endedAt: now, ...how });
+  t.bytes = new TextEncoder().encode(t.tail).length;
+}
 export const boxes = new Map<string, Box>();
 let ids = 0;
 /** t3 の environmentId は UUID の形。lib/routing.ts は形の違う値を environmentId と見なさない */
 const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [], claude: {} });
 export function boxOf(id: string): Box {
   let b = boxes.get(id);
-  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [], starts: [] }));
+  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [], starts: [], tasks: {} }));
   return b;
 }
 /** コンテナが落ちる。保存していないホームは無くなる */
@@ -104,7 +116,7 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
   const said = /node \/opt\/agent-cloud\/(\S+) (\S+)/.exec(line);
   const name = said ? `${said[1]} ${said[2]}` : /t3 thread (start|send)|start-t3|stop-t3|session issue|pgrep|mkdir|update-ca/.exec(line)?.[0] ?? "";
   if (!b.up) {
-    Object.assign(b, { up: true, home: freshHome(), boots: b.boots + 1, runFiles: {}, tmp: new Map() });
+    Object.assign(b, { up: true, home: freshHome(), boots: b.boots + 1, runFiles: {}, tmp: new Map(), tasks: {} });
     b.log.push("boot");
   }
   b.log.push(name);
@@ -165,6 +177,28 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return JSON.stringify({ written: 1 });
   }
   if (name === "repo-env.mjs take") return JSON.stringify(b.envNeed.splice(0));
+  if (said?.[1] === "task.mjs") {
+    const id = argv.at(-1)!;
+    const t = b.tasks[id];
+    const seen = (x: Task | undefined) =>
+      JSON.stringify(
+        x
+          ? { state: x.state, exitCode: x.exitCode, signal: null, timedOut: x.timedOut, stopped: x.stopped, lost: x.lost, spawnError: x.spawnError, bytes: x.bytes, tail: x.tail, startedAt: x.startedAt, endedAt: x.endedAt }
+          : { state: "missing", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: null, endedAt: null },
+      );
+    if (name === "task.mjs start") {
+      if (t) return JSON.stringify({ started: false });
+      b.tasks[id] = { launch: JSON.parse(envs.YONABE_TASK!), starts: 1, state: "running", exitCode: null, timedOut: false, lost: false, spawnError: null, tail: "", bytes: 0, stopped: false, startedAt: now, endedAt: null };
+      return JSON.stringify({ started: true });
+    }
+    if (name === "task.mjs read") return seen(t);
+    if (name === "task.mjs clean") {
+      delete b.tasks[id];
+      return JSON.stringify({ removed: Boolean(t) });
+    }
+    if (name === "task.mjs stop" && t?.state === "running") Object.assign(t, { state: "done", stopped: true, exitCode: 143, endedAt: now });
+    return seen(t);
+  }
   if (name === "projects.mjs take") return JSON.stringify(b.starts.splice(0));
   if (line.includes("YONABE_T3_PROVIDERS_SCRIPT")) return JSON.stringify(b.home.providers ?? { codex: false, antigravity: false });
   if (name === "session issue") return `token-${b.id}`;
@@ -243,7 +277,11 @@ async function getSandbox(id: string) {
 // ---- R2、GitHub
 
 export const bucket = new Map<string, string>();
-export const github = { pulls: [] as { number: number; branch: string }[], comments: [] as { issue: number; body: string }[], closed: new Set<number>() };
+export const github = {
+  pulls: [] as { number: number; branch: string }[], comments: [] as { issue: number; body: string }[], closed: new Set<number>(),
+  /** 既定のブランチの先頭と、その commit の .yonabe/tasks.json。null は無いファイル */
+  head: "a".repeat(40), tasksFile: null as string | null, reads: [] as string[],
+};
 const pull = (p: { number: number; branch: string }) => ({
   number: p.number, html_url: `https://github.com/octo/app/pull/${p.number}`, title: `PR ${p.number}`, body: "", state: "open", merged_at: null, head: { ref: p.branch, sha: "abc", repo: { full_name: "octo/app" } }, base: { ref: "main" },
 });
@@ -257,6 +295,13 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ id: 1 }, { status: 201 });
   }
   if (url.pathname === "/repos/octo/app") return Response.json({ full_name: "octo/app", private: true, default_branch: "main", archived: false });
+  if (url.pathname === "/repos/octo/app/branches/main") return Response.json({ name: "main", commit: { sha: github.head } });
+  if (url.pathname === "/repos/octo/app/contents/.yonabe/tasks.json") {
+    github.reads.push(url.searchParams.get("ref") ?? "");
+    if (github.tasksFile === null || url.searchParams.get("ref") !== github.head) return Response.json({ message: "Not Found" }, { status: 404 });
+    const content = btoa(String.fromCharCode(...new TextEncoder().encode(github.tasksFile)));
+    return Response.json({ type: "file", encoding: "base64", content: content.replace(/(.{60})/g, "$1\n") });
+  }
   const issue = at(/^\/repos\/octo\/app\/issues\/(\d+)$/);
   if (issue) return Response.json({ number: Number(issue), title: `issue ${issue}`, body: "b", state: github.closed.has(Number(issue)) ? "closed" : "open", comments: 0, author_association: "OWNER", user: { login: "octo" } });
   const one = github.pulls.find((p) => p.number === Number(at(/^\/repos\/octo\/app\/pulls\/(\d+)$/)));
@@ -296,7 +341,8 @@ export async function reset(vars: Record<string, string> = {}) {
   for (const m of [nodes, boxes, bucket]) m.clear();
   for (const s of [cut, github.closed]) s.clear();
   startsToCut = 0;
-  for (const a of [rpc, logs, github.pulls, github.comments, pendingWork]) a.length = 0;
+  for (const a of [rpc, logs, github.pulls, github.comments, github.reads, pendingWork]) a.length = 0;
+  Object.assign(github, { head: "a".repeat(40), tasksFile: null });
   setNow(Date.UTC(2026, 11, 16, 3));
   put("githubTokens", [{ owner: null, kind: "pat", user: { id: 1, login: "octo", name: null }, box: await seal("ghp_fake", SECRET, "github-token"), savedAt: 1 }]);
   put("apiTokens", [{ id: "t_1", name: "check", repo: null, hash: "", createdAt: 1, lastUsedAt: null, allow: ["*"], text: true }]);
@@ -309,6 +355,8 @@ export function redeploy(vars: Record<string, string>) {
 export const put = (key: string, v: unknown, node = "main") => void nodeOf(node).store.set(key, structuredClone(v));
 export const stored = <T>(key: string, node = "main") => structuredClone(nodes.get(node)?.store.get(key)) as T | undefined;
 export const alarmOf = (node: string) => nodes.get(node)?.alarm ?? null;
+/** Durable Object ごとの保存の全部 */
+export const everyStore = () => Object.fromEntries([...nodes.values()].map((n) => [n.name, Object.fromEntries(n.store)]));
 /** alarm が落ちた形にする */
 export const dropAlarm = (node: string) => void (nodes.get(node)!.alarm = null);
 export const phaseOf = (node: string) => stored<{ phase: string }>("session", node)?.phase ?? "none";
@@ -351,7 +399,8 @@ export async function until(what: string, f: () => boolean, ms = 60 * MIN) {
 type Api = {
   createRun(req: object, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
   sendMessage(id: string, text: string | null, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
-  cancelRun(id: string, tokenId: string): Promise<{ ok: boolean; run?: Run }>;
+  cancelRun(id: string, tokenId: string): Promise<{ ok: boolean; run?: Run; error?: { code: string } }>;
+  runOutput(id: string, tokenId: string): Promise<{ tail: string; bytes: number; truncated: boolean } | null>;
   start(apiOnly?: boolean): Promise<{ ok: boolean; error?: { code: string } }>;
   stop(reason?: string): Promise<{ ok: boolean }>;
   status(): Promise<{ phase: string; runContainers: number; usage: { usedMs: number } }>;

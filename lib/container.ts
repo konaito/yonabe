@@ -39,6 +39,25 @@ export type ClaudeConfigSaved =
   | { changed: false; fingerprint: string }
   | { changed: true; fingerprint: string; path: string; size: number; ms: number; settings: "copied" | "none" | "link" | "unreadable" };
 export type GitHubSetup = { default: string | null; tokens: { owner: string | null; token: string; name: string; email: string }[] };
+/**
+ * 決まった命令の run で、台帳が開けて渡す分。env は HOME と PATH のほかに渡す全部（repo の環境変数と Claude の目印）。
+ * redact は出力で値を伏せる名前で、repo の環境変数だけを入れる。目印と設定の値（"1" など）まで伏せると、出力の数字が読めなくなる
+ */
+export type TaskLaunch = { argv: string[]; cwd: string; timeoutSec: number; env: Record<string, string>; redact: string[] };
+/** container/task.mjs read の出力。exitCode はシグナルで終わったら 128+番号、走らなかったら null。lost は始めた後に監督を見失ったこと */
+export type TaskSeen = {
+  state: "running" | "done" | "missing";
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  stopped: boolean;
+  lost: boolean;
+  spawnError: string | null;
+  bytes: number;
+  tail: string;
+  startedAt: number | null;
+  endedAt: number | null;
+};
 export type StartedThread = { threadId: string; projectId: string; runId: string | null };
 export class McpAuthError extends AppError {
   constructor() {
@@ -148,6 +167,28 @@ export function containerOf(id: string) {
   const clearRepoEnv = (): Promise<{ cleared: boolean }> => repoEnv(["clear"]);
   /** 足りない変数の知らせを読み、コンテナから消す */
   const takeEnvReports = (): Promise<unknown> => repoEnv(["take"]);
+
+  // ---- 決まった命令の run（container/task.mjs、docs/04 の「決まった命令の run」）
+  //
+  // 命令は監督のプロセスが切り離して走らせ、終わりと出力の末尾をファイルに書く。Worker は start の後すぐ戻り、毎分の見回りで read する。
+  // exec を開いたまま待たない（#57）。命令は repo のコードを動かすので、値を渡す start も capability を全部外す（docs/03）
+
+  /** 受けたときの commit を run ごとの作業場所に取り出し、命令を走らせる。同じ run の2回目は走らせずに started が false */
+  const startTask = async (a: { run: string; repo: string; commit: string } & TaskLaunch): Promise<{ started: boolean }> =>
+    JSON.parse(
+      await run(["node", "/opt/agent-cloud/task.mjs", "start", a.run], {
+        timeoutMs: 180_000,
+        env: { YONABE_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact }) },
+        hide: false,
+      }),
+    );
+  const task = async (args: string[], timeoutMs: number) => JSON.parse(await run(["node", "/opt/agent-cloud/task.mjs", ...args], { timeoutMs }));
+  /** 状態と、台本が値を伏せた後の出力の末尾 */
+  const readTask = (run: string): Promise<TaskSeen> => task(["read", run], 30_000);
+  /** 動いていれば組ごと止め、作業場所（worktree）だけを消す。状態と出力の末尾は残すので、後で read できる */
+  const stopTask = (run: string): Promise<TaskSeen> => task(["stop", run], 60_000);
+  /** 動いていれば組ごと止めてから、状態と作業場所を消す */
+  const cleanTask = (run: string): Promise<{ removed: boolean }> => task(["clean", run], 120_000);
 
   // ---- No project の会話から対象の repo を選ぶ道具（container/projects.mjs）
 
@@ -484,6 +525,10 @@ export function containerOf(id: string) {
     putRepoEnv,
     clearRepoEnv,
     takeEnvReports,
+    startTask,
+    readTask,
+    stopTask,
+    cleanTask,
     putProjectFile,
     takeProjectStarts,
     applyT3Defaults,

@@ -4,7 +4,7 @@ import { runMeta } from "../../lib/meta";
 import { msg } from "../../lib/messages";
 import type { Run } from "../../lib/runs";
 import recorded from "../fixtures/t3-waiting.json";
-import { call, comments, keys, logs, put, stored, t3, workspace, type Waiting } from "./world";
+import { call, comments, HEAD, keys, logs, put, stored, t3, task, workspace, type Waiting } from "./world";
 
 const now = Date.UTC(2026, 11, 16, 3);
 const clear = (key: string) => put(key, undefined);
@@ -126,4 +126,36 @@ test("続きでスレッドが動き出したら、前の run に残した質問
   await tick();
   expect(await get(third)).toMatchObject({ state: "running", parent: first });
   for (const id of [first, second]) expect((await get(id)).error).toEqual(NEEDS_INPUT);
+});
+
+test("決まった命令の run は、POST と GET で決めた形を返す。出力の末尾は、終わった後の1件の GET だけに付ける", async () => {
+  setSystemTime(now);
+  comments.length = 0;
+  for (const [body, code] of [
+    [{ repo: "octo/app", task: "report", issue: 1 }, "unknown_field"],
+    [{ repo: "octo/app", task: "report", model: "claude-opus-5-5" }, "unknown_field"],
+    [{ repo: "octo/app", task: "Report" }, "task_not_found"],
+    [{ repo: "octo/app", task: "nightly" }, "task_not_found"],
+  ] as const)
+    expect(await call("POST", "/api/runs", body)).toMatchObject({ status: 400, body: { code } });
+  const posted = await call("POST", "/api/runs", { repo: "octo/app", task: "report", source: "scheduler" });
+  expect(posted.status).toBe(202);
+  const keysOfRun = ["commit", "createdAt", "endedAt", "error", "exitCode", "id", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"];
+  expect(Object.keys(posted.body.run).sort()).toEqual(keysOfRun);
+  expect(posted.body.run).toMatchObject({ kind: "task", repo: "octo/app", task: "report", commit: HEAD, source: "scheduler", state: "queued", exitCode: null, error: null, startedAt: null, endedAt: null });
+  const id = posted.body.run.id as string;
+  expect(await call("POST", "/api/runs", { repo: "octo/app", task: "report" })).toMatchObject({ status: 409, body: { code: "run_exists", run: { id } } });
+  expect(await call("POST", `/api/runs/${id}/messages`, { text: "もう一度" })).toMatchObject({ status: 409, body: { code: "run_no_thread" } });
+
+  await tick();
+  expect((await call("GET", `/api/runs/${id}`)).body.run).toMatchObject({ state: "running", output: null });
+  task.seen = { ...task.seen, state: "done", exitCode: 0, tail: "sent 3 items\n", bytes: 13, endedAt: 2 };
+  await tick();
+  const got = (await call("GET", `/api/runs/${id}`)).body.run;
+  expect(Object.keys(got).sort()).toEqual([...keysOfRun, "output"].sort());
+  expect(got).toMatchObject({ state: "done", exitCode: 0, error: null, output: { tail: "sent 3 items\n", bytes: 13, truncated: false } });
+  const listed = (await call("GET", "/api/runs?source=scheduler")).body.runs;
+  expect(listed.map((r: { id: string }) => r.id)).toEqual([id]);
+  expect(listed[0]).not.toHaveProperty("output");
+  expect(comments).toEqual([]);
 });

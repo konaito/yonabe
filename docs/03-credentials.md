@@ -253,7 +253,7 @@ mutationを確かめるたびに、WorkerからGitHubへの要求が1回増え�
 
 ### 断られる要求を減らす
 
-Claudeの値を預けたとき、Workerは`startT3`のexecの環境変数で、目印と一緒に次の2つをClaude Codeに渡す（`lib/egress.ts`の`claudeLaunchEnv`）。t3が起こすclaudeは、この値を継ぐ。名前と止まる機能は、Claude Codeの[env-vars](https://code.claude.com/docs/en/env-vars)と[Artifacts](https://code.claude.com/docs/en/artifacts#disable-artifacts)の文書で確かめた。
+Claudeの値を預けたとき、Workerは`startT3`のexecの環境変数で、目印と一緒に次の2つをClaude Codeに渡す（`lib/egress.ts`の`claudeLaunchEnv`）。t3が起こすclaudeは、この値を継ぐ。決まった命令のrunで`claude`が`true`のtaskにも、`startTask`のexecで同じ値を渡す（docs/04の「決まった命令のrun」）。名前と止まる機能は、Claude Codeの[env-vars](https://code.claude.com/docs/en/env-vars)と[Artifacts](https://code.claude.com/docs/en/artifacts#disable-artifacts)の文書で確かめた。
 
 | 環境変数 | 送らなくなる要求 | 一緒に止まる機能 |
 | --- | --- | --- |
@@ -355,6 +355,7 @@ Cloudflareの[Durable Object Container](https://developers.cloudflare.com/contai
 - managed settingsのSessionStartのhook（`/opt/agent-cloud/repo-env-hook.sh`）が、そのセッションのrepoを決める。runのスレッドならrunのファイルのrepo、ほかはcwdのgitの`origin`で決める
 - hookは、Claude Codeの`CLAUDE_ENV_FILE`に、そのrepoのファイルを読む1行だけを書く。`CLAUDE_ENV_FILE`は`~/.claude/session-env/`の下にあり退避に入るので、値は書かない
 - Claude Codeは`CLAUDE_ENV_FILE`の中身をBashのたびに実行する。なので、値を保存した後は、開いているセッションでも次のBashから入る
+- 決まった命令のrunは、ファイルとhookを使わない。Workerが`.yonabe/tasks.json`の`env`に書いた名前だけを開けて、`startTask`のexecの環境変数で渡す（docs/04の「決まった命令のrun」）
 - 名前は英数字と`_`だけを受ける。`GIT_*`、`GH_*`、`GITHUB_TOKEN`、`ANTHROPIC_*`、`CLAUDE*`、`PATH`、`HOME`、`LD_*`、`NODE_OPTIONS`、`BASH*`、CAとproxyの変数などは断る。Bashのたびに読むので、managed settingsで固定したgitのhooksPathや、ClaudeとGitHubの目印を上書きできてしまうためである。bashの読み取り専用の名前（`UID`、`EUID`、`PPID`、`SHELLOPTS`など）も断る。bashで読むと「readonly variable」で1行ごと失敗し、そのrepoのBashが動かなくなる見込みのためである（手元のDockerで`bash -c`で1回見た）。断る名前の一覧は`lib/repo-env.ts`にあり、コンテナの`yonabe-env need`も同じ名前をその場で断る。GitHubのトークンはGitHubの欄で預かる
 - 1つのrepoに50個、値は1つ32KiBまで
 
@@ -516,7 +517,7 @@ Refs #29。Workerは、退避、復元、repoを開く処理などのコマン�
 
 | 残すもの | 流すコマンド | 理由 |
 | --- | --- | --- |
-| 無し | 下の3行のほかの全部 | rootの権限は要らない |
+| 無し | 下の3行のほかの全部。決まった命令のrunの命令（`startTask`）も含む | rootの権限は要らない。`startTask`はrepoのコードを動かすので、値を渡しても隠すcapabilityを残さない |
 | `net_bind_service`の1つ | 保存、復元、`main`の設定の写しを作る・広げる、GitHubの目印の入れ替え、repoの環境変数の書き込み | 環境変数で渡す値を、会話の側から読ませない |
 | `audit_write`の1つ | `t3 auth session issue`（画面の中継と、読むだけのMCPのトークン） | 標準出力に出るトークンを、会話の側から読ませない |
 | 20個（root） | OSの証明書の更新、外部のMCPの設定 | rootの持ち物に書く。会話が書き換えられるファイルは読み書きしない |

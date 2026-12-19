@@ -67,7 +67,7 @@ function server(backend: RunsBackend & MetaBackend, who: Caller, origin: string,
     async (args) => {
       const req = parseRunRequest(args, who.repo);
       if ("error" in req) return failed(req.error);
-      if (req.pr !== undefined) return failed(msg("mcp_issue_only"));
+      if (req.pr !== undefined || req.task !== undefined) return failed(msg("mcp_issue_only"));
       const r = await backend.createRun(req, who.id, null);
       const run = r.run && publicRun(r.run, origin, lang);
       return r.error || !run ? failed(r.error ?? `status ${r.status}`, run) : ok({ run });

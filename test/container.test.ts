@@ -74,7 +74,9 @@ test("Worker の命令は capability を外して流す。残すのは、ここ�
 });
 test("環境変数で値を渡すのに capability を全部外すのは、隠さなくてよい値だけ", async () => {
   const open = Object.entries(await everyCall()).flatMap(([name, cs]) => cs.filter((c) => c.env && tierOf(c) === "none").map((c) => `${name}: ${Object.keys(c.env!).join()}`));
-  expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT", "readT3Providers: YONABE_T3_PROVIDERS_SCRIPT"]);
+  // startTask の値は repo のコードを動かす命令に渡すので、隠す capability を残せない（残すと、その命令が退避の鍵を渡す exec を読める）。
+  // 値は repo の環境変数で、同じコンテナの会話はもとから読める（docs/03 の「Workerのコマンドからcapabilityを外す」）
+  expect(open).toEqual(["startT3: ANTHROPIC_API_KEY,DISABLE_TELEMETRY,CLAUDE_CODE_DISABLE_ARTIFACT", "startTask: YONABE_TASK", "applyT3Defaults: YONABE_T3_DEFAULTS_SCRIPT", "readT3Providers: YONABE_T3_PROVIDERS_SCRIPT"]);
 });
 test("入口でない印 YONABE_ENTRANCE=0 は、main 以外の台の t3 にだけ渡す（#71）", async () => {
   const envOf = async (entrance: boolean) => {
