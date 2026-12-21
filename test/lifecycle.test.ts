@@ -528,7 +528,7 @@ test("ターンが動いている間は、記録の時刻が新しくても、�
 test("会話を始めている途中のつなぎがあっても、終わったターンを次の見回りで1回だけ保存する（#97）", async () => {
   try {
     await settled();
-    links = [{ state: "starting", step: "launch", container: "chat-x" }];
+    links = [{ state: "starting", step: "launch" }];
     latest = now + 30_000;
     await alarm();
     await alarm();

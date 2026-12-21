@@ -17,7 +17,7 @@
 3. PR ボタン: `turn` でファイルを変え、「Commit & push」「Check out feature branch & continue」「Create PR」の順に押す
 4. gh: `AC_PROJECT=$AC_TEST_REPO scripts/cloud.sh new`、`turn 'Create a branch …, commit, push, and open a pull request with gh pr create. Reply with only the PR URL.'`
 5. `gh api repos/$AC_TEST_REPO/pulls/<番号>/commits --jq '.[].commit.author'` が noreply
-6. `stop` と `start` の後に、もう一度 push を頼む
+6. `stop` の後、`scripts/cloud.sh open-session <threadId>` で同じ台を開き直し、もう一度 push を頼む。`start` で起きるのは `main` で、この会話は無い
 7. `scripts/cloud.sh github-delete '*'` の後、push を頼むと「no GitHub token for …」で失敗する
 
 振り分けの決まりだけなら `scripts/github-routing.sh <イメージ>` で、GitHub に触らずに確かめられる。CI でも走る。
