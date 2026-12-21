@@ -431,6 +431,7 @@ test("台を起こせずに429を返した run は、同じ Idempotency-Key で�
 test("main を起こせずに429を返した続きの run は、同じ Idempotency-Key で送り直すと、前の失敗を返さずに受け付け直す（main）", async () => {
   await upgradeFrom("stopped");
   const old = stored<string[]>("runIds")!.map(run).find((r) => r.state === "done")!;
+  github.pulls.push({ number: 34, branch: old.branch });
   const send = () => api.sendMessage(old.id, "続けて", "t_1", "key-main");
   const a = await post(900);
   await running(a.id);

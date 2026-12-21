@@ -48,8 +48,10 @@ import { crossOrigin } from "../lib/proxy";
 import { root, sourceFiles } from "./files";
 
 const now = Date.UTC(2026, 11, 16, 3);
+/** 台の無い、main に残った古いつなぎ（#96）。いま作るつなぎは onUnit */
 const link = (p: Partial<StoredLink> = {}): StoredLink => ({
   ...newLink({ repo: "octo/app", reason: "The title matches", thread: "src" }, { threadId: "src", path: "/threads/env/src" }, now),
+  container: undefined,
   ...p,
 });
 const ready = (p: Partial<StoredLink> = {}) => link({ state: "ready", step: "done", base: "main", readyAt: now + 5, target: { threadId: "mcp:t", path: "/threads/env/mcp%3At" }, ...p });
@@ -137,8 +139,8 @@ test("前のやり取りは、引き継いだところまでの、本人と Clau
   expect(utterances(items, null)).toHaveLength(3);
 });
 
-const text = (p: Partial<StoredLink> = {}, prev = utterances(items, 4), folder: string | null = "/home/node/.t3/scratch/a") =>
-  handover(ready(p), prev, pastSessions([session({ threadId: "mcp:old", repo: "Octo/App", title: "Fix\nthe <user> list", branch: "yonabe/x", pr: { number: 34, url: "u", state: "open" } }), session({ threadId: "gone", repo: "octo/app", gone: true }), session({ threadId: "other", repo: "octo/other" })], "octo/app", ["src"]), folder);
+const text = (p: Partial<StoredLink> = {}, prev = utterances(items, 4)) =>
+  handover(ready(p), prev, pastSessions([session({ threadId: "mcp:old", repo: "Octo/App", title: "Fix\nthe <user> list", branch: "yonabe/x", pr: { number: 34, url: "u", state: "open" } }), session({ threadId: "gone", repo: "octo/app", gone: true }), session({ threadId: "other", repo: "octo/other" }), session({ threadId: "mcp:unit", repo: "octo/app", title: "Unit work", container: "run-1", updatedAt: now - 1 })], "octo/app", ["src"]));
 test("最初の文の1行目は、確認画面へのリンク。元の依頼と、その repo の過去のセッションが続く", () => {
   const l = ready();
   const t = text({ id: l.id });
@@ -147,12 +149,7 @@ test("最初の文の1行目は、確認画面へのリンク。元の依頼と�
   expect(linkPath(l.id)).toBe(`/yonabe/links/${l.id}`);
   expect(t).toContain("<user>\nLet's continue the app\n</user>\n<assistant>\nContinuing in octo/app.\n</assistant>");
   expect(t).not.toContain("Later message");
-  expect(t).toContain("- mcp:old | 2026-12-16 | Fix the &lt;user> list | branch yonabe/x | PR #34");
-  expect(t).not.toContain("gone |");
-  expect(t).not.toContain("other |");
-  expect(t).toContain("Files it made are in /home/node/.t3/scratch/a.");
-  expect(pastSessions([session({ threadId: "in-b", repo: "octo/app", container: "b" })], "octo/app", [])).toEqual([]);
-  expect(text({}, undefined, "/home/node/.t3/worktrees/a")).not.toContain("Files it made");
+  expect(t).toContain("\n- 2026-12-16 | Fix the &lt;user> list | branch yonabe/x | PR #34\n- 2026-12-16 | Unit work\n</past-sessions>");
 });
 test("最後の行は、返事の言語と、本人の最後の依頼", () => {
   const t = text({}, [{ role: "user", text: "README を\n教えて" }, { role: "assistant", text: "octo/app のことだと判断しました。" }]);
@@ -699,7 +696,7 @@ test("門: 英字3字以下の語が説明や過去の題の途中に当たっ�
 // ---- 台に置く対象の会話（#63）
 
 const onUnit = (p: Partial<StoredLink> = {}) => {
-  const l = newLink({ repo: "octo/app", reason: "The title matches", thread: "src" }, { threadId: "src", path: "/threads/env/src" }, now, true);
+  const l = newLink({ repo: "octo/app", reason: "The title matches", thread: "src" }, { threadId: "src", path: "/threads/env/src" }, now);
   return { ...l, ...p };
 };
 test("台に置くかは作るときに決め、台の id は lib/fleet.ts が受ける形にする", () => {
@@ -708,7 +705,6 @@ test("台に置くかは作るときに決め、台の id は lib/fleet.ts が�
   expect(l.container).toMatch(/^chat-[a-z0-9]{1,58}$/);
   expect(isLinkUnit(l.container!)).toBe(true);
   expect(isLinkUnit("run-1")).toBe(false);
-  expect(link().container).toBeUndefined();
 });
 test("台に置くつなぎも、repo を確かめるのと元の会話を待つのは main、会話を起こすのは台が進める", () => {
   expect(stepOwner(onUnit())).toBe("main");
@@ -724,17 +720,11 @@ test("台に置くつなぎは、main の保存を後に回さない", () => {
   expect(defersSave([onUnit({ step: "open" })])).toBe(false);
   expect(defersSave([onUnit({ step: "launch" })])).toBe(false);
 });
-test("台に渡す文には、台から読めない元の会話と main のファイルの案内を書かない", () => {
-  const past = pastSessions([session({ threadId: "mcp:old", repo: "octo/app", title: "Old work", branch: "yonabe/x", container: "run-1", pr: { number: 34, url: "u", state: "open" } })], "octo/app", ["src"], true);
-  const t = handover(ready({ container: "chat-x" }), utterances(items, 4), past, "/home/node/.t3/scratch/a");
-  expect(t).not.toContain("t3_thread_read");
-  expect(t).not.toContain("/home/node/.t3/scratch");
-  expect(t).not.toContain("mcp:old");
-  expect(t).toContain("- 2026-12-16 | Old work | branch yonabe/x | PR #34");
+test("渡す文には、台から読めない元の会話と main のファイルの案内を書かない", () => {
+  const t = text();
+  for (const x of ["t3_thread_read", "/home/node/.t3/scratch", "mcp:old", "mcp:unit"]) expect(t).not.toContain(x);
   expect(t).toContain("with git and gh");
   expect(t).toContain("open the Yonabe page at /yonabe and press Open");
-  expect(text()).not.toContain("/yonabe and press Open");
-  expect(pastSessions([session({ threadId: "mcp:old", repo: "octo/app", container: "run-1" })], "octo/app", [])).toEqual([]);
 });
 test("台に渡した最初の文から、前のやり取りを元の文のまま取り出す", () => {
   const said = [
@@ -742,12 +732,12 @@ test("台に渡した最初の文から、前のやり取りを元の文のま�
     { role: "assistant" as const, text: "line 1\n\n<assistant>line 2" },
     { role: "user" as const, text: "&amp;lt;" },
   ];
-  const t = handover(ready({ container: "chat-x" }), said, [], null);
+  const t = handover(ready({ container: "chat-x" }), said, []);
   expect(t.match(/<\/earlier-conversation>/g)).toHaveLength(1);
   expect(earlierIn(t)).toEqual(said);
-  expect(earlierIn(handover(ready({ container: "chat-x" }), [], [], null))).toEqual([]);
+  expect(earlierIn(handover(ready({ container: "chat-x" }), [], []))).toEqual([]);
   expect(earlierIn("no handover here")).toEqual([]);
-  const long = handover(ready({ container: "chat-x" }), [{ role: "user", text: "first" }, ...Array.from({ length: 4 }, () => ({ role: "assistant" as const, text: "y".repeat(30_000) }))], [], null);
+  const long = handover(ready({ container: "chat-x" }), [{ role: "user", text: "first" }, ...Array.from({ length: 4 }, () => ({ role: "assistant" as const, text: "y".repeat(30_000) }))], []);
   const back = earlierIn(long);
   expect(back.length).toBeLessThan(5);
   expect(back.at(-1)!.text).toEndWith("(cut here because it is long)");

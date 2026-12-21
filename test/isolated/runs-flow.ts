@@ -1,4 +1,4 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { monthOf } from "../../lib/limits";
 import { runMeta } from "../../lib/meta";
 import { msg } from "../../lib/messages";
@@ -10,8 +10,18 @@ const now = Date.UTC(2026, 11, 16, 3);
 const clear = (key: string) => put(key, undefined);
 let issue = 100;
 const post = () => call("POST", "/api/runs", { repo: "octo/app", issue: ++issue });
+/** 専用の台の枠を埋めておく。受け付けた run は、台を起こさずに並ぶ */
+const fillSlots = () => put("boxes", { busy: { session: "s", startedAt: Date.now(), seenAt: Number.MAX_SAFE_INTEGER } });
+/** この土台のコンテナは main の1つだけなので、上げる前から main に並んでいた run の形にして進める（#96） */
+const onMain = (id: string) => put(`run:${id}`, { ...(stored(`run:${id}`) as Run), container: undefined });
+async function postOnMain() {
+  const { id } = (await post()).body.run;
+  onMain(id);
+  return id as string;
+}
 const ended = (id: string) => put(`run:${id}`, { id, repo: "octo/app", issue: 1, title: "t", source: null, model: null, state: "failed", createdAt: 1, updatedAt: 1, branch: "b", base: "main", threadId: "mcp:old", turns: 1, answered: 0, nudged: 0, retries: 0, tokenId: "t_1" });
 
+beforeEach(fillSlots);
 afterEach(() => {
   for (const k of ["claudeHold", "usage", "runActive"]) clear(k);
   setSystemTime();
@@ -55,7 +65,7 @@ const at = (v: Waiting, runCount: number): Waiting => ({ ...v, head: { ...v.head
 
 async function failWith(first: Waiting, second: Waiting): Promise<string> {
   t3.view = running(1);
-  const { id } = (await post()).body.run;
+  const id = await postOnMain();
   await tick();
   t3.view = first;
   await tick();
@@ -147,6 +157,7 @@ test("決まった命令の run は、POST と GET で決めた形を返す。�
   expect(await call("POST", "/api/runs", { repo: "octo/app", task: "report" })).toMatchObject({ status: 409, body: { code: "run_exists", run: { id } } });
   expect(await call("POST", `/api/runs/${id}/messages`, { text: "もう一度" })).toMatchObject({ status: 409, body: { code: "run_no_thread" } });
 
+  onMain(id);
   await tick();
   expect((await call("GET", `/api/runs/${id}`)).body.run).toMatchObject({ state: "running", output: null });
   task.seen = { ...task.seen, state: "done", exitCode: 0, tail: "sent 3 items\n", bytes: 13, endedAt: 2 };

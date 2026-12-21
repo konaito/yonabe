@@ -236,6 +236,10 @@ const ERRORS = {
   link_source_stopped: ["Not started, because you stopped the conversation", "会話を止めたので、始めませんでした"],
   link_source_running: ["Not started, because the first conversation did not finish its turn", "元の会話のターンが終わらなかったので、始めませんでした"],
   link_start_interrupted: ["Starting in the repository was interrupted twice, so it was stopped", "repo で始める途中で2回切れたので、止めました"],
+  link_update_interrupted: [
+    "Not started, because Yonabe was updated while the session in the repository was starting. This conversation is unchanged. Ask again to start it",
+    "repo のセッションを始めている途中で Yonabe が更新されたので、始めませんでした。この会話はそのまま残っています。もう一度頼むと始まります",
+  ],
   link_stopped: ["The container stopped before the session in the repository started", "repo のセッションが始まる前にコンテナが止まりました"],
   link_target_running: ["The session in the repository did not stop in time", "repo のセッションが時間内に止まりませんでした"],
   link_container_limit: [
