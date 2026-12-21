@@ -5,7 +5,7 @@ const enc = new TextEncoder();
 export const toB64 = (b: Uint8Array) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join(""));
 export const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-export type Purpose = "anthropic-api-key" | "claude-setup-token" | "github-token" | "t3-bearer" | "t3-mcp" | "mcp-server" | "mcp-oauth" | "backup-key" | "claude-config" | "repo-env";
+export type Purpose = "anthropic-api-key" | "claude-setup-token" | "github-token" | "t3-bearer" | "t3-mcp" | "mcp-server" | "mcp-oauth" | "backup-key" | "claude-config" | "repo-env" | "transcript-key";
 
 async function keyFor(secret: string, purpose: Purpose) {
   const raw = fromB64(secret);
