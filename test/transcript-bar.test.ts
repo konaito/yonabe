@@ -71,7 +71,7 @@ function open(on: Record<string, unknown> = {}) {
   };
   new Function("w", "on", `${source}\nreadTranscript(w, on);`)(w, { env: ENV, path: `/${ENV}/t`, copiedAt: now, partial: false, halted: null, lang: "en", text, every: EVERY, limit: LIMIT, ...on });
   const settle = async () => {
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
   };
   const bar = document.body.children[0] as El;
   const button = bar.all().find((e) => e.tag === "button")!;
