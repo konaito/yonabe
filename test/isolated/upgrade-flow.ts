@@ -132,3 +132,54 @@ test("上げたときに main でスレッドを起こしかけていたつな�
   await until("link ready", () => link().state === "ready");
   expect(link().container).toMatch(/^chat-/);
 });
+
+for (const scene of ["repoQueued", "repoOpening"] as const) {
+  test(`上げたときに画面から開いている途中だった repo（${scene}）は、専用の台へ移して開く。main では clone しない（#97）`, async () => {
+    await upgradeFrom(scene);
+    const job = () => stored<{ state: string; container?: string }>("repoJob")!;
+    await until("repo ready", () => job().state === "ready", 10 * MIN);
+    const id = units()[0];
+    expect(units()).toEqual([id]);
+    expect(id).toMatch(/^chat-/);
+    expect([boxOf(id).home.repos, boxOf("main").home.repos]).toEqual([["octo/app"], []]);
+    expect(stored(`unitRepo:${id}`)).toEqual({ repo: "octo/app" });
+    expect(phaseOf("main")).toBe("running");
+  });
+}
+
+test("上げたときに開いている途中の repo を台へ移せなければ、理由を出してやめる（#97）", async () => {
+  await upgradeFrom("repoOpening");
+  const r = await post(9);
+  await until("the run takes the last slot", () => units().includes(r.container!));
+  const job = () => stored<{ state: string; error?: { code: string } }>("repoJob")!;
+  await until("repo failed", () => job().state === "failed", 10 * MIN);
+  expect(job().error).toMatchObject({ code: "repo_container_limit" });
+  expect(boxOf("main").home.repos).toEqual([]);
+});
+
+test("上げたときに開いている途中だった repo は、main が止まっていれば失敗として出し、もう一度押せる（#97）", async () => {
+  await upgradeFrom("repoOpening");
+  const page = api as unknown as { openRepo(name: string): Promise<{ ok: boolean }>; status(): Promise<{ repo: { state: string; error: { code: string } | null } }> };
+  await api.stop();
+  await until("main stopped", () => phaseOf("main") === "stopped");
+  expect((await page.status()).repo).toMatchObject({ state: "failed", error: { code: "repo_open_stopped" } });
+  expect(await page.openRepo("octo/app")).toEqual({ ok: true });
+  await until("repo ready", () => stored<{ state: string }>("repoJob")!.state === "ready");
+  expect(boxOf("main").home.repos).toEqual([]);
+});
+
+test("main に前からある repo の会話は、画面から repo を開いた後も main で開けて続けられる（#97）", async () => {
+  await upgradeFrom("stopped");
+  const [old] = runsIn("done");
+  await api.start();
+  await mainRunning();
+  await (api as unknown as { openRepo(name: string): Promise<unknown> }).openRepo("octo/app");
+  await until("repo ready", () => stored<{ state: string }>("repoJob")!.state === "ready");
+  const at = `/threads/${boxOf("main").home.environment}/${old.threadId}`;
+  expect(await ledger.openSession(old.threadId!)).toEqual(expect.objectContaining({ ok: true, path: at }));
+  expect(await ledger.openSession(old.threadId!)).not.toHaveProperty("unit");
+  const thread = boxOf("main").home.threads[old.threadId!];
+  Object.assign(thread, { title: "続けた会話", runCount: thread.runCount + 1 });
+  await pass(2 * MIN);
+  expect(stored<Session>(`sess:${old.threadId}`)).toMatchObject({ title: "続けた会話" });
+});

@@ -362,7 +362,8 @@ type Snapshot = { now: number; nodes: Record<string, { store: Record<string, unk
 /**
  * 全部を1台にまとめていた最後の版（5ded176、台数の設定なし）が残した保存に、いまの版をデプロイした形にする（#96）。vars は Worker の変数。
  * stopped は run と会話とつなぎが終わって main が止まった後、running と task は run が動いていて次が並んでいる途中、
- * starting と launching は No project の会話から repo の会話を始めている途中。UUID は個人の値の検査に当たるので、番号だけを置いてある
+ * starting と launching は No project の会話から repo の会話を始めている途中。
+ * repoQueued と repoOpening は、画面の「リポジトリを開く」を main で進めていた最後の版（e6563c9）が、main を起こしている途中と clone の途中（#97）。UUID は個人の値の検査に当たるので、番号だけを置いてある
  */
 export async function upgradeFrom(scene: keyof typeof oneContainer, vars: Record<string, string> = {}) {
   await reset(vars);
