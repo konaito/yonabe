@@ -161,18 +161,19 @@ test("台の起動が失敗したら、つなぎを failed にする", async () 
   expect(linkOf()!.error).toMatchObject({ code: "link_stopped" });
 });
 
-test("台数1では、今までどおり main で clone して会話を起こし、台を起こさない", async () => {
-  reset({ MAX_CONTAINERS: "1" });
-  await mainUp();
-  ask();
-  await ledger.linkOf(SRC);
-  await ready();
-  const l = linkOf()!;
-  expect(l.container).toBeUndefined();
-  expect(units()).toEqual([]);
-  expect(boxOf("main").home.repos).toEqual(["octo/app"]);
-  expect(boxOf("main").home.threads[l.target!.threadId].messages![0].text).toContain("t3_thread_read");
-  expect(await ledger.hiddenThreads()).toEqual([SRC]);
+test("台数を渡さない導入でも、1のままの導入でも、repo の会話は専用の台で始まり、main では clone しない（#96）", async () => {
+  for (const vars of [{}, { MAX_CONTAINERS: "1" }] as Record<string, string>[]) {
+    await reset(vars);
+    await mainUp();
+    ask();
+    await ledger.linkOf(SRC);
+    await ready();
+    const l = linkOf()!;
+    expect(l.container).toMatch(/^chat-/);
+    expect(units()).toEqual([l.container!]);
+    expect([boxOf("main").home.repos, Object.keys(boxOf("main").home.threads)]).toEqual([[], [SRC]]);
+    expect(Object.keys(boxOf(l.container!).home.threads)).toEqual([l.target!.threadId]);
+  }
 });
 
 test("台の No project の会話からの頼みは、つなぎを作らず、断ったことを台帳の記録に残す（#71）", async () => {

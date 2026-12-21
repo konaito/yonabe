@@ -61,15 +61,6 @@ test("0以外の終了コードは failed（exit）にし、終了コードを�
   expect(github.comments).toEqual([]);
 });
 
-test("main でも同じに走る（台数が1の導入）", async () => {
-  await setup({ MAX_CONTAINERS: "1" });
-  const id = await accepted("plain");
-  expect(run(id).container).toBeUndefined();
-  endTask(await launched(id));
-  await ended(id);
-  expect(run(id)).toMatchObject({ state: "done", exitCode: 0 });
-});
-
 test("repo の環境変数が足りなければ、命令を走らせずに needs-env で終える。足りない名前は画面に出し、値を保存しても続きは並べない", async () => {
   await reset({ MAX_CONTAINERS: "3" });
   github.tasksFile = FILE;
@@ -94,10 +85,14 @@ test("Claude の利用上限の間も、Claude を使わない task は受けて
 });
 
 test("Claude の利用上限で待つ間は、並んでいる claude が true の task を始めず、後に並んだ Claude を使わない task を先に走らせる", async () => {
-  await setup({ MAX_CONTAINERS: "1" });
+  await setup({ MAX_CONTAINERS: "2" });
+  const first = await post();
+  await until("the first run runs", () => run(first.id).state === "running");
   const ai = await accepted("ai");
   const plain = await accepted("report");
   put("claudeHold", { until: clock() + 60 * MIN, message: msg("unknown_reason") });
+  github.pulls.push({ number: 1, branch: run(first.id).branch });
+  endTurn(threadOf(run(first.id)));
   const t = await launched(plain);
   expect(run(ai).state).toBe("queued");
   endTask(t);

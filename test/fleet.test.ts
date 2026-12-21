@@ -23,7 +23,7 @@ const { Lifecycle } = await import("../lib/lifecycle");
 const { Box, UnitHost, roleOf } = await import("../lib/box");
 const { Backups } = await import("../lib/backup");
 const { Fleet, admit, afterCheck, isUnitId, recordEnvironment, settle, staleUnits, usedBy } = await import("../lib/fleet");
-const { readLimits, containerLimit } = await import("../lib/limits");
+const { readLimits } = await import("../lib/limits");
 const { seal } = await import("../lib/crypto");
 const { ingest } = await import("../lib/history");
 const { AppError, msg } = await import("../lib/messages");
@@ -371,9 +371,6 @@ test("台の id は小文字、数字、ハイフンの63文字までで、main 
   for (const id of ["a", "repo-1", "x".repeat(63)]) expect(isUnitId(id)).toBe(true);
   for (const id of ["", "main", "A", "-a", "a_b", "x".repeat(64), "container:a"]) expect(isUnitId(id)).toBe(false);
   expect(await fleet.start("Main")).toEqual({ ok: false, error: { code: "container_id_invalid" } });
-  expect(containerLimit({})).toBe(1);
-  expect(containerLimit({ MAX_CONTAINERS: "3" })).toBe(3);
-  for (const v of ["0", "-2", "x", "0.5"]) expect(containerLimit({ MAX_CONTAINERS: v })).toBe(1);
 });
 
 // ---- 2台を起こして止める

@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { stateOf, type Session } from "../../lib/history";
 import { msg } from "../../lib/messages";
 import type { Run } from "../../lib/runs";
-import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, logs, MIN, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until } from "./cluster";
+import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, logs, MIN, node, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until, upgradeFrom } from "./cluster";
 
 const state = (id: string) => run(id).state;
 const code = (id: string) => (run(id).error?.message as { code: string } | undefined)?.code;
@@ -26,17 +26,51 @@ const quiet = () => [...boxes.keys()].map((b) => alarmOf(b === "main" ? "main" :
 
 beforeEach(() => reset({ MAX_CONTAINERS: "2" }));
 
-test("台数が1なら、issue の run は今までどおり main で動き、run の台は起きない", async () => {
-  await reset();
+test("台数を渡さない導入でも、1のままの導入でも、run はどれも専用の台で動き、main を起こさない（#96）", async () => {
+  for (const vars of [{}, { MAX_CONTAINERS: "1" }] as Record<string, string>[]) {
+    await reset(vars);
+    const r = await post();
+    expect(r.container).toBe(`run-${r.id.slice(2)}`);
+    await running(r.id);
+    expect([...boxes.keys()]).toEqual([r.container!]);
+    await finish(r.id);
+    expect(state(r.id)).toBe("done");
+    await pass(10 * MIN);
+    expect([phaseOf(`container:${r.container}`), phaseOf("main"), quiet()]).toEqual(["stopped", "none", true]);
+  }
+});
+
+test("月の時間は全部の台の合計で数える。main と run の台が並んで動くと、1台のときの半分の時間で両方が止まる（#96）", async () => {
+  await reset({ MAX_CONTAINER_HOURS_PER_MONTH: "1", MAX_RUN_MINUTES: "300", IDLE_MINUTES: "240" });
+  await api.start();
+  const from = clock();
   const r = await post();
-  expect(r.container).toBeUndefined();
   await running(r.id);
-  expect([...boxes.keys()]).toEqual(["main"]);
-  await finish(r.id);
-  expect(state(r.id)).toBe("done");
-  await pass(10 * MIN);
-  expect([phaseOf("main"), quiet()]).toEqual(["stopped", true]);
-  expect(rpc.filter((c) => c.startsWith("container:"))).toEqual([]);
+  expect([phaseOf("main"), units()]).toEqual(["running", [r.container!]]);
+  await until("both stopped", () => phaseOf("main") === "stopped" && !units().length, 90 * MIN);
+  expect(clock() - from).toBeGreaterThanOrEqual(29 * MIN);
+  expect(clock() - from).toBeLessThanOrEqual(33 * MIN);
+  expect(code(r.id)).toBe("stopped_month_limit");
+  expect((await api.status()).usage.usedMs).toBeGreaterThanOrEqual(60 * MIN);
+  expect(await api.start()).toMatchObject({ ok: false, error: { code: "month_limit" } });
+});
+
+test("既定の台数で、run の台は自分の会話と repo だけを持つ。main の会話はほかの台に入らない（#96）", async () => {
+  await reset();
+  await api.start();
+  await until("main running", () => phaseOf("main") === "running");
+  boxOf("main").home.repos.push("octo/private-notes");
+  const a = await post();
+  await running(a.id);
+  const b = await post();
+  await finish(a.id);
+  await stopped(a.container!);
+  await running(b.id);
+  for (const r of [a, b]) expect([boxOf(r.container!).home.repos, Object.keys(boxOf(r.container!).home.threads)]).toEqual([["octo/app"], [run(r.id).threadId!]]);
+  expect(Object.keys(boxOf("main").home.threads)).toEqual([]);
+  crash(b.container!);
+  await until("b failed", () => state(b.id) === "failed");
+  expect(phaseOf("main")).toBe("running");
 });
 
 test("台数が2なら、issue の run は専用の台で始まって PR が出る。main は起きず、台は3分で保存して止まる", async () => {
@@ -394,58 +428,38 @@ test("台を起こせずに429を返した run は、同じ Idempotency-Key で�
   expect((await postWithKey("key-unit"))).toMatchObject({ status: 200, run: { id: later.run!.id } });
 });
 
-test("台を起こせずに429を返した run は、同じ Idempotency-Key で送り直すと、前の失敗を返さずに受け付け直す（main）", async () => {
-  const a = await post();
+test("main を起こせずに429を返した続きの run は、同じ Idempotency-Key で送り直すと、前の失敗を返さずに受け付け直す（main）", async () => {
+  await upgradeFrom("stopped");
+  const old = stored<string[]>("runIds")!.map(run).find((r) => r.state === "done")!;
+  const send = () => api.sendMessage(old.id, "続けて", "t_1", "key-main");
+  const a = await post(900);
   await running(a.id);
-  redeploy({ MAX_CONTAINERS: "1" });
-  const first = await postWithKey("key-main");
-  expect([first.status, first.error?.code]).toEqual([429, "container_limit"]);
-  const again = await postWithKey("key-main");
-  expect([again.status, again.error?.code]).toEqual([429, "container_limit"]);
-  await finish(a.id, 34);
-  await stopped(a.container!);
-  const later = await postWithKey("key-main");
+  const ledger = node("main") as unknown as { startUnit(id: string): Promise<{ ok: boolean }>; stopUnit(id: string): Promise<boolean> };
+  expect((await ledger.startUnit("chat-1")).ok).toBe(true);
+  for (let i = 0; i < 2; i++) {
+    const refused = await send();
+    expect([refused.status, refused.error?.code]).toEqual([429, "container_limit"]);
+  }
+  await ledger.stopUnit("chat-1");
+  await stopped("chat-1");
+  const later = await send();
   expect(later.status).toBe(202);
-  expect((await postWithKey("key-main"))).toMatchObject({ status: 200, run: { id: later.run!.id } });
+  expect(later.run!.container).toBeUndefined();
+  expect(await send()).toMatchObject({ status: 200, run: { id: later.run!.id } });
 });
 
-test("main で動いているか並んでいる run は、台数を2にして出し直しても main で終わる。その後の run から専用の台になる", async () => {
-  await reset({ MAX_PARALLEL_RUNS: "1" });
-  const [a, b] = [await post(), await post()];
-  await running(a.id);
-  redeploy({ MAX_CONTAINERS: "2", MAX_PARALLEL_RUNS: "3" });
-  const c = await post();
-  expect(c.container).toBe(`run-${c.id.slice(2)}`);
-  await running(b.id);
-  await running(c.id);
-  for (const r of [a, b, c]) await finish(r.id);
-  expect([a, b, c].map((r) => [state(r.id), run(r.id).container ?? "main"])).toEqual([["done", "main"], ["done", "main"], ["done", c.container!]]);
-});
-
-test("main の会話への続きは、台数が2でも main で送る", async () => {
-  await reset();
-  const a = await post();
-  await running(a.id);
-  await finish(a.id, 34);
-  redeploy({ MAX_CONTAINERS: "2" });
-  const next = await followUp(34);
-  expect(next.container).toBeUndefined();
-  await running(next.id);
-  expect([...boxes.keys()]).toEqual(["main"]);
-});
-
-test("台数を1に戻した後も、専用の台の会話の続きはその台で動く。main が動いていれば、止まるまで待つ", async () => {
+test("専用の台の会話の続きは、1のままの設定で出し直しても、main が動いている横でその台で動く（#96）", async () => {
   const a = await post();
   await running(a.id);
   await finish(a.id, 34);
   await stopped(a.container!);
   redeploy({ MAX_CONTAINERS: "1" });
-  expect((await post()).container).toBeUndefined();
+  await api.start();
   await until("main running", () => phaseOf("main") === "running");
   const next = await followUp(34);
-  expect(next).toMatchObject({ state: "queued", container: a.container });
-  await until("follow-up running", () => state(next.id) === "running", 120 * MIN);
-  expect(phaseOf("main")).toBe("stopped");
+  expect(next).toMatchObject({ state: "starting", container: a.container });
+  await running(next.id);
+  expect(phaseOf("main")).toBe("running");
   expect(threadOf(next).sent).toHaveLength(1);
 });
 
