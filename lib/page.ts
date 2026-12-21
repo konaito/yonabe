@@ -52,7 +52,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #history-list li { display: block; padding: 0; }
 .session { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 12px 0; background: var(--background); }
-#history-list .read { display: inline-block; padding: 4px 0 12px; font-size: 14px; }
+#history-list .read { display: inline-block; padding: 0 0 12px; font-size: 14px; color: var(--foreground); }
 .session:disabled { opacity: 1; cursor: default; }
 .session strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .session small { display: block; font-size: 14px; color: var(--muted-foreground); overflow-wrap: anywhere; }
