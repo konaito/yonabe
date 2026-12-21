@@ -372,7 +372,7 @@ async function refresh() {
   $("repo-open").disabled = busy;
   $("repo-section").dataset.repo = job ? job.state : "none";
   $("repo-state").textContent = busy ? t(job.state === "queued" ? "repo_starting" : "repo_opening", { repo: job.name }) : job && job.state === "ready" ? t("repo_ready", { repo: job.name }) : t("repo_note");
-  fail("repo-error", job && job.state === "failed" ? t("repo_failed", { repo: job.name, reason: job.error }) : repoError);
+  fail("repo-error", job && job.state === "failed" ? t("repo_failed", { repo: job.name, reason: job.error }) : repoRefused || repoError);
   if (opening && !busy) { opening = false; if (job && job.state === "ready" && job.environment) { openIn(job.environment, "/#repo=" + job.name); return; } }
   $("usage").textContent = t("usage", { used: (s.usage.usedMs / 3600000).toFixed(1), limit: s.usage.limitMs / 3600000 });
   $("backup").textContent = s.backup ? t("backup_last", { time: time(s.backup.at), size: (s.backup.size / 1048576).toFixed(1) }) : t("backup_none");
@@ -387,6 +387,7 @@ async function act(path, init, errorId) {
   return r.ok;
 }
 let repoError = "";
+let repoRefused = "";
 async function loadRepos() {
   const r = await api("github/repos", { cache: "no-store" }).catch(() => null);
   if (!r || !r.ok) { repoError = t("repos_failed"); fail("repo-error", repoError); return; }
@@ -436,8 +437,9 @@ $("repo-form").onsubmit = async (e) => {
   e.preventDefault();
   $("repo-open").disabled = true;
   opening = await act("github/repos", json("POST", { repo: $("repo").value }), "repo-error");
+  repoRefused = opening ? "" : $("repo-error").textContent;
   $("repo-open").disabled = false;
-  if (opening) refresh();
+  refresh();
 };
 $("open").onclick = (e) => { e.preventDefault(); openT3("/#no-project"); };
 $("start").onclick = async () => { $("start").disabled = true; goWhenReady = await act("start", { method: "POST" }, "error"); $("start").disabled = false; if (goWhenReady) refresh(); };
