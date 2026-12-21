@@ -14,7 +14,7 @@ import type { ThreadCopy } from "./transcript";
 import { askedOf, holdingTasks, type Asked } from "./runs";
 import { isT3Providers, T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT, T3_SETTINGS, type T3Providers } from "./t3-settings";
 
-/** 動かすコンテナは、いまはこの1台だけ（#4） */
+/** 入口のコンテナの id。プロジェクトの無い会話と、画面が使う（#4） */
 export const MAIN_CONTAINER = "main";
 /**
  * Workspace の alarm が1分ごとに触る間は動き続ける。alarm が途切れたら、この時間で Cloudflare が止める（止め忘れの保険）。

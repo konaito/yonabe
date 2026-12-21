@@ -1,6 +1,6 @@
 // GitHub への要求に値を付ける範囲を、Sandbox が付ける props から lib/egress の中継と台帳の Durable Object まで通して見る（#65）
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, clock, endTurn, github, node, phaseOf, post, put, reset, run, stored, threadOf, until, type Thread } from "./cluster";
+import { api, boxOf, clock, endTurn, github, node, phaseOf, post, put, reset, run, stored, threadOf, until, upgradeFrom, type Thread } from "./cluster";
 import type { Run } from "../../lib/runs";
 
 const { egressFrom, egressProps, githubPlaceholder, relay } = await import("../../lib/egress");
@@ -114,14 +114,13 @@ test("main と id の読めない要求には、台数が2以上でも全部の�
   expect(await checks(undefined)).toEqual(["token", "token", "token"]);
 });
 
-test("台数が1なら、run は main で動き、台の対応を書かない。main からの要求は今までどおり", async () => {
-  await reset();
-  const r = await post();
-  await running(r.id);
-  expect(run(r.id).container).toBeUndefined();
-  expect(stored(`unitRepo:${containerIdOf(r.id)}`)).toBeUndefined();
+test("上げる前から main で動いている run には、台の対応を書かない。main からの要求は今までどおり（#96）", async () => {
+  await upgradeFrom("running");
+  const r = stored<string[]>("runIds")!.map(run).find((x) => x.state === "running")!;
+  expect(r.container).toBeUndefined();
   expect(await ledger.egressSecrets({ container: "main" })).toEqual({ claude: null, github: [{ owner: null, token: TOKEN }] });
   expect(await checks("main")).toEqual(["token", "token", "token"]);
+  expect(stored(`unitRepo:${containerIdOf(r.id)}`)).toBeUndefined();
 });
 
 test("No project の会話から起こした会話の台は、つなぎを作るときにつなぎの repo を書き、その repo に絞る（#63）", async () => {

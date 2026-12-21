@@ -5,7 +5,7 @@
 - コンテナから `github.com`、`api.github.com`、`uploads.github.com`、`api.anthropic.com` へ出る HTTPS は、Worker が受けて目印を本物に替える
 - Claude の値を付けるのは `lib/egress.ts` の `CLAUDE_ROUTES` の道だけ。ほかの道で目印を使うと 403 になり、Worker のログに `egress refused: <method> <道>` が出る
 - repo と organization の設定を変える要求と、`Host` を偽った要求は、Worker が 403 で断る
-- `main` 以外の台（`limits.containers` が2以上のときの run の台など）からの GitHub への要求は、その台の repo に絞る（docs/03 の「台のrepoに絞る」）。範囲の外の書き込みは 403 と `Yonabe: this container only changes <owner/repo> on GitHub`、範囲の外の読みは値なしで送り、Worker のログに `egress narrowed: <台の id> …` が出る。`main` は絞らない
+- `main` 以外の台（run の台など）からの GitHub への要求は、その台の repo に絞る（docs/03 の「台のrepoに絞る」）。範囲の外の書き込みは 403 と `Yonabe: this container only changes <owner/repo> on GitHub`、範囲の外の読みは値なしで送り、Worker のログに `egress narrowed: <台の id> …` が出る。`main` は絞らない
 
 ## How to get to it (user POV)
 画面には出ない。鍵とトークンを保存して起動すれば、git、gh、Claude Code がそのまま動く。
@@ -16,7 +16,7 @@
 - 断ることは、コンテナの中から `curl -X PATCH https://api.github.com/repos/<owner>/<repo> -H "authorization: token yonabe-github-placeholder-_any" -d '{}'` が 403 と `Yonabe: changing repository …` を返すことで見る
 - Claude の道を絞っていることは、コンテナの中から `curl https://api.anthropic.com/v1/mcp_servers -H "x-api-key: $ANTHROPIC_API_KEY"`（t3 の環境の目印）が 403 と `Yonabe: the saved Claude credential …` を返すことで見る。setup-token のときは `authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN` にする
 - Claude Code か t3 の版を上げたら、手元でターン、サブエージェント、WebFetch、`/context`、再開を1回ずつ流し、`grep "egress refused" artifacts/dev.log` を見る。手元の 2.1.347 で出るのは `/api/claude_cli/bootstrap` と `/api/claude_code_penguin_mode` の2つ。本番の setup-token の run では、ほかに `/api/event_logging/v2/batch`、`/api/artifacts/mcp`、`/api/eval/sdk-…` も出る。増えていたら、推論に要る道かを調べてから `CLAUDE_ROUTES` に足す
-- 台の絞り込みは、偽物の上の `test/isolated/egress-units-flow.ts`（`bun test test/egress-units-flow.test.ts`）と `test/egress-scope.test.ts` で見る。本物では、`limits.containers` が2以上の導入で run を1件流し、履歴からその台を開いて t3 の端末で次を流す
+- 台の絞り込みは、偽物の上の `test/isolated/egress-units-flow.ts`（`bun test test/egress-units-flow.test.ts`）と `test/egress-scope.test.ts` で見る。本物では、run を1件流し、履歴からその台を開いて t3 の端末で次を流す
   1. `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://api.github.com/repos/<run の repo と別の owner>/<repo>/issues -H "authorization: token yonabe-github-placeholder-_any" -d '{}'` が 403 で、本文が `Yonabe: this container only changes <run の repo> on GitHub`
   2. run の repo への `gh pr view <番号>` と `git push` が通る。Worker のログに、この2つの `egress narrowed` は出ない
   3. `main` の端末で1と同じ要求を送ると、403 にならず GitHub の答え（権限が無ければ 404 など）が返る

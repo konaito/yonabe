@@ -121,7 +121,7 @@ bun run setup --domain yonabe.example.com
 
 違うrepoだったときは、その線の「戻る」を押します。そのrepoのセッションは止まって一覧から消え、元の会話に戻って続けられます。GitHubにあるブランチとPRは残ります。
 
-セッションへ移るときと「戻る」のときは、ページを読み込み直します。書きかけの文は付いてきます。`limits.containers`を2以上にすると、セッションは専用のコンテナで動きます。コンテナは、Claude Codeがrepoを決めたときに起こし始めます。空きが無ければ始めず、元の会話に、動いている台数と、空ける方法を出します。「戻る」は、そのコンテナを保存して止め、元の会話のコンテナが止まっていれば起こします。コミットしていない変更は、止めたコンテナの中にだけ残り、画面から開き直す道はありません。専用のコンテナの中でプロジェクトの無い会話を作っても、repoは選べません。Claude Codeが`/yonabe`の「開く」から始めるよう案内し、頼んだ文を写せる形で返します。
+セッションへ移るときと「戻る」のときは、ページを読み込み直します。書きかけの文は付いてきます。セッションは専用のコンテナで動きます。コンテナは、Claude Codeがrepoを決めたときに起こし始めます。空きが無ければ始めず、元の会話に、動いている台数と、空ける方法を出します。「戻る」は、そのコンテナを保存して止め、元の会話のコンテナが止まっていれば起こします。コミットしていない変更は、止めたコンテナの中にだけ残り、画面から開き直す道はありません。専用のコンテナの中でプロジェクトの無い会話を作っても、repoは選べません。Claude Codeが`/yonabe`の「開く」から始めるよう案内し、頼んだ文を写せる形で返します。
 
 線と「戻る」は、[構成](#構成)に書いたスクリプトが出しています。T3 Codeの更新などでスクリプトが動かないときは、セッションの最初の発言にリンクが出ます。その発言を開いてリンクを押すと、元の会話に戻す画面が開きます。
 
@@ -147,7 +147,7 @@ bun run setup --domain yonabe.example.com
 
 `.github/workflows`の変更をpushするには、workflowの権限も要ります。どちらのトークンでも、`main`へのpushとマージができます。Yonabeは、Claude Code、Codex、Antigravity CLI（agy）が走らせるコマンドを見てそれを止めますが、回り道があるので、GitHubのブランチの保護かrulesetを使ってください。
 
-トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。runを専用のコンテナで動かす設定（`limits.containers`が2以上）では、そのコンテナからGitHubへの書き込みを、runのリポジトリだけに絞ります。gitとRESTの読みは同じownerまでです。GraphQLの読みは絞れないので、fine-grained tokenを勧めることは変わりません（[docs/03](docs/03-credentials.md)の「台のrepoに絞る」）。
+トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。runは専用のコンテナで動き、そのコンテナからGitHubへの書き込みは、runのリポジトリだけに絞ります。gitとRESTの読みは同じownerまでです。GraphQLの読みは絞れないので、fine-grained tokenを勧めることは変わりません（[docs/03](docs/03-credentials.md)の「台のrepoに絞る」）。
 
 トークンを保存したら、「repo を開く」に`owner/repo`を入れます。cloneして、T3 Codeのプロジェクトに足します。T3 Codeの画面のPRボタンは、いつも既定のトークンを使います。ほかのownerのリポジトリでは、Claude CodeにPRを出すよう頼んでください。
 
@@ -164,7 +164,7 @@ bun run setup --domain yonabe.example.com
 - Claude Codeが足りないと知らせた変数の名前は、画面の同じ場所に出ます。足りなくて進めないAPIのrunは`needs-env`で終わり、Yonabeがissueに足りない名前だけを書きます。値は書きません
 - 足りない値を全部保存すると、Yonabeが同じセッションで続けます。APIのrunでは、続きのrunが自動で動きます。T3 Codeの画面で始めたセッションが続くのは、コンテナが動いているときだけです
 - 変数が入るのは、Claude CodeのBashだけです。T3 Codeの端末とgitのボタンには入りません
-- **値は、コンテナの中のClaude Codeから読めます。** Claudeが読んだissueやファイルに隠れた指示（プロンプトインジェクション）からも読めます。コンテナは1台なので、どのrepoのセッションからも、全部のrepoの値を読めます。漏れても困らない値を、範囲を一番絞って保存してください
+- **値は、コンテナの中のClaude Codeから読めます。** Claudeが読んだissueやファイルに隠れた指示（プロンプトインジェクション）からも読めます。どのコンテナにも全部のrepoの値を渡すので、どのrepoのセッションからも読めます。漏れても困らない値を、範囲を一番絞って保存してください
 - `PATH`、`GITHUB_TOKEN`、`GIT_*`、`ANTHROPIC_*`のように、Yonabe、git、Claude Codeの動きを変える名前は断ります。1つのrepoに50個まで、値は1つ32KiBまでです
 
 詳しくは[docs/03-credentials.md](docs/03-credentials.md)と[docs/04-runs-api.md](docs/04-runs-api.md)にあります。
@@ -183,7 +183,7 @@ bun run setup --domain yonabe.example.com
 - トークンはコンテナに入れません。Claude CodeはWorkerに送り、Workerがトークンを付けてサーバを呼びます
 - ログインは、使うときにWorkerが更新します。切れると画面に「つなぎ直す」が出ます。「削除」を押すと、サービスにもログインの取り消しを送ります
 - はじめは、サーバが読むだけと示した道具だけを許します。「道具を選ぶ」で変えられます。Claude Codeはissueなど他人の書いた文も読むので、書く道具は要るものだけを許してください
-- APIのrunが動いている間は、そのrunを動かすコンテナの会話は、「API の run にも許す」を選んだサーバだけを使えます。コンテナが1台（既定）なら、どの会話もこの制限を受けます。はじめは1つも選ばれていません
+- APIのrunが動いている間は、そのrunを動かすコンテナの会話は、「API の run にも許す」を選んだサーバだけを使えます。runは専用のコンテナで動くので、画面の会話はふだんこの制限を受けません。はじめは1つも選ばれていません
 - 「最近の呼び出し」に、直近100件のサーバ、道具、時刻、結果の大きさが出ます。引数と結果の中身は残しません
 
 サーバを足す前に始めた会話からは使えません。新しい会話を始めてください。詳しくは[docs/07-mcp-gateway.md](docs/07-mcp-gateway.md)にあります。
@@ -201,7 +201,7 @@ bun run setup --domain yonabe.example.com
 
 サービストークンで通れるのは`/api/runs`だけです。画面とT3 Codeを含むほかの道は、Workerが断ります。
 
-APIトークンとサービストークンの組を持つ人は、許したrepoで、預けたGitHubのトークンとClaudeの鍵を使ってClaude Codeを動かせます。コンテナの歯止めには回り道があります。組が漏れたときは、GitHubのトークンが漏れたときと同じに扱ってください。許すrepoで絞れるのは、runを起こすrepoだけです。台数1（既定）では、コンテナから預けたGitHubのトークンで操作できる範囲は変わりません。runを専用のコンテナで動かす設定では、そのコンテナからの書き込みはrunのrepoだけに絞ります。範囲の外のrepoと、「文を受ける」を選んでいないトークンからの`text`は、403で断ります。どちらも、後から画面の「範囲」で変えられます。
+APIトークンとサービストークンの組を持つ人は、許したrepoで、預けたGitHubのトークンとClaudeの鍵を使ってClaude Codeを動かせます。コンテナの歯止めには回り道があります。組が漏れたときは、GitHubのトークンが漏れたときと同じに扱ってください。許すrepoで絞れるのは、runを起こすrepoだけです。runの専用のコンテナからの書き込みは、runのrepoだけに絞ります。範囲の外のrepoと、「文を受ける」を選んでいないトークンからの`text`は、403で断ります。どちらも、後から画面の「範囲」で変えられます。
 
 ```sh
 curl -X POST https://<自分のホスト>/api/runs \
@@ -225,7 +225,7 @@ curl "https://<自分のホスト>/api/runs?state=failed&source=ci" -H …
 
 Claudeを使わずに命令を走らせるときは、代わりに`{"repo":"owner/repo","task":"report"}`を送ります。命令は、repoの既定のブランチの`.yonabe/tasks.json`に書きます。決めるのは、そのブランチにpushできる人だけです。Yonabeは、受け付けたときの先頭のcommitでファイルを読み、そのcommitの命令をコンテナで1回走らせます。終了コードが0ならrunは`done`、ほかは`failed`で、`error.kind`は`exit`になります。会話もPRも作らず、issueにも書きません。`GET /api/runs/:id`は出力の末尾16KiBを返します。命令に渡したrepoの環境変数の値は`[redacted]`に替えます。詳しくは[docs/04-runs-api.md](docs/04-runs-api.md)の「決まった命令の run」にあります。
 
-runは、ふだんは画面の会話と同じコンテナで動きます。`limits.containers`を2以上にすると、runは会話ごとに専用のコンテナで動きます。1台は画面のために空けておくので、同時に動くrunのコンテナは`limits.containers`より1つ少ない数までです。空きが無ければ、空くまで待ちます。専用のコンテナのセッションは、`/yonabe`の履歴から開けます。止まっていれば、開くときにそのコンテナを起こします。台数の上限に当たると起こさず、理由を出します。人が開いたコンテナは、画面の会話と同じく、しばらく使わないと止まります。続きはAPIでも頼めます。画面の会話の中で足したClaude Codeの設定、skill、pluginは、専用のコンテナにも写ります。会話の記録、ログイン、`settings.json`の`env`は写りません（[docs/03-credentials.md](docs/03-credentials.md)）。費用は動いている台数だけかかります。
+runは、会話ごとに専用のコンテナで動きます。1台は画面のために空けておくので、同時に動くrunのコンテナは`limits.containers`より1つ少ない数までです。既定の2なら1台です。前の版で画面のコンテナで始めたセッションの続きは、画面のコンテナで動きます。空きが無ければ、空くまで待ちます。専用のコンテナのセッションは、`/yonabe`の履歴から開けます。止まっていれば、開くときにそのコンテナを起こします。台数の上限に当たると起こさず、理由を出します。人が開いたコンテナは、画面の会話と同じく、しばらく使わないと止まります。続きはAPIでも頼めます。画面の会話の中で足したClaude Codeの設定、skill、pluginは、専用のコンテナにも写ります。会話の記録、ログイン、`settings.json`の`env`は写りません（[docs/03-credentials.md](docs/03-credentials.md)）。費用は動いている台数だけかかります。月の時間の上限（`limits.monthlyHours`）は、全部のコンテナの合計に掛かります。
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
@@ -323,7 +323,7 @@ claude mcp add --transport http yonabe https://<自分のホスト>/api/mcp \
 | `limits.monthlyHours` | `40` | 1か月（UTC）のコンテナの時間。届くと止まり、その月は起動しません |
 | `limits.sessionHours` | `6` | 1回に続けて動かせる時間 |
 | `limits.idleMinutes` | `15` | 動いているターンが無いときに、止まるまでの分 |
-| `limits.containers` | `1` | 同時に動かすコンテナの数。2以上にすると、APIのrunと、プロジェクトの無い会話から始めたセッションが、専用のコンテナで動きます。画面からは変えません |
+| `limits.containers` | `2` | 同時に動かすコンテナの数。最小は2です。1台は画面で使い、APIのrunと、プロジェクトの無い会話から始めたセッションは、専用のコンテナで動きます。1と書いてあると`bun run setup`が断るので、行を消すか2以上にしてください。画面からは変えません |
 | `instanceType` | `standard-1` | [コンテナの大きさ](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true`にすると起動を断り、動いているコンテナも止めます |
 | `names.bucket`、`names.container`、`names.sandboxClass` | `name`から決まる | すでに別の名前で作ったものに合わせるときだけ使います。導入した後は変えないでください |

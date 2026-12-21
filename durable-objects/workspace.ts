@@ -78,6 +78,7 @@ import {
   handover,
   hiddenThreads,
   isLinkUnit,
+  linkUnitId,
   isScratchThread,
   joinSessions,
   KEEP_LINKS,
@@ -852,7 +853,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const path = threadPathOf(head);
     if (!path || !isScratchThread(head, scratchProjects(projects.projects ?? []))) return void (await this.note("link-refused", { repo: s.repo, thread: s.thread, error: "not a conversation without a project" }));
     if ((await this.activeLinks()).some((l) => l.source.threadId === s.thread)) return;
-    const l = newLink(s, { threadId: s.thread, path }, Date.now(), containerLimit(this.env) >= 2);
+    const l = newLink(s, { threadId: s.thread, path }, Date.now());
     const ids = [l.id, ...((await this.kv.get<string[]>("linkIds")) ?? [])];
     const by = (await this.kv.get<string[]>(`linkBy:${s.thread}`)) ?? [];
     await this.kv.put({
@@ -862,16 +863,14 @@ class WorkspaceObject extends DurableObject<Env> {
       linkActive: [...((await this.kv.get<string[]>("linkActive")) ?? []), l.id],
     });
     for (const id of ids.slice(KEEP_LINKS)) await this.forgetLink(id);
-    await this.note("link-starting", { link: l.id, repo: l.repo, ...(l.container ? { container: l.container } : {}) });
+    await this.note("link-starting", { link: l.id, repo: l.repo, container: l.container });
     await this.patch({ apiOnly: false });
-    if (l.container) {
-      await this.bindUnitRepo(l.container, l.repo);
-      await this.openLinkUnit(l.id, l.container);
-    }
+    await this.openLinkUnit(l.id, l.repo, l.container);
     await this.kv.setAlarm(Date.now());
   }
   /** 頼みを拾った時点で台を起こし始める。元の会話のターンが終わるのを待つ間に、台の起動を進めておく。枠が無くても main には回さない */
-  private async openLinkUnit(id: string, unit: string) {
+  private async openLinkUnit(id: string, repo: string, unit: string) {
+    await this.bindUnitRepo(unit, repo);
     const r = await this.openUnit(unit);
     if (r.ok) return;
     const full = typeof r.error !== "string" && r.error.code === "container_limit";
@@ -924,11 +923,6 @@ class WorkspaceObject extends DurableObject<Env> {
         await this.note("link-step-failed", { link: l.id, error: message(e) });
         const cur = await this.getLink(l.id);
         if (cur?.step === "open" || (cur?.step === "wait" && overdue(cur, Date.now()))) await this.failLink(l.id, textOf(e));
-        else if (cur?.step === "launch" && !cur.container) {
-          // t3 がはっきり断ったものは、やり直しても同じなので止める（startRun と同じ）
-          const f = startFailure(message(e), Date.now());
-          if (!f.retry || cur.launches >= MAX_TRIES) await this.failLink(l.id, f.error.message);
-        }
       }
     }
     return active.length > 0;
@@ -937,21 +931,19 @@ class WorkspaceObject extends DurableObject<Env> {
   private async advanceLink(id: string) {
     let l = (await this.getLink(id)) ?? null;
     if (l?.state !== "starting") return;
+    if (!l.container) l = await this.moveLink(l);
+    if (!l?.container) return;
     if (l.step === "open") {
       if (l.opens >= MAX_TRIES) return this.failLink(id, msg("repo_open_interrupted"));
       l = await this.patchLink(id, { opens: l.opens + 1 }, "starting");
       if (!l) return;
       const t = tokenFor(await this.tokens(), l.repo);
       if (!t) return this.failLink(id, msg("github_token_missing", { owner: l.repo.split("/")[0] }));
-      const took = { infoMs: Date.now(), openMs: 0, waitMs: 0 };
+      const took = { infoMs: Date.now(), waitMs: 0 };
       const info = await fetchRepoInfo(await this.unseal(t), l.repo);
-      took.openMs = Date.now();
-      took.infoMs = took.openMs - took.infoMs;
-      // 台に置くときは、台が自分の alarm で clone する
-      const opened = l.container ? null : await container.openRepo(info.name);
-      took.openMs = l.container ? 0 : Date.now() - took.openMs;
+      took.infoMs = Date.now() - took.infoMs;
       this.took.set(id, took);
-      l = await this.patchLink(id, { repo: info.name, base: info.defaultBranch, repoPath: opened?.path ?? null, step: "wait" }, "starting");
+      l = await this.patchLink(id, { repo: info.name, base: info.defaultBranch, step: "wait" }, "starting");
     }
     if (l?.step === "wait") {
       const t0 = Date.now();
@@ -960,16 +952,22 @@ class WorkspaceObject extends DurableObject<Env> {
       if (took) took.waitMs = Date.now() - t0;
       l = await this.patchLink(id, { step: "launch" }, "starting");
     }
-    if (l?.step !== "launch") return;
+    if (l?.step !== "launch" || !l.container) return;
     if (l.launches >= MAX_TRIES) return this.failLink(id, msg("link_start_interrupted"));
-    if (l.container) return this.callUnit(l, l.container);
-    const launch = this.launchLink(l);
-    this.launching.set(id, launch);
-    try {
-      await launch;
-    } finally {
-      this.launching.delete(id);
+    await this.callUnit(l, l.container);
+  }
+
+  /** 全部を main で動かしていた版が、始めている途中で残したつなぎ（#96）。main でスレッドを起こしかけていれば、2つ起こさないようやめる */
+  private async moveLink(l: StoredLink): Promise<StoredLink | null> {
+    if (l.launches > 0) {
+      await this.failLink(l.id, msg("link_update_interrupted"));
+      return null;
     }
+    const container = linkUnitId(l.id);
+    if (!(await this.patchLink(l.id, { container }, "starting"))) return null;
+    await this.openLinkUnit(l.id, l.repo, container);
+    const moved = await this.getLink(l.id);
+    return moved?.state === "starting" ? moved : null;
   }
 
   private async sourceEnded(l: StoredLink): Promise<boolean> {
@@ -982,54 +980,8 @@ class WorkspaceObject extends DurableObject<Env> {
     }
   }
 
-  /** スレッドを起こしている途中のもの。「戻す」は、終わるのを待ってから止める */
-  private launching = new Map<string, Promise<void>>();
   /** link-ready の記録に添える内訳 */
-  private took = new Map<string, { infoMs: number; openMs: number; waitMs: number }>();
-  private async launchLink(before: StoredLink) {
-    const t0 = Date.now();
-    const l = await this.patchLink(before.id, { launches: before.launches + 1 }, "starting");
-    if (!l?.repoPath) return;
-    const { thread: head, items } = await this.withMcp((t) => container.readMessages(t, l.source.threadId));
-    const upTo = lastPosition(items);
-    const title = head.title?.trim() || l.repo;
-    let startedAt = Date.now();
-    let threadId = l.launches > 1 ? await this.findLaunched(l, title) : null;
-    if (!threadId) {
-      const past = pastSessions(await this.sessionList(), l.repo, [l.source.threadId]);
-      if (!(await this.patchLink(l.id, { upTo }, "starting"))) return;
-      startedAt = Date.now();
-      const started = await container.startThread({
-        path: l.repoPath,
-        base: `origin/${l.base}`,
-        branch: l.branch,
-        title,
-        model: modelFor(modelOf(head), await this.kv.get<string>("defaultModel")),
-        message: handover(l, utterances(items, upTo), past, head.worktreePath ?? null),
-        key: l.id,
-      });
-      threadId = started.threadId;
-    }
-    const at = threadId;
-    const startMs = Date.now() - startedAt;
-    // 先に保存する。この後で切れても、同じ控えのスレッドをもう1つ作らない
-    const fallback = l.source.path.replace(/[^/]+$/, encodeURIComponent(at));
-    await this.patchLink(l.id, { target: { threadId: at, path: fallback } });
-    await this.kv.put(`linkBy:${at}`, [l.id]);
-    const path = await this.withMcp((t) => container.readHead(t, at)).then(threadPathOf, () => null);
-    const ready = await this.patchLink(l.id, { target: { threadId: at, path: path ?? fallback }, state: "ready", step: "done", readyAt: Date.now() }, "starting");
-    if (!ready) return void (await container.stopThread(at));
-    await this.note("link-ready", { link: l.id, repo: l.repo, ...this.took.get(l.id), startMs, ms: Date.now() - t0 });
-    this.took.delete(l.id);
-    this.ctx.waitUntil(this.writeLinks());
-  }
-
-  /** 前の試みが途中で切れていたら、そのスレッドを使う。題は元の会話と同じなので、控えが決めたブランチの名前で見分ける */
-  private async findLaunched(l: StoredLink, title: string): Promise<string | null> {
-    const found = (await this.withMcp((t) => container.mcpTool(t, "t3_thread_list", { allProjects: true, titleContains: title, limit: 30 }))) as { threads?: { threadId: string }[] };
-    for (const x of found.threads ?? []) if (x.threadId !== l.source.threadId && (await this.withMcp((t) => container.readHead(t, x.threadId))).branch === l.branch) return x.threadId;
-    return null;
-  }
+  private took = new Map<string, { infoMs: number; waitMs: number }>();
 
   /**
    * 台に、会話を起こす仕事があると知らせる。1分ごとの見回りのたびに知らせ直すので、届かなかった知らせは次で埋まる。
@@ -1075,7 +1027,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const upTo = lastPosition(read.items);
     const ready = await this.patchLink(l.id, { upTo }, "starting");
     if (!ready) return null;
-    const past = pastSessions(await this.sessionList(), l.repo, [l.source.threadId], true);
+    const past = pastSessions(await this.sessionList(), l.repo, [l.source.threadId]);
     return {
       link: l.id,
       repo: l.repo,
@@ -1083,7 +1035,7 @@ class WorkspaceObject extends DurableObject<Env> {
       branch: l.branch,
       title: read.thread.title?.trim() || l.repo,
       model: modelFor(modelOf(read.thread), await this.kv.get<string>("defaultModel")),
-      message: handover(ready, utterances(read.items, upTo), past, null),
+      message: handover(ready, utterances(read.items, upTo), past),
       retry: l.launches > 0,
     };
   }
@@ -1231,7 +1183,6 @@ class WorkspaceObject extends DurableObject<Env> {
     if (!r.ok) await this.note("entry-start-failed", { container: unit, error: typeof r.error === "string" ? r.error : r.error.code });
   }
   private async retireTarget(id: string) {
-    await Promise.race([this.launching.get(id)?.catch(() => {}), sleep(this.launching.has(id) ? 60_000 : 0)]);
     const l = await this.getLink(id);
     if (!l?.target || l.archive?.ok) return void (await this.writeLinks());
     const threadId = l.target.threadId;
@@ -1539,7 +1490,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const seen = await again();
     if (seen) return seen;
     if (req.task !== undefined) return this.createTaskRun(req, tokenId, scope, idemKey, again);
-    const blocked = await this.refuseNewRun(!this.runsOnUnits);
+    const blocked = await this.refuseNewRun(false);
     if (blocked) return blocked;
     const owner = req.repo.split("/")[0];
     const t = tokenFor(await this.tokens(), req.repo);
@@ -1572,7 +1523,7 @@ class WorkspaceObject extends DurableObject<Env> {
       {
         id, repo: repo.name, issue: req.issue, title: issue.title.slice(0, 200), source: req.source, model: req.model, state: "queued",
         createdAt: now, updatedAt: now, branch: branchOf(req.issue, id), base: repo.defaultBranch, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId,
-        container: this.newPlace(id),
+        container: containerIdOf(id),
       },
       idemKey,
     );
@@ -1583,7 +1534,7 @@ class WorkspaceObject extends DurableObject<Env> {
    * Claude の利用上限で断るのは、claude が true の task だけである
    */
   private async createTaskRun(req: TaskRequest, tokenId: string, scope: TokenScope, idemKey: string | null, again: () => Promise<CreateRunResult | null>): Promise<CreateRunResult> {
-    const blocked = await this.refuseNewRun(!this.runsOnUnits, false);
+    const blocked = await this.refuseNewRun(false, false);
     if (blocked) return blocked;
     const t = tokenFor(await this.tokens(), req.repo);
     if (!t) return { status: 422, error: msg("github_token_missing", { owner: req.repo.split("/")[0] }) };
@@ -1620,17 +1571,12 @@ class WorkspaceObject extends DurableObject<Env> {
     return this.enqueue(
       {
         id, repo: repo.name, issue: 0, title: req.task, source: req.source, model: null, state: "queued", createdAt: now, updatedAt: now, branch: "", base: repo.defaultBranch,
-        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: this.newPlace(id),
+        turns: 0, answered: 0, nudged: 0, retries: 0, tokenId, kind: "task", task: req.task, commit, spec, container: containerIdOf(id),
       },
       idemKey,
     );
   }
 
-  /** 新しい会話の run を、main でなく専用の台で始めるか */
-  private readonly runsOnUnits = runContainerLimit(this.env) > 0;
-  private newPlace(run: string): string | undefined {
-    return this.runsOnUnits ? containerIdOf(run) : undefined;
-  }
   /** そのスレッドを持つ台。run の記録を先に見て、無ければ履歴の行を見る。main なら undefined */
   private async placeOfThread(threadId: string, runs: Run[]): Promise<string | undefined> {
     const run = runs.find((r) => r.threadId === threadId);
@@ -1748,8 +1694,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const now = Date.now();
     const id = newRunId(now);
     const parent = threadId ? runs.find((r) => r.threadId === threadId) : undefined;
-    const container = threadId ? await this.placeOfThread(threadId, runs) : this.newPlace(id);
-    const blocked = this.runsOnUnits && !container ? await this.refuseNewRun(true) : null;
+    const container = threadId ? await this.placeOfThread(threadId, runs) : containerIdOf(id);
+    const blocked = !container ? await this.refuseNewRun(true) : null;
     if (blocked) return blocked;
     const session = threadId ? await this.kv.get<HistoryEntry>(`sess:${threadId}`) : undefined;
     return this.enqueue(
@@ -1906,7 +1852,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.linkSession(r).catch((e) => console.error(`history: ${message(e)}`));
     // 歯止めのファイルは消さない。終わった後に人や API がそのスレッドで続きを頼んでも、run のスレッドとして扱うため
     await this.note(`run-${state}`, { run: r.id, ...(error ? { kind: error.kind } : {}), ...(r.prNumber ? { pr: r.prNumber } : {}) });
-    if (this.runsOnUnits || r.container) this.ctx.waitUntil(this.dispatchRuns());
+    this.ctx.waitUntil(this.dispatchRuns());
   }
 
   /** 台が止まるときに、その台で動いている run を残さない。main 以外の台に並んでいる続きは、台を起こし直して送るので残す */
@@ -1969,8 +1915,7 @@ class WorkspaceObject extends DurableObject<Env> {
   /** 枠が空いていれば、待っている run の台を起こす。動いている台の続きは、その台が自分の見回りで始める */
   private async startUnits() {
     const held = await this.holding();
-    // 台数を1に戻した後も、run の台にある会話の続きは1台ずつ起こす
-    const max = Math.max(1, runContainerLimit(this.env));
+    const max = runContainerLimit(this.env);
     const stopping = new Set<string>();
     for (let left = (await this.activeRuns()).length; left > 0; left--) {
       const units = await this.fleet.units();

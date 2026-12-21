@@ -51,7 +51,7 @@ AC_URL=http://localhost:5291 ART=<本体の checkout>/artifacts/verify/<日時> 
 AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task-run-local.sh <owner/repo>
 ```
 
-`ok:` と `FAIL:` の行で判定し、最後に `PASS` と終了コード0が出れば通っている。手元の台1つの設定で、1回に約5〜7分かかった（2回測った）。`limits.containers` を2にすると、run の台は1台ずつ起こし、前の台が止まる（`apiIdleMinutes` の3分）まで次が始まらないので、run 1件に約5分かかる。見回りが1分ごとなので、run は短い命令でも1件に約65秒かかる。`AC_ENV_FILE` を渡す道（claude の task）は、台本ではまだ流していない。手で同じ手順を1回流し、done で `ok` が返った
+`ok:` と `FAIL:` の行で判定し、最後に `PASS` と終了コード0が出れば通っている。全部を1台で動かしていた版（#96 より前）では、1回に約5〜7分かかった（2回測った）。いまの既定の2台では、run の台は1台ずつ起こし、前の台が止まる（`apiIdleMinutes` の3分）まで次が始まらないので、run 1件に約5分かかる。見回りが1分ごとなので、run は短い命令でも1件に約65秒かかる。`AC_ENV_FILE` を渡す道（claude の task）は、台本ではまだ流していない。手で同じ手順を1回流し、done で `ok` が返った
 
 | 確かめること | 終わったと言える状態 |
 | --- | --- |

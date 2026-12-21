@@ -1,6 +1,6 @@
 // 外部の MCP の中継が run の間に断るかを、Sandbox が付ける props から lib/mcp-gateway と台帳の Durable Object まで通して見る（#46）
 import { beforeEach, expect, test } from "bun:test";
-import { api, boxOf, endTurn, github, node, phaseOf, post, redeploy, reset, run, stored, threadOf, until } from "./cluster";
+import { api, boxOf, endTurn, github, node, phaseOf, post, redeploy, reset, run, stored, threadOf, until, upgradeFrom } from "./cluster";
 import type { Run } from "../../lib/runs";
 
 const { egressFrom, egressProps } = await import("../../lib/egress");
@@ -79,21 +79,25 @@ beforeEach(async () => {
   expect((await ledger.setMcp({ name: SERVER, url: "https://mcp.example.com/mcp/", token: "upstream-token", tools: [{ name: "search", readOnly: true }] })).ok).toBe(true);
 });
 
-test("台数が1なら、run は main で動き、その間は main からの要求も id の読めない要求も、run に許したサーバだけを通す（今までと同じ）", async () => {
-  await reset();
-  expect((await ledger.setMcp({ name: SERVER, url: "https://mcp.example.com/mcp/", token: "upstream-token", tools: [{ name: "search", readOnly: true }] })).ok).toBe(true);
-  expect(await asks(["main", undefined])).toEqual(["ok", "ok"]);
-  const r = await post();
-  await running(r.id);
-  expect(run(r.id).container).toBeUndefined();
+const registered = async () => expect((await ledger.setMcp({ name: SERVER, url: "https://mcp.example.com/mcp/", token: "upstream-token", tools: [{ name: "search", readOnly: true }] })).ok).toBe(true);
+const oldRun = (state: string) => stored<string[]>("runIds")!.map(run).find((r) => r.state === state)!;
+
+test("上げる前から main で動いている run の間は、main からの要求も id の読めない要求も、run に許したサーバだけを通す（#96）", async () => {
+  await upgradeFrom("running", { MAX_PARALLEL_RUNS: "1" });
+  await registered();
+  const r = oldRun("running");
+  expect(r.container).toBeUndefined();
   expect(await asks(["main", undefined])).toEqual(["refused", "refused"]);
   for (const m of ["initialize", "tools/list"]) expect(await ask("main", m)).toBe("refused");
   expect((await ledger.updateMcp(SERVER, { runs: true })).ok).toBe(true);
   expect(await asks(["main", undefined])).toEqual(["ok", "ok"]);
   expect((await ledger.updateMcp(SERVER, { runs: false })).ok).toBe(true);
+  const waiting = oldRun("queued");
   await finish(r);
+  await running(waiting.id);
+  await finish(run(waiting.id));
   expect(await asks(["main", undefined])).toEqual(["ok", "ok"]);
-  expect(upstreamCalls).toHaveLength(6);
+  expect(upstreamCalls).toHaveLength(4);
 });
 
 test("run の台からの要求だけを絞る。人が開いた台と、run の無い main は、run の間も絞らない。id の読めない要求は絞る", async () => {
@@ -124,13 +128,11 @@ test("run の台からの要求だけを絞る。人が開いた台と、run の
   expect(during.find((c) => c.container === opened)).toMatchObject({ outcome: "ok", runs: [r.id] });
 });
 
-test("台数が2以上でも、main の会話への続きは main で動き、その間は main を絞る。人が開いた台は絞らない", async () => {
-  await reset();
-  expect((await ledger.setMcp({ name: SERVER, url: "https://mcp.example.com/mcp/", token: "upstream-token", tools: [{ name: "search", readOnly: true }] })).ok).toBe(true);
-  const first = await post();
-  await running(first.id);
-  const pr = await finish(first);
-  redeploy({ MAX_CONTAINERS: "3" });
+test("main の会話への続きは main で動き、その間は main を絞る。人が開いた台は絞らない", async () => {
+  await upgradeFrom("stopped", { MAX_CONTAINERS: "3" });
+  await registered();
+  const pr = 34;
+  github.pulls.push({ number: pr, branch: oldRun("done").branch });
   const { unit: opened } = await openedUnit();
   const next = await followUp(pr);
   expect(next.container).toBeUndefined();

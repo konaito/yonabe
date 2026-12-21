@@ -133,15 +133,15 @@ test("run の時間の上限を下げると、それを超えて動いている 
   expect(nextStep(running, view, now, readLimits(FILE))).toMatchObject({ do: "wait" });
   expect(nextStep(running, view, now, readLimits(FILE, { runMinutes: 15 }))).toMatchObject({ do: "fail", error: { kind: "timeout" } });
 });
-test("同時に動かすコンテナの数は既定で1。設定ファイルの値だけを使い、画面から変える上限には入れない", () => {
-  expect(containerLimit({})).toBe(1);
-  expect(containerLimit({ MAX_CONTAINERS: "2" })).toBe(2);
-  for (const v of ["0", "-1", "x", "0.5"]) expect(containerLimit({ MAX_CONTAINERS: v })).toBe(1);
+test("同時に動かすコンテナの数は、既定も最小も2。1のまま動いている導入も2になる。画面から変える上限には入れない（#96）", () => {
+  expect(containerLimit({})).toBe(2);
+  expect(containerLimit({ MAX_CONTAINERS: "3" })).toBe(3);
+  for (const v of ["1", "1.5", "0", "-1", "x", "0.5"]) expect(containerLimit({ MAX_CONTAINERS: v })).toBe(2);
   expect(LIMIT_KEYS as string[]).not.toContain("containers");
   expect(readLimits({ MAX_CONTAINERS: "3" })).toEqual(readLimits({}));
 });
-test("run の台に使えるのは、同時の台数より1つ少ない数まで。1台なら0で、run は main で動く（#50）", () => {
-  expect([undefined, "1", "2", "5"].map((v) => runContainerLimit({ MAX_CONTAINERS: v }))).toEqual([0, 0, 1, 4]);
+test("run の台に使えるのは、同時の台数より1つ少ない数まで。どの設定でも1台は使える（#50、#96）", () => {
+  expect([undefined, "1", "2", "5"].map((v) => runContainerLimit({ MAX_CONTAINERS: v }))).toEqual([1, 1, 1, 4]);
 });
 test("台を絞って次の run を選んでも、同時の本数は全部の台を合わせて数え、同じスレッドの順番は守る（#50）", () => {
   const r = (id: string, state: Run["state"], container?: string, threadId?: string) => ({ id, state, container, threadId }) as Run;
