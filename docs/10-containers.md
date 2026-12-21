@@ -542,4 +542,4 @@ R2の保存は1GB・月で0.015ドル（2027年から0.0185ドル）、毎月10G
 - `test/unit-page.test.ts`（#58）: 止まった台の画面のスクリプトを偽のDOMで動かす。読み込み直しが1回で止まること、20分で待つのをやめること、`/yonabe`から入口を開くときに控えとCookieを消すこと
 - `test/isolated/run-units-flow.ts`で、`main`の設定の写しも見る（#51）。`main`が止まったままの台が写しを広げる、runでない台も広げる、台の書き換えが`main`にも写しにも戻らない、変わらない保存では作り直さない、古い写しを消しても`main`の退避は消えない、写しが無いときと壊れたときも台が起きる、古いイメージの`main`でも保存が終わる
 - `scripts/state-roundtrip.sh`: 写すものと写さないもの、`settings.json`で落とす欄、写した台の`claude`に出るskillとplugin（docs/03の「`main`の設定を写す」）
-- 本番では確かめていない。Cloudflareで、このアプリのコンテナの`max_instances`がいくつかも見ていない。既定が2になったので、出す前に見る
+- 本番では確かめていない。Voidが作る設定は`scheduling_policy`が`durable_object`で、この方式は`max_instances`に対応せず、動いている台はアカウントの上限に数える（[Cloudflareの文書](https://developers.cloudflare.com/containers/configuration/scheduling-policy/)、2026-12-22に確認）。アプリごとの台数の上限は掛からない

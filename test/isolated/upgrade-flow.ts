@@ -93,8 +93,13 @@ test("前の版で始め終えたつなぎは main に残る。元の会話か�
   expect(await ledger.linkOf(SRC)).toMatchObject({ role: "source", link: { state: "ready", target: l.target! } });
   expect((await ledger.linkOf(l.target!.threadId)).previous?.[0]).toEqual({ role: "user", text: "ShopApp の続きをやろう" });
   expect(units()).toEqual([]);
+  const target = boxOf("main").home.threads[l.target!.threadId]!;
+  target.status = "running";
   expect(await ledger.revertLink(l.id)).toEqual({ ok: true, path: l.source.path });
   expect(link().state).toBe("reverted");
+  await until("target retired", () => link().archive !== undefined && link().archive !== null);
+  expect(target.killed).toBe(1);
+  expect(units()).toEqual([]);
   expect(phaseOf("main")).toBe("running");
 });
 
