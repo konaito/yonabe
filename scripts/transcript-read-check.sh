@@ -112,9 +112,9 @@ js "document.querySelector('[data-testid=composer-editor]').focus();document.exe
 until_js "$(said 'Carried on after the start.')" 240; shot 5-continued
 is "起こした回数" "$(jq -rs '[.[]|select(.api=="start")]|length' "$LOG")" 1
 ab open "$O$(path_of ask)" >/dev/null; until_js "document.body.innerText.includes('Which color?')" 120
-pick() { js "[...document.querySelectorAll('button,[role=radio],[role=button],label')].filter(b=>/^$1(\\s|$)/.test(b.innerText.trim())).at(-1).click();1" >/dev/null; sleep 1; }
-pick Red; shot 6-question-after-start; js "document.body.innerText.includes('Which size?')" | grep -q true || pick Next
-until_js "document.body.innerText.includes('Which size?')"; pick Small; pick '(Submit|Send|Next)[^\\n]*'
+pick() { js "[...document.querySelectorAll('button,[role=radio],[role=button],label')].filter(b=>/^$1(\\s|$)/.test(b.innerText.trim())).at(-1)?.click();1" >/dev/null || true; sleep 1; }
+pick Red; shot 6-question-after-start
+until_js "document.body.innerText.includes('Which size?')"; pick Small; pick Submit
 until_js "document.body.innerText.includes('Got the answer.')" 120; shot 7-answered
 is "止まる前の質問に、起こした後で答えられる" "$(js "document.body.innerText.includes('Got the answer.')")" true
 ab open "$O$(path_of approve)" >/dev/null; until_js "document.body.innerText.includes('Cancelled because')" 120; shot 8-approval-after-start
