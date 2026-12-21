@@ -79,6 +79,7 @@ async function tick() {
   return { puts: puts - before, moved: Array.isArray(t.moved) ? t.moved.length : -1, active: t.active };
 }
 const items = (t: Transcript | null) => Object.values(t?.items ?? {}) as { type: string; output?: unknown; diffStr?: string }[];
+/** コマンドの文に目印は無いので、見つかれば出力か diff である */
 const has = (t: Transcript | null, type: string, text: string) => items(t).some((i) => i.type === type && JSON.stringify(i).includes(text));
 
 try {
@@ -97,9 +98,14 @@ sleep 1; /opt/agent-cloud/start-t3.sh`;
   bearer = await w.issueBearer();
   await must(asNode(["t3", "project", "add", "/home/node/work/demo"]));
 
+  // 偽の Responses API は code mode の exec を返す。使えるモデルは Codex の版で変わるので、t3 が最初に出すものを選ぶ
+  const none = await docker(asNode(["sh", "-c", "cd ~/work/demo && t3 thread start . x --provider codex --model none 2>&1; true"]));
+  const model = new TextDecoder().decode(none.stdout).match(/Advertised models: ([^,\s]+)/)?.[1];
+  if (!model) throw new Error("t3 が Codex のモデルを1つも出さない");
+
   const start = async (title: string, provider: string, model: string): Promise<string> =>
     JSON.parse((await must(asNode(["sh", "-c", `cd ~/work/demo && exec t3 thread start . "SCN:main run" --title ${title} --provider ${provider} --model ${model} --json`]))).split("\n").pop()!).threadId;
-  const [claude, codex] = await Promise.all([start("claude-copy", "claudeAgent", "claude-haiku-5-5"), start("codex-copy", "codex", "gpt-5.5")]);
+  const [claude, codex] = await Promise.all([start("claude-copy", "claudeAgent", "claude-haiku-5-5"), start("codex-copy", "codex", model)]);
 
   let whileRunning = 0;
   let lateBefore: boolean | null = null;
@@ -107,15 +113,15 @@ sleep 1; /opt/agent-cloud/start-t3.sh`;
   for (let quiet = 0; quiet < 2 && Date.now() < until; ) {
     const r = await tick();
     if (r.active > 0) whileRunning += r.puts;
-    else if (lateBefore === null) lateBefore = has(await readTranscript(env, codex, bindings), "command_execution", "codex-late-output\\n");
-    const done = has(await readTranscript(env, codex, bindings), "command_execution", "codex-late-output\\n");
+    else if (lateBefore === null) lateBefore = has(await readTranscript(env, codex, bindings), "command_execution", "codex-late-output");
+    const done = has(await readTranscript(env, codex, bindings), "command_execution", "codex-late-output");
     quiet = done && r.active === 0 && r.puts === 0 ? quiet + 1 : 0;
     await Bun.sleep(3_000);
   }
   check("ターンの途中でも写す", whileRunning > 0);
   const idle = [await tick(), await tick()];
   check("動いていなければ書かない", idle.every((r) => r.puts === 0), JSON.stringify(idle));
-  const raw = await must(asNode(["sh", "-c", "grep -l FAKEclaudeoutput ~/.t3/userdata/statev2.sqlite* | wc -l"]));
+  const raw = await must(asNode(["sh", "-c", "grep -l ghp_FAKE0000 ~/.t3/userdata/statev2.sqlite* | wc -l"]));
   check("偽のトークンが t3 の DB にある（伏せる処理の対照）", Number(raw) > 0, raw);
 
   await must(["rm", "-f", C]);
@@ -123,10 +129,10 @@ sleep 1; /opt/agent-cloud/start-t3.sh`;
   const view = (t: Transcript | null) => JSON.stringify(t?.view ?? null);
   check("コンテナを消した後に、Claude Code の会話を読める", view(a).includes("Claude final answer") && a?.title === "claude-copy" && /^\d+\.\d+/.test(a.t3), `title=${a?.title} t3=${a?.t3}`);
   check("Claude Code のコマンドの出力と、diff の本文が入る", has(a, "command_execution", "claude-output") && has(a, "file_change", "claude-line-one"), items(a).map((i) => i.type).join());
-  check("偽のトークンは写しに無い", !JSON.stringify(a).includes("FAKEclaudeoutput") && JSON.stringify(a).includes("ghp_…"));
+  check("偽のトークンは写しに無い", !JSON.stringify(a).includes("ghp_FAKE") && JSON.stringify(a).includes("ghp_…"));
   check("コンテナを消した後に、Codex の会話を読める", view(b).includes("Codex final answer") && b?.title === "codex-copy", `title=${b?.title}`);
   check("Codex のコマンドの出力と、diff の本文が入る", has(b, "command_execution", "codex-output") && has(b, "file_change", "codex-line-one"), items(b).map((i) => i.type).join());
-  check("ターンの後に終わったコマンドの出力が、後から写る", lateBefore === false && has(b, "command_execution", "codex-late-output\\n"), `ターンの直後=${lateBefore}`);
+  check("ターンの後に終わったコマンドの出力が、後から写る", lateBefore === false && has(b, "command_execution", "codex-late-output"), `ターンの直後=${lateBefore}`);
   const subs = Object.keys(state?.done ?? {}).length;
   console.log(JSON.stringify({ conversations: objects.size, atThrough: subs, puts, readMs: times.map((x) => Math.round(x)).sort((x, y) => x - y) }));
   for (const [name, t] of [["claude", a], ["codex", b]] as const)

@@ -1,5 +1,5 @@
 // 偽の Messages API（9901）と Responses API（9988）。scripts/transcript-check.ts がコンテナの中で動かす。Anthropic と OpenAI には出ない。
-// ここに出てくるトークンは偽物で、写しで伏せられることを見るためにある
+// トークンは偽物で、写しで伏せられることを見るためにある。目印は printf で組み、コマンドの文には出さない。出力が写ったことを文と見分けるため
 import { createServer } from "node:http";
 
 const DIR = "/home/node/work/demo";
@@ -16,7 +16,7 @@ const sse = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...d
 const tool = (name, input) => ({ type: "tool_use", id: id("toolu"), name, input });
 const say = (text) => ({ type: "text", text });
 const CLAUDE = [
-  () => [say("Starting."), tool("Bash", { command: `echo claude-output gh''p_FAKEclaudeoutput0000 && seq 1 20000`, description: "print" })],
+  () => [say("Starting."), tool("Bash", { command: `printf 'claude-%s gh%s_%s\\n' output p FAKE0000 && seq 1 2000`, description: "print" })],
   () => [tool("Write", { file_path: `${DIR}/claude.md`, content: "claude-line-one\n" })],
   () => [tool("Agent", { description: "sub check", prompt: "SUB: reply", subagent_type: "general-purpose" })],
   () => [say(`Claude final answer. ${LONG}`)],
@@ -47,10 +47,10 @@ createServer(async (req, res) => {
 const code = (js) => `await (async () => { ${js} })();`;
 const PATCH = "*** Begin Patch\n*** Add File: codex.md\n+codex-line-one\n*** End Patch\n";
 const CODEX = [
-  code(`text(JSON.stringify(await tools.exec_command({ cmd: "echo codex-output && seq 1 400" })).slice(0, 4000));`),
+  code(`text(JSON.stringify(await tools.exec_command({ cmd: "printf codex-%s output && seq 1 400" })).slice(0, 4000));`),
   code(`text(JSON.stringify(await tools.apply_patch(${JSON.stringify(PATCH)})).slice(0, 2000));`),
   // ターンが終わった後に終わるコマンド。写した後に項目が変わる
-  code(`text(JSON.stringify(await tools.exec_command({ cmd: "sleep 25; echo codex-late-output", yield_time_ms: 1000 })).slice(0, 2000));`),
+  code(`text(JSON.stringify(await tools.exec_command({ cmd: "sleep 25; printf codex-late-%s output", yield_time_ms: 1000 })).slice(0, 2000));`),
 ];
 createServer(async (req, res) => {
   if (req.method !== "POST" || !req.url.includes("/responses")) return res.writeHead(200, { "content-type": "application/json" }).end('{"object":"list","data":[],"models":[]}');
