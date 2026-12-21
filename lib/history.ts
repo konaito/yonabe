@@ -1,4 +1,4 @@
-// 履歴の決まり。1件は t3 のスレッド（Claude Code のセッション）で、会話の中身は t3 が持つ。
+// 履歴の決まり。1件は t3 のスレッド（Claude Code のセッション）で、会話の中身は t3 が持ち、R2 に写しがある（lib/transcript.ts）。
 // Durable Object に置くのは一覧の控えだけで、コンテナが止まっていても一覧と検索が開く。test/history.test.ts で確かめる
 import type { Feedback, PullInfo, PullState } from "./github";
 import { msg, type Msg, type Text } from "./messages";

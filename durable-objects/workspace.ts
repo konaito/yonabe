@@ -2410,7 +2410,7 @@ class WorkspaceObject extends DurableObject<Env> {
 
   // ---- 履歴
   //
-  // 1件は t3 のスレッド。会話の中身は t3 が持ち、ここには一覧の控えだけを sess:<threadId> の1件1キーで置く。
+  // 1件は t3 のスレッド。会話の中身は t3 が持ち（写しは R2）、ここには一覧の控えだけを sess:<threadId> の1件1キーで置く。
   // 動いている間は1分ごとの見回りで t3 から写し、止まっている間は PR の状態だけを GitHub で確かめ直す
 
   private async sessionList(): Promise<HistoryEntry[]> {
