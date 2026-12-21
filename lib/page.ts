@@ -323,6 +323,12 @@ const openT3 = (path) => {
   document.cookie = "yonabe-env=; Path=/; Max-Age=0; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
   location.href = path;
 };
+// The draft has no environmentId in its path yet, so pin this tab and the cookie to the repository's own container
+const openIn = (env, path) => {
+  try { sessionStorage.setItem("yonabe-env", env); sessionStorage.removeItem("yonabe-env-reloaded"); } catch {}
+  document.cookie = "yonabe-env=" + env + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  location.href = path;
+};
 let envRev = null;
 let goWhenReady = false;
 let goPath = null;
@@ -365,9 +371,9 @@ async function refresh() {
   const busy = Boolean(job) && (job.state === "queued" || job.state === "opening");
   $("repo-open").disabled = busy;
   $("repo-section").dataset.repo = job ? job.state : "none";
-  $("repo-state").textContent = busy ? t(s.phase === "starting" ? "repo_starting" : "repo_opening", { repo: job.name }) : job && job.state === "ready" ? t("repo_ready", { repo: job.name }) : t("repo_note");
+  $("repo-state").textContent = busy ? t(job.state === "queued" ? "repo_starting" : "repo_opening", { repo: job.name }) : job && job.state === "ready" ? t("repo_ready", { repo: job.name }) : t("repo_note");
   fail("repo-error", job && job.state === "failed" ? t("repo_failed", { repo: job.name, reason: job.error }) : repoError);
-  if (opening && !busy) { opening = false; if (job && job.state === "ready") { openT3("/#repo=" + job.name); return; } }
+  if (opening && !busy) { opening = false; if (job && job.state === "ready" && job.environment) { openIn(job.environment, "/#repo=" + job.name); return; } }
   $("usage").textContent = t("usage", { used: (s.usage.usedMs / 3600000).toFixed(1), limit: s.usage.limitMs / 3600000 });
   $("backup").textContent = s.backup ? t("backup_last", { time: time(s.backup.at), size: (s.backup.size / 1048576).toFixed(1) }) : t("backup_none");
   if (s.restoreFallback) $("backup").textContent += t("join") + t("backup_fallback", { time: time(s.restoreFallback.at), skipped: s.restoreFallback.skipped, from: time(s.restoreFallback.from) });

@@ -1,6 +1,6 @@
 # 1つのチャットから対象のrepoを決めて始める
 
-t3のNo projectの会話に「ShopAppの続きやろう」のように書くと、Claudeが対象のrepoを決め、Yonabeがそのrepoのworktreeで別の会話を始める。画面では1本の会話に見せ、「戻る」で元の会話に戻れる。この文書の「元の会話」は白紙のNo projectの会話、「対象の会話」は選んだrepoで起こした会話を指す。2つの対応を、Durable Object（DO）が「つなぎ」として控える。
+t3のNo projectの会話に「ShopAppの続きやろう」のように書くと、Claudeが対象のrepoを決め、Yonabeがそのrepoのworktreeで別の会話を始める。画面では1本の会話に見せ、「戻る」で元の会話に戻れる。画面の「リポジトリを開く」から始める会話は、下の「画面から開く」に書く。この文書の「元の会話」は白紙のNo projectの会話、「対象の会話」は選んだrepoで起こした会話を指す。2つの対応を、Durable Object（DO）が「つなぎ」として控える。
 
 APIのrun（`/api/runs`）とMCP（`/api/mcp`）の動きは変えていない。プロジェクトを選んで始めた会話にも影響しない。
 
@@ -130,6 +130,27 @@ Claudeの返事にセッションや引き継ぎの話が出ると、1本の会�
 
 `main`のt3で有効にしたCodexとAntigravityは、台にも有効として写す（docs/10の「`main`の設定を写す」）。ログインは写さない。
 
+## 画面から開く（#97）
+
+`/yonabe`の「リポジトリを開く」は、専用の台を起こし、その台でrepoをcloneして、新しい会話の下書きへ移る。`main`は起こさず、`main`ではcloneしない。元の会話が無いので、つなぎは作らない。進み具合は、台帳の`repoJob`に1件だけ持つ（`lib/repo-job.ts`）。
+
+1. 台帳がGitHubでrepoを確かめ、台のid（`chat-…`）を決め、台とrepoの対応を書いてから、`openUnit`で台を起こす
+2. 台帳は、台に仕事があると知らせる（`unitLinkReady`）。台は起動し終えると、つなぎと同じ口（`unitLinkWork`）で仕事を聞く
+3. 台が自分のalarmでcloneし、T3 Codeのプロジェクトに足し、結果を台帳に返す（`unitRepoDone`）。台のenvironmentIdが台帳にあれば、`repoJob`を`ready`にする
+4. 画面は、タブの控えとCookieをその台のenvironmentIdにして、`/#repo=owner/name`へ移る。下書きの道にはenvironmentIdが無いためである。会話は、最初の文を送ったときにできる
+
+- 受け付けは1つずつ順に行う。開いている途中に同じrepoをもう一度押しても、台は増えない。別のrepoは`repo_busy`で断る
+- 開いた台でまだ会話を始めていなければ、同じrepoをもう一度押すとその台に戻る。会話を始めた後に押すと、別の台で開く
+- 台数か月の時間の上限に当たれば始めない。理由と空け方を画面に出す（`repo_container_limit`、`repo_month_limit`）。`repoJob`と、台とrepoの対応は残さない
+- 台に渡した知らせは、台帳が結果を受けてから消す。`main`が止まっていて、知らせ直す見回りが無いことがあるためである。やり直すのは台の次の見回りで、試みは2回までである（`repo_open_interrupted`）
+- 台の起動が失敗したか、台が止まれば`failed`にする（`repo_open_stopped`）。cloneの失敗は理由を出し、台も止める
+- 1文も送らずに離れた台は、放っておけば`IDLE_MINUTES`で止まる。会話が無いので履歴には出ず、保存した退避だけが残る
+
+#97より前の版は、`main`でcloneしていた。上げた後は次のように扱う。
+
+- 開いている途中だったrepo（`container`の無い`repoJob`）は、`main`の次の見回りで専用の台へ移して開く。移せなければ、理由を出して`failed`にする。前の版の画面を開いたままのタブは、`main`の下書きへ移る。`/yonabe`を読み込み直してもう一度押すと、台へ移る
+- `main`に前からあるrepoの会話は、`main`で開けて続けられる
+
 ## 台では始めない（#71）
 
 `main`以外の台のt3でNo projectの会話を作っても、repoを選んで始めることはできない。頼みを拾うのは`main`（入口）だけである。
@@ -217,7 +238,7 @@ t3 0.1.16のDOMの形に頼っている。版を上げるときは`scripts/chat-
 - 行の`data-timeline-row-id`、`data-message-role`、吹き出しの`data-user-message-bubble`、スクロールの枠の`.messages-timeline-scroll`、入力欄の`data-testid="composer-editor"`
 - No projectの会話は、パンくずのアイコン（`.lucide-message-square-dashed`）で見分ける
 - 読み込み直した後、t3は入力欄にフォーカスを置く。入力欄の下書きは、localStorageの`t3code:composer-drafts:v1`に、`<environmentId>:<会話のid>`ごとに置く。入力欄を空にすると、その会話の行が消える
-- `/yonabe`の「開く」の行き先は`/#no-project`、「repo を開く」の行き先は`/#repo=owner/name`である。t3は「/」で最後に使ったプロジェクトの下書きを開くので、スクリプトがその下書きのプロジェクトを1回だけ選び直す。書きかけの文があるときは選び直さない
+- `/yonabe`の「開く」の行き先は`/#no-project`、「リポジトリを開く」の行き先は、開いた台の`/#repo=owner/name`である。t3は「/」で最後に使ったプロジェクトの下書きを開くので、スクリプトがその下書きのプロジェクトを1回だけ選び直す。書きかけの文があるときは選び直さない
 
 ## 戻す処理
 

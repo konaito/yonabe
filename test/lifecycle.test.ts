@@ -81,7 +81,7 @@ const ledger = new Proxy({} as LifecycleArgs[3], {
     if (name === "limits") return readLimits({});
     if (name === "activeLinks") return links;
     if (name === "runTick") return holding;
-    if (name === "linkTick" || name === "runRepoJob" || name === "canStartRun") return false;
+    if (name === "linkTick" || name === "canStartRun") return false;
   },
 });
 
