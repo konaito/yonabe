@@ -122,7 +122,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 - 上げたときに`main`で動いているか並んでいたrunは、`main`で終わる
 - 新しい会話のrunは、専用の台で始まる
 
-画面の「リポジトリを開く」は、まだ`main`にrepoをcloneする。#96では変えていない。
+画面の「リポジトリを開く」は、まだ`main`にrepoをcloneする。続きは#97で扱う。
 
 ### runの置き場
 
