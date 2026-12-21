@@ -46,6 +46,7 @@ let latest: unknown;
 let holding: boolean;
 let links: unknown[];
 let runsFailed: unknown[];
+let moved: { thread: string; at: string }[] | undefined;
 let during: Record<string, () => Promise<unknown>>;
 const hook = async (name: string) => {
   const f = during[name];
@@ -62,7 +63,10 @@ const container = {
   waitForT3: async () => (calls.push("waitForT3"), await hook("waitForT3")),
   issueBearer: async () => (calls.push("issueBearer"), "bearer-1"),
   bearerWorks: async () => (calls.push("bearerWorks"), true),
-  turns: async () => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0, latestTurnAt: latest }),
+  turns: async (_env?: boolean, since?: string) => (calls.push("turns"), await hook("turns"), { active, waiting: 0, completed: 0, failed: 0, latestTurnAt: latest, ...(since === undefined ? {} : { moved }) }),
+  environmentId: async () => "env-1",
+  t3Version: async () => "0.1.16",
+  threadCopy: async (_bearer: string, thread: string) => (calls.push(`threadCopy ${thread}`), await hook("threadCopy"), { view: {}, title: thread, items: {}, dropped: [] }),
   stopT3: async () => void calls.push("stopT3"),
   save: async () => (calls.push("save"), await hook("save"), { path: "/tmp/agent-cloud/save.bin", size: saved.length, ms: 1, live: false }),
   readSaved: async () => (calls.push("readSaved"), new Blob([saved]).stream()),
@@ -98,6 +102,7 @@ beforeEach(() => {
   holding = false;
   links = [];
   runsFailed = [];
+  moved = undefined;
   during = {};
   now = Date.UTC(2026, 11, 1);
   Date.now = () => now;
@@ -590,6 +595,103 @@ test("run だけの台は、今までどおり記録の時刻では保存しな�
     latest = now + 30_000;
     for (let i = 0; i < 3; i++) await alarm();
     expect([saves(), (await life.session())?.phase]).toEqual([0, "running"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+// ---- 会話の中身の写し（#94）
+
+const written: string[] = [];
+/** environmentId を控える台。conflict なら、別の台が同じ id を名乗っている */
+function withUnit(conflict = false) {
+  const bindings = { ...env, STORAGE: { put: async (k: string) => void written.push(k) } as unknown as R2Bucket };
+  return new Lifecycle({ storage: kv.storage, waitUntil: () => {} } as unknown as DurableObjectState, bindings, container, ledger, {
+    id: "main", read: async (k) => kv.storage.get(k) as never, used: async () => 0, beat: async () => null, ready: async () => (conflict ? "env-conflict" : null), closed: async () => {}, strayCheck: true,
+  });
+}
+const reads = () => calls.filter((c) => c.startsWith("threadCopy"));
+const at = (t: number) => new Date(t).toISOString();
+
+test("見回りで動いた会話だけを写し、動かなければ書かない。見回りの turns は1回のまま（#94）", async () => {
+  try {
+    life = withUnit();
+    written.length = 0;
+    await life.start();
+    await alarm();
+    moved = [{ thread: "a", at: at(now) }];
+    calls = [];
+    await alarm();
+    expect([reads(), written.length, calls.filter((c) => c === "turns").length]).toEqual([["threadCopy a"], 1, 1]);
+    for (let i = 0; i < 3; i++) await alarm();
+    expect([reads().length, written.length]).toEqual([1, 1]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("止める直前に動いた会話も、t3 を止める前に写す（#94）", async () => {
+  try {
+    life = withUnit();
+    await life.start();
+    await alarm();
+    now += 5_000;
+    moved = [{ thread: "late", at: at(now) }];
+    calls = [];
+    await life.stop();
+    await alarm();
+    expect(calls.filter((c) => /^(threadCopy|stopT3|save$|destroy)/.test(c))).toEqual(["threadCopy late", "stopT3", "save", "destroy"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("写しに失敗しても、見回り、保存、停止を止めない（#94）", async () => {
+  try {
+    life = withUnit();
+    await life.start();
+    await alarm();
+    moved = [{ thread: "a", at: at(now) }];
+    const fail = async () => {
+      throw new Error("t3 returned 500");
+    };
+    during.threadCopy = fail;
+    await alarm();
+    expect([(await life.session())?.phase, (await life.session())?.tries]).toEqual(["running", 0]);
+    during.threadCopy = fail;
+    await life.stop();
+    during.turns = fail;
+    calls = [];
+    await alarm();
+    expect([(await life.session())?.phase, saves(), kv.m.has("lastError")]).toEqual(["stopped", 1, false]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("environmentId が別の台と重なって止まる台は、写さない（#94）", async () => {
+  try {
+    life = withUnit(true);
+    written.length = 0;
+    moved = [{ thread: "a", at: at(now) }];
+    await life.start();
+    await alarm();
+    await alarm();
+    expect([(await life.session())?.reason, reads(), written]).toEqual(["env-conflict", [], []]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("起動の途中に人が止めても、environmentId が重なる台は写さない（#94）", async () => {
+  try {
+    life = withUnit(true);
+    moved = [{ thread: "a", at: at(now) }];
+    await life.start();
+    during.waitForT3 = async () => void (await life.stop());
+    await alarm();
+    await alarm();
+    expect([(await life.session())?.reason, reads()]).toEqual(["user", []]);
   } finally {
     Date.now = realNow;
   }

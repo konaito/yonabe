@@ -20,6 +20,7 @@ import { open, seal } from "./crypto";
 import { monthOf, stopReason, turnSeenAt, usedMs, type Limits, type StopReason, type Usage } from "./limits";
 import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
 import type { T3Providers } from "./t3-settings";
+import { copyMoved, type CopyState } from "./transcript";
 import { AppError, msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
 
@@ -121,6 +122,8 @@ const TICK_MS = 60_000;
 const MAIN: typeof MAIN_CONTAINER = "main";
 const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
 const SAVE_TRIES = 3;
+/** 会話の中身を写す件数と時間の上限。止める直前は、次の見回りが無いので多く写す */
+const COPY = { tick: { max: 5, ms: 20_000 }, stop: { max: 20, ms: 45_000 } };
 export const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 
 export class Lifecycle {
@@ -324,7 +327,8 @@ export class Lifecycle {
     const environment = await this.container.environmentId().catch(() => null);
     if (!environment && !booting) return null;
     const conflict = await this.unit.ready(s, environment);
-    if (environment) await this.patch({ environment });
+    // 重なった台の id は控えない。控えると、止める直前に本物の台の会話の写しを上書きする
+    if (environment && !conflict) await this.patch({ environment });
     else if (s.environment) await this.patch({ environment: undefined });
     return conflict;
   }
@@ -370,8 +374,10 @@ export class Lifecycle {
     let turnActive = false;
     let latest: unknown;
     let codexAuthAt: number | null | undefined;
+    let moved: unknown;
     try {
-      const t = await this.container.turns(true);
+      const t = await this.container.turns(true, await this.copySince());
+      moved = t.moved;
       turnActive = t.active > 0;
       if (s.apiOnly !== true) latest = t.latestTurnAt;
       codexAuthAt = t.codexAuthAt;
@@ -397,6 +403,7 @@ export class Lifecycle {
       }
       savedAt = now;
     }
+    await this.copyTranscripts(moved, COPY.tick);
     // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う。
     // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
     const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
@@ -404,6 +411,43 @@ export class Lifecycle {
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: await this.used(now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();
+  }
+
+  /** 会話の中身の写し（#94）で、次に見る時刻。environmentId を控えていない台は写さないので undefined */
+  private async copySince(): Promise<string | undefined> {
+    if (!(await this.session())?.environment) return undefined;
+    return (await this.kv.get<CopyState>("transcripts"))?.through ?? "";
+  }
+  /** 動いた会話の中身を R2 に写す（docs/05 の「会話の中身の写し」）。見回りと停止を止めないよう、投げない */
+  private async copyTranscripts(moved: unknown, limit: { max: number; ms: number }) {
+    try {
+      const env = (await this.session())?.environment;
+      const b = await this.kv.get<Bearer>("bearer");
+      if (!env || !b || moved === undefined) return;
+      const before = await this.kv.get<CopyState>("transcripts");
+      const bearer = await open(b.box, this.env.AGENT_CLOUD_SECRET, "t3-bearer");
+      const after = await copyMoved({
+        env,
+        moved,
+        state: before,
+        max: limit.max,
+        until: Date.now() + limit.ms,
+        now: () => Date.now(),
+        version: () => this.container.t3Version(),
+        read: (thread) => this.container.threadCopy(bearer, thread),
+        bindings: this.env,
+        failed: (thread, e) => this.note("transcript-failed", { thread, error: message(e) }),
+      });
+      if (after && after !== before) await this.kv.put("transcripts", after);
+    } catch (e) {
+      console.error(`transcripts: ${message(e)}`);
+    }
+  }
+  private async copyBeforeStop() {
+    const since = await this.copySince();
+    if (since === undefined) return;
+    const t = await this.container.turns(false, since).catch((e) => console.error(`transcripts: ${message(e)}`));
+    if (t) await this.copyTranscripts(t.moved, COPY.stop);
   }
 
   /** 保存は終わっているので、写せなくても投げない */
@@ -459,7 +503,10 @@ export class Lifecycle {
       if (s.tries < SAVE_TRIES) {
         try {
           // 止める前に、最後の状態を一覧の控えに写す
-          if (s.tries === 0) await this.ledger.syncSessions();
+          if (s.tries === 0) {
+            await this.ledger.syncSessions();
+            await this.copyBeforeStop();
+          }
           await this.container.stopT3();
           await this.backups.saveTo(false);
           await this.copyClaudeConfig();

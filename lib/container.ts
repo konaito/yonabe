@@ -10,6 +10,7 @@ import { dropCaps, type Hide } from "./exec-caps";
 import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
 import { AppError, msg, textOf } from "./messages";
+import type { ThreadCopy } from "./transcript";
 import { askedOf, holdingTasks, type Asked } from "./runs";
 import { isT3Providers, T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_SCRIPT, T3_SETTINGS, type T3Providers } from "./t3-settings";
 
@@ -33,7 +34,7 @@ const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
  * codexAuthAt は、Codex のログインのファイルを最後に書いた時刻で、無ければ null。この3つは古いイメージには無い。
  * latestTurnAt は、t3 の記録の一番新しいターンの依頼か終わりの時刻。前の版のイメージと、ターンの無いコンテナは返さない（#72）
  */
-export type Turns = { active: number; waiting: number; completed: number; failed: number; latestTurnAt?: unknown; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown };
+export type Turns = { active: number; waiting: number; completed: number; failed: number; latestTurnAt?: unknown; codexAuthAt?: number | null; envNeed?: unknown; projectStarts?: unknown; /** since を渡したときの、動いた会話（#94）。前の版のイメージは返さない */ moved?: unknown };
 export type Saved = { path: string; size: number; ms: number; live: boolean };
 export type ClaudeConfigSaved =
   | { changed: false; fingerprint: string }
@@ -82,6 +83,8 @@ export type ThreadRead = {
 type Message = { type: string; text?: string | null; position: number; itemId?: string; textTruncated?: boolean; nextTextOffset?: number | null };
 /** t3 v0.1.16 の t3_thread_read は、1件の文を maxCharsPerItem（2万字まで）で切り、続きを itemId と textOffset で読ませる */
 const ITEM_MAX = 20_000;
+/** Worker のメモリは128MB。文字列と、JSON を解いたものを一緒に持つ */
+const SNAPSHOT_MAX = 8 * 1024 * 1024;
 /**
  * 何も書かなければ capability を全部外して流す。env を渡すときは、会話の側から読ませない値かを hide に書く（lib/exec-caps.ts）。
  * user: "root" は外さない。会話が書き換えられるファイルを読み書きしない命令だけに使う
@@ -133,7 +136,7 @@ export function containerOf(id: string) {
     run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });
   const issueBearer = async () => (await run(["t3", "auth", "session", "issue", "--token-only", "--ttl", "30d", "--label", "agent-cloud-worker"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
   /** withEnv なら、足りない変数の知らせと、repo で始める頼みを読んでコンテナから消す。拾うのは1分ごとの見回りだけにする */
-  const turns = (withEnv = false) => state<Turns>(withEnv ? ["turns", "--env"] : ["turns"], 30_000);
+  const turns = (withEnv = false, since?: string) => state<Turns>(["turns", ...(withEnv ? ["--env"] : []), ...(since === undefined ? [] : [`--moved=${since}`])], 30_000);
   const metrics = () => state<Record<string, unknown>>(["metrics"], 30_000);
   const save = (live: boolean, key: string, withClaudeConfig = true) =>
     state<Saved>(["save", ...(live ? ["--live"] : []), ...(withClaudeConfig ? [] : ["--no-claude-config"])], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
@@ -240,6 +243,45 @@ export function containerOf(id: string) {
     if (!r.ok) return null;
     const id = ((await r.json().catch(() => null)) as { environmentId?: unknown } | null)?.environmentId;
     return typeof id === "string" && id.length > 0 ? id : null;
+  }
+
+  async function t3Version(): Promise<string> {
+    const r = await (await openSandbox()).fetch(3780, new Request("http://localhost:3780/.well-known/t3/environment"));
+    const v = r.ok ? ((await r.json()) as { serverVersion?: unknown }).serverVersion : null;
+    if (typeof v !== "string") throw new Error(`t3 environment: HTTP ${r.status}`);
+    return v;
+  }
+
+  /** t3 の画面が会話を開くときの snapshot。t3 は、コマンドの出力や diff の本文をここから抜いて返す */
+  async function threadSnapshot(bearer: string, threadId: string): Promise<unknown> {
+    const headers = { authorization: `Bearer ${bearer}`, "x-t3-orchestration-protocol": "2" };
+    const r = await (await openSandbox()).fetch(3780, new Request(`http://localhost:3780/api/orchestration/threads/${encodeURIComponent(threadId)}`, { headers }));
+    if (!r.ok || !r.body) throw new Error(`t3 thread snapshot: HTTP ${r.status}`);
+    const parts: string[] = [];
+    const text = new TextDecoder();
+    let size = 0;
+    for (const reader = r.body.getReader(); ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > SNAPSHOT_MAX) {
+        await reader.cancel();
+        throw new Error(`t3 thread snapshot is over ${SNAPSHOT_MAX} bytes`);
+      }
+      parts.push(text.decode(value, { stream: true }));
+    }
+    return JSON.parse(parts.join("") + text.decode());
+  }
+  /** 会話1つの中身（lib/transcript.ts）。行を開いたときの中身は、t3 の DB から読む */
+  async function threadCopy(bearer: string, threadId: string): Promise<ThreadCopy> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, ng) => (timer = setTimeout(() => ng(new Error("t3 thread snapshot: timeout")), 20_000)));
+    try {
+      const view = await Promise.race([threadSnapshot(bearer, threadId), late]);
+      return { view, ...(await state<Omit<ThreadCopy, "view">>(["transcript", threadId], 30_000)) };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function readFile(path: string): Promise<ReadableStream<Uint8Array>> {
@@ -535,6 +577,8 @@ export function containerOf(id: string) {
     readT3Providers,
     bearerWorks,
     environmentId,
+    t3Version,
+    threadCopy,
     readSaved,
     readClaudeConfig,
     restore,
