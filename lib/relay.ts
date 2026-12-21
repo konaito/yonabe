@@ -9,6 +9,8 @@ import { errorBody, msg, render, type Lang } from "./messages";
 import { downstreamResponse, isWebSocket, upstreamRequest } from "./proxy";
 import { route, withEnvironment, withoutMark } from "./routing";
 import { CONTAINER_SANDBOX, INDEX, isNavigation, keptLocation, isServerPath, loadsAsCode, t3Asset, t3File, type Assets, type T3File } from "./t3-client";
+import type { Transcript } from "./transcript";
+import { conversationPath, isTranscriptApi, namedConversation, readOrNull, sharePath, transcriptApi, transcriptPage, withTranscriptBar, type Conversation } from "./transcript-view";
 import { missingPage, unitPage } from "./unit-page";
 
 // lib/container.ts を値で読むと void/sandbox まで読み込まれ、Workers の外の scripts/routing-relay.ts から使えない
@@ -19,10 +21,12 @@ type Sandbox = { running(): Promise<boolean>; fetch(port: number, req: Request):
 export type RelayInfo = { main: { bearer: string } | null; environments: Environments; up: string[]; starting?: boolean };
 export type RelayDeps = {
   lang: Lang;
-  ledger: { relayInfo(): Promise<RelayInfo>; suspect(): Promise<void> };
+  ledger: { relayInfo(): Promise<RelayInfo>; environmentView(env: string): Promise<{ phase: string } | null>; suspect(): Promise<void> };
   unit(id: string): { unitAccess(): Promise<{ bearer: string } | null>; unitSuspect(): Promise<void> };
   sandbox(id: string): Promise<Sandbox>;
   assets: Assets;
+  /** 会話の写し（lib/transcript.ts）。無ければ null */
+  transcript(env: string, thread: string): Promise<Transcript | null>;
 };
 
 /** main 以外の台が一度でも environmentId を控えた導入でだけ振り分ける。ほかは今までどおり全部を main へ送り、応答も変えない */
@@ -98,12 +102,41 @@ function sort(req: Request, lang: Lang): { page: T3File | null } | Response {
   return Response.json(errorBody(msg("no_route"), lang), { status: 404 });
 }
 
+const move = (location: string) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
+const isUp = (info: RelayInfo, id: string) => (id === MAIN ? info.main !== null : info.up.includes(id));
+
+/** 止まった会話を名指しした画面の移動なら、写しの画面へ移す。写しが無ければ null で、いまの答えのままにする */
+async function toTranscript(req: Request, info: RelayInfo, d: RelayDeps): Promise<Response | null> {
+  if (!isNavigation(req) || !isAppPage(req)) return null;
+  const c = namedConversation(new URL(req.url).pathname);
+  const id = c && Object.hasOwn(info.environments, c.env) ? info.environments[c.env] : null;
+  if (!c || !id || isUp(info, id) || (id === MAIN && info.starting)) return null;
+  // 振り分けない導入の relayInfo は starting を返さない
+  if (!routingOn(info.environments) && (await d.ledger.environmentView(c.env))?.phase === "starting") return null;
+  return (await readOrNull(d.transcript, c)) && move(sharePath(c.env, c.thread));
+}
+
+async function readPage(req: Request, c: Conversation, d: RelayDeps): Promise<Response> {
+  const info = await d.ledger.relayInfo();
+  const id = Object.hasOwn(info.environments, c.env) ? info.environments[c.env] : null;
+  const copy = id && !isUp(info, id) ? await readOrNull(d.transcript, c) : null;
+  if (!copy) return move(conversationPath(c));
+  const res = await t3Asset(d.assets, req, INDEX, false);
+  return res.status === 200 ? withTranscriptBar(res, c, copy, d.lang) : res;
+}
+
 export async function relay(req: Request, d: RelayDeps): Promise<Response> {
+  const url = new URL(req.url);
+  if (isTranscriptApi(url.pathname)) return transcriptApi(req, d.transcript, d.lang);
+  const reading = isNavigation(req) ? transcriptPage(url) : null;
+  if (reading) return readPage(req, reading, d);
   const sorted = sort(req, d.lang);
   if (sorted instanceof Response) return sorted;
   const { page } = sorted;
   if (page && !page.html) return t3Asset(d.assets, req, page, true);
   const info = await d.ledger.relayInfo();
+  const copy = page && (await toTranscript(req, info, d));
+  if (copy) return copy;
   const p = plan(req, info.environments);
   if (p.to === "missing") return missing(req, d.lang);
   if (p.to === "main") {

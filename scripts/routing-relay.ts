@@ -111,8 +111,10 @@ function depsFor(envs: Environments, seen: { left?: Marks }): RelayDeps {
     lang: "en",
     ledger: {
       relayInfo: async () => ({ main: { bearer: main.bearer }, environments: envs, up: Object.values(envs).filter((id) => id !== "main" && (byId.has(id) || woken.has(id))) }),
+      environmentView: async () => null,
       suspect: async () => void log({ suspect: "main" }),
     },
+    transcript: async () => null,
     unit: (id) => ({ unitAccess: async () => (byId.has(id) ? { bearer: byId.get(id)!.bearer } : null), unitSuspect: async () => void log({ suspect: id }) }),
     sandbox: async (id) => sandbox(id),
     assets,

@@ -20,6 +20,8 @@ gh pr view <番号> -R <owner/repo> --json commits               # コミット�
 | 確かめること | 命令 | 終わったと言える状態 |
 | --- | --- | --- |
 | 止まっていても一覧が開く | `cloud.sh stop` の後に `cloud.sh history` | `phase` が stopped のまま、run のスレッドが出る |
+| 止まっている会話を起こさずに読む | 会話を1つ作って `cloud.sh stop`。`/yonabe` の履歴の行の「起こさずに読む」（`#history-list li a.read`）を押す | `/guest` に移り、`#yonabe-read` の `data-phase` が stopped。会話と、開いた行の diff と出力が読める。`cloud.sh phase` は stopped のまま |
+| 読んでから続ける | 上の画面の「起こして続ける」（`#yonabe-read button`） | 同じ会話の普通の画面へ移り、送った文に返事が来る |
 | 画面から開いて続ける | 上の手順 | 同じ PR にコミットが増え、返事に最初の issue の番号が出る |
 | run に続きを頼む | `runs.sh raw POST /api/runs/<id>/messages '{"text":"…"}'`、`runs.sh wait` | 新しい run が `kind: follow-up` で done、同じ PR にコミットが増える |
 | PR の番号だけで指摘を直す | PR の行にレビューのコメントを付け、`raw POST /api/runs '{"repo":"…","pr":<番号>}'` | done、指摘のとおりの差分 |

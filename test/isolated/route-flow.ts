@@ -25,6 +25,7 @@ const deps = (lang: Lang = "en") =>
     unit: (id: string) => node(`container:${id}`),
     sandbox: (id: string) => containerOf(id).openSandbox(),
     assets,
+    transcript: async () => null,
   }) as unknown as Parameters<typeof relay>[1];
 const page = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document", ...headers } });
 const call = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "application/json", "sec-fetch-dest": "empty", ...headers } });

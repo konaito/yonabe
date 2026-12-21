@@ -179,7 +179,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 ### 振り分けを通す条件
 
-台帳の`environments`に`main`以外の台のidが無いときは、今までどおり全部を`main`へ送り、応答も変えない。スクリプト、Cookie、ETagの削除は足さない。runも、No projectの会話からのrepoの会話も、まだ始めていない導入が当たる。
+台帳の`environments`に`main`以外の台のidが無いときは、今までどおり全部を`main`へ送り、応答も変えない。例外は、`main`が止まっていて、会話を名指ししたURLで、写しがあるときだけである（下の「止まっている会話を読む」）。スクリプト、Cookie、ETagの削除は足さない。runも、No projectの会話からのrepoの会話も、まだ始めていない導入が当たる。
 
 `main`以外の台のidが1つでもあれば振り分ける。台を止めても対応は残る（下の「environmentId」）。止まった台にある会話を開くのに要るためである。台数（`limits.containers`）では決めない。
 
@@ -213,6 +213,8 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 | `main`以外の台が止まっている | 止まった台の画面（503、`lib/unit-page.ts`）。「起こす」ボタンを出す | 503 |
 | `main`以外の台が起動の途中、止めている途中 | 止まった台の画面。ボタンを出さずに待つ | 503 |
 
+止まっている台の会話を名指ししたページで、その会話の写しがあれば、上の表より先に写しの画面へ移す（下の「止まっている会話を読む」）。
+
 止まった台の画面（`client/unit.js`）は次のように動く。
 
 - 「起こす」は`POST /yonabe/api/environments/<environmentId>/start`を送る。ページを開いただけでは、台を起こさず、状態も読まない
@@ -221,6 +223,35 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 - 止まり終えたら「起こす」ボタンを出す。起動に失敗して止まったら、理由を出す
 
 台の会話から「戻る」と、`main`の会話の道へ移る（docs/08の「台で始める」）。`main`が止まっていると、`/yonabe`へ移すと会話を見失うので、`main`の会話を名指しした画面にも止まった台の画面を出す。「起こす」は`main`を起こし、起きる途中は`main`のphaseを読む。CookieとRefererだけで`main`を指すページは、今までどおり`/yonabe`へ移す。
+
+### 止まっている会話を読む（#95）
+
+止まっている台の会話のURLを開くと、コンテナを起こさずに、写し（`lib/transcript.ts`、#94）からt3の画面で読める。画面はt3の公式の`/guest`を、Assetsからそのまま返す。`/guest`が読む`/api/guest/*`には、コンテナでなくWorkerが答える（`lib/transcript-view.ts`）。sandboxと台のDurable Objectは呼ばない。
+
+| 要求 | 答え |
+| --- | --- |
+| 止まっている台の会話のページ（`/<environmentId>/…`、`/threads/<environmentId>/…`） | 写しがあれば`/guest?share=…`へ302。無いか開けなければ、今までの答え |
+| `/guest?share=…`のページ | 台が止まっていて写しがあれば、`index.html`に上の帯のスクリプト（`client/transcript.js`）を足して返す。ほかは会話のURLへ302 |
+| `GET /api/guest/session` | 204 |
+| `GET /api/guest/stream` | 会話の全体をSSEで1回返す。つなぎ直し（`Last-Event-ID`がある要求）には、写しを読まずに待つ時間だけを返す |
+| `GET /api/guest/item`、`GET /api/guest/command-output` | 開いた行の中身 |
+| `POST /api/guest/messages` | 409（`transcript_read_only`）。画面は理由を出し、書いた文を残す |
+| `/api/guest/`のほか | 404（`no_route`） |
+
+`/api/guest/*`の答えはJSONとSSEだけで、`nosniff`とCSPの`sandbox`を付ける。HTML、script、styleとしては返さない。ほかの画面と同じく、Accessを通った要求にだけ答える。
+
+上の帯には、写しの時刻、入っていないもの、「起こして続ける」を出す。「起こして続ける」は、止まった台の画面の「起こす」と同じPOSTを送り、3秒ごとに20分まで台のphaseを読む。起きたら同じ会話の普通の画面へ移る。押すまでは何も送らない。`/yonabe`の履歴の「起こさずに読む」も、同じ会話のURLを開く。
+
+返すときに、次の2つの行だけを組み替える。R2の写しは、t3の形のまま変えない。
+
+- 編集（`file_change`）の行は、道具（`dynamic_tool`）の行にし、出力にdiffを入れる。t3の`/guest`は、編集の行を開いてもファイル名しか出さず、diffを取りに来ないためである。色は付かず、まとめの行は「changed 1 file」でなく「used 1 tool」になる。diffが写しに無いか、知らない形なら、元の行のまま返す
+- 答えていない質問の行は、題に質問と選択肢を入れる。元の行は「Input requested」としか出ない
+
+途中で止まった会話では、t3の「Working for …」の時間が増え続ける。runの状態を書き換えると「You stopped」と出て事実と違うので、書き換えずに、何の途中で止まったかを帯に出す。t3 0.1.16では、質問は起こした後に答えられ、承認は取り消される。
+
+`main`だけの導入では、`main`が止まっていて、会話を名指ししたURLで、写しがあるときだけ、この画面になる。起動の途中と、`main`のenvironmentIdが台帳に無いときは、今までどおり`/yonabe`へ移す。
+
+t3の画面の作りに頼っているので、版を上げるときは`scripts/transcript-read-check.sh`を流す。公式の`/guest`が編集のdiffを出すようになったら、この台本が落ちる。そのときは`editRow`を外す。
 
 ### 人が台を起こす
 
@@ -253,6 +284,7 @@ t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`な�
 
 | 要求 | 答え |
 | --- | --- |
+| 写しを読む道（`/api/guest/`、`/guest?share=…`） | コンテナへ送らず、Workerが答える（上の「止まっている会話を読む」） |
 | t3のサーバの道（`/api/`、`/ws`、`/.well-known/`、`/mcp`、`/oauth/`） | コンテナへ中継する。答えに`content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`と`x-content-type-options: nosniff`を足す。リダイレクトの`Location`が同じoriginのサーバの道の外を指すときは外す |
 | 上の道を、同じoriginの画面がscript、worker、styleとして読む要求（`Sec-Fetch-Site: same-origin`で、`Sec-Fetch-Dest`が`script`、`worker`、`serviceworker`、`style`など） | 中継せずに403（`relay_code_refused`） |
 | 一覧（`container/t3-client.json`）にある、HTMLでないファイル | Assetsから返す。台帳もコンテナも呼ばない |
@@ -533,6 +565,15 @@ R2の保存は1GB・月で0.015ドル（2027年から0.0185ドル）、毎月10G
 
 #71では、alarm、タイマー、再試行、ループ、storageの読み書き、コンテナのexecは増えない。台の見回りが頼みのファイルを読んだときだけ、台から台帳への記録の呼び出しが1回増える。頼みが何件でも1回で、読む頼みは1回の見回りで10件までである。新しいイメージの台では、道具が頼みを置かないので起きない。
 
+#95では、次が増える。コードから数えた値で、`test/transcript-read.test.ts`で呼び出しを見た。alarmとDurable Objectのタイマーは増えない。
+
+| いつ | 増えるもの |
+| --- | --- |
+| 止まっている台の会話のURLを開く | 台帳の呼び出しが2回、R2の読みが3回（移す前、画面、会話の全体で1回ずつ）。`main`だけの導入では、台帳の呼び出しがもう1回 |
+| 行を1つ開く | R2の読みが1回 |
+| 開いたままのタブ | 1日に1回、Workerへの要求。R2も台帳も読まない |
+| 「起こして続ける」を押した後 | 3秒ごとに台のphaseの読みが1回。最大20分 |
+
 ## 確かめたこと
 
 - `test/fleet.test.ts`: 偽物のコンテナと保存で、台帳と台をつないで確かめる。上限、同時の頼み、2台の起動と停止、退避の置き場、止め終えた台のalarm、environmentIdの重なり、台帳が落ちたとき、alarmが無くなったとき
@@ -542,5 +583,7 @@ R2の保存は1GB・月で0.015ドル（2027年から0.0185ドル）、毎月10G
 - `test/isolated/route-flow.ts`（#58）: 台帳と台を別々のDurable Objectとして動かし、Workerと同じ`lib/relay.ts`で中継する。台のidの道、印、Cookieでの振り分け、止まった台を起こさないこと、止まった台の画面から起こすこと、人が起こした台が`IDLE_MINUTES`で止まること、上限に当たったときに起こさないこと、履歴から台の行を開くこと、知らないid、alarmの予約し直し、振り分けを通さない導入で応答が変わらないこと
 - `test/unit-page.test.ts`（#58）: 止まった台の画面のスクリプトを偽のDOMで動かす。読み込み直しが1回で止まること、20分で待つのをやめること、`/yonabe`から入口を開くときに控えとCookieを消すこと
 - `test/isolated/run-units-flow.ts`で、`main`の設定の写しも見る（#51）。`main`が止まったままの台が写しを広げる、runでない台も広げる、台の書き換えが`main`にも写しにも戻らない、変わらない保存では作り直さない、古い写しを消しても`main`の退避は消えない、写しが無いときと壊れたときも台が起きる、古いイメージの`main`でも保存が終わる
+- `test/transcript-read.test.ts`と`test/transcript-bar.test.ts`（#95）: 止まった台と`main`の会話が写しから返り、sandboxと台のDurable Objectを1回も呼ばないこと、写しが無いときと動いているときに答えが変わらないこと、編集と質問の行の組み替え、つなぎ直しが写しを読まないこと、帯の動き
+- `scripts/transcript-read-check.sh`（#95）: 本物のt3と本物のブラウザで、会話を作り、コンテナを止めて読み、起こして続きを送るまでを通しで見る
 - `scripts/state-roundtrip.sh`: 写すものと写さないもの、`settings.json`で落とす欄、写した台の`claude`に出るskillとplugin（docs/03の「`main`の設定を写す」）
 - 本番では確かめていない。Voidが作る設定は`scheduling_policy`が`durable_object`で、この方式は`max_instances`に対応せず、動いている台はアカウントの上限に数える（[Cloudflareの文書](https://developers.cloudflare.com/containers/configuration/scheduling-policy/)、2026-12-22に確認）。アプリごとの台数の上限は掛からない

@@ -120,6 +120,15 @@ test("会話のコンテナを起こす道と状態を読む道は、画面に�
   expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });
+test("会話の写しを返す道は、画面に人がログインしたときだけ届く", async () => {
+  for (const path of ["/guest?share=x", "/api/guest/session?share=x", "/api/guest/stream?share=x", "/api/guest/item?share=x&item=y", "/api/guest/command-output?share=x&item=y"]) {
+    expect([isRunsPath(path), isMcpPath(path)]).toEqual([false, false]);
+    expect(await status(req(await sign(), path), runsEnv)).toBe(200);
+    expect(await status(req(undefined, path), runsEnv)).toBe(401);
+    for (const t of [await sign({ common_name: "id.access" }), await sign({ common_name: "runs.access" }, { aud: RUNS_AUD }), await sign({ email: "me@example.com" }, { aud: RUNS_AUD })])
+      expect(await status(req(t, path), runsEnv)).toBe(403);
+  }
+});
 test("DEV_NO_AUTH は localhost だけで効く", async () => {
   expect(await status(req(undefined, "/", "localhost"), { DEV_NO_AUTH: "1" })).toBe(200);
   for (const h of ["yonabe.example.com", "localhost.example.com"]) expect(await status(req(undefined, "/", h), { ...env, DEV_NO_AUTH: "1" })).toBe(401);
@@ -132,7 +141,7 @@ test("断るときは、後ろの処理（中継、起動、画面）を1度も�
   };
   const ws = { upgrade: "websocket", origin: "https://yonabe.example.com" };
   for (const e of [{}, env]) {
-    for (const p of ["/", "/yonabe", "/yonabe/api/status", "/ws", "/__void/ready"]) expect([401, 403]).toContain(await run(req(undefined, p), e));
+    for (const p of ["/", "/yonabe", "/yonabe/api/status", "/ws", "/guest?share=x", "/api/guest/stream?share=x", "/__void/ready"]) expect([401, 403]).toContain(await run(req(undefined, p), e));
     expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/ws", { headers: ws }), e));
     expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/yonabe/api/start", { method: "POST", headers: { origin: ws.origin } }), e));
   }
