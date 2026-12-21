@@ -18,7 +18,7 @@ import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
 import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
 import { monthOf, stopReason, turnSeenAt, usedMs, type Limits, type StopReason, type Usage } from "./limits";
-import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
+import { actionable, CLUES_MS, type StoredLink } from "./links";
 import type { T3Providers } from "./t3-settings";
 import { copyMoved, type CopyState } from "./transcript";
 import { AppError, msg, textOf, type Text } from "./messages";
@@ -386,8 +386,7 @@ export class Lifecycle {
     const lastTurnAt = turnSeenAt({ prev: s.lastTurnAt, now, active: turnActive, latest });
     // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
-    const deferred = defersSave(await this.ledger.activeLinks());
-    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
+    if (checkpointDue({ wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
       try {
         await this.backups.saveTo(true);
         await this.copyClaudeConfig();
@@ -398,10 +397,8 @@ export class Lifecycle {
       savedAt = now;
     }
     await this.copyTranscripts(moved, COPY.tick);
-    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う。
-    // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
-    const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
-    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, codexAuthAt: seen, tries: 0 });
+    // Codex のログインの時刻は、保存に失敗しても覚え、毎分の保存を繰り返さない
+    await this.patch({ turnActive, lastTurnAt, savedAt, codexAuthAt: codexAuthAt === undefined ? s.codexAuthAt : codexAuthAt, tries: 0 });
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: await this.used(now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import type { Session } from "../../lib/history";
 import type { StoredLink } from "../../lib/links";
 import type { Run } from "../../lib/runs";
-import { api, boxOf, bucket, endTask, endTurn, github, MIN, pass, phaseOf, post, run, stored, threadOf, until, upgradeFrom } from "./cluster";
+import { api, boxOf, bucket, clock, endTask, endTurn, github, MIN, pass, phaseOf, post, run, stored, threadOf, until, upgradeFrom } from "./cluster";
 
 const SRC = "t-src";
 type View = { link: { state: string; target: { threadId: string; path: string } | null; error: { code: string } | null } | null; role: string | null; previous?: { role: string; text: string }[] };
@@ -115,6 +115,18 @@ test("上げたときに main で始めようとしていたつなぎは、専�
   expect(Object.keys(unit.home.threads)).toEqual([l.target!.threadId]);
   expect([unit.home.repos, boxOf("main").home.repos]).toEqual([["octo/app"], []]);
   expect(stored<string[]>("linkActive")).toEqual([]);
+});
+
+test("前の版が残した始めている途中のつなぎは、main の最初の見回りで台へ移るかやめるので、保存を後に回す理由が残らない（#97）", async () => {
+  for (const scene of ["starting", "launching"] as const) {
+    await upgradeFrom(scene);
+    expect(link()).toMatchObject({ state: "starting" });
+    expect(link().container).toBeUndefined();
+    await until("the first tick", () => link().container !== undefined || link().state !== "starting", 2 * MIN);
+    await pass(1_000);
+    expect(link().state === "starting" && !link().container).toBe(false);
+    expect(clock() - link().createdAt).toBeLessThan(3 * MIN);
+  }
 });
 
 test("上げたときに main でスレッドを起こしかけていたつなぎは、頼み直せると分かる理由を出してやめる。頼み直すと専用の台で始まる", async () => {

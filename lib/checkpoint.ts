@@ -4,8 +4,6 @@ import { recordedTurnAt } from "./limits";
 export const CHECKPOINT_MS = 10 * 60_000;
 
 export type CheckpointInput = {
-  /** 対象の会話のターンを待つため、保存を後に回しているか（lib/links.ts の defersSave） */
-  deferred: boolean;
   wasActive: boolean;
   active: boolean;
   now: number;
@@ -27,7 +25,6 @@ export const codexAuthChanged = (seen: number | null | undefined, now: number | 
 
 /** ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に保存する */
 export function checkpointDue(i: CheckpointInput): boolean {
-  if (i.deferred) return false;
   if (i.wasActive && !i.active) return true;
   if (i.active && i.now - i.savedAt >= CHECKPOINT_MS) return true;
   if (!i.active && (recordedTurnAt(i.latestTurnAt, i.now) ?? -Infinity) > i.savedAt) return true;
