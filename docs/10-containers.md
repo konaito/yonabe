@@ -238,6 +238,8 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 | `POST /api/guest/messages` | 409（`transcript_read_only`）。画面は理由を出し、書いた文を残す |
 | `/api/guest/`のほか | 404（`no_route`） |
 
+`/api/guest/*`は、動いている台のものもコンテナへ送らない。t3の共有リンク（公式の`/guest`）は、Yonabeでは使えない。
+
 `/api/guest/*`の答えはJSONとSSEだけで、`nosniff`とCSPの`sandbox`を付ける。HTML、script、styleとしては返さない。ほかの画面と同じく、Accessを通った要求にだけ答える。
 
 上の帯には、写しの時刻、入っていないもの、「起こして続ける」を出す。「起こして続ける」は、止まった台の画面の「起こす」と同じPOSTを送り、3秒ごとに20分まで台のphaseを読む。起きたら同じ会話の普通の画面へ移る。押すまでは何も送らない。`/yonabe`の履歴の「起こさずに読む」も、同じ会話のURLを開く。

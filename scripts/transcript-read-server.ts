@@ -1,5 +1,6 @@
 // scripts/transcript-read-check.sh が使う中継。止まったコンテナの会話を、Worker と同じ lib/relay.ts の relay() から写しで読ませる
 //   bun scripts/transcript-read-server.ts <中継の port> <写し.json> <コンテナ> <記録.jsonl>
+// RETRY_MS=<ミリ秒> を渡すと、1日に1回のつなぎ直しをその間隔に縮める
 // 写し.json は Transcript の配列で、scripts/transcript-export.mjs が本物の t3 から書き出す。「起こす」を押すと、同じコンテナを本当に起こす
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
@@ -128,7 +129,8 @@ Bun.serve<Peer, never>({
     }
     const asked: string[] = [];
     const res = await relay(req, deps(lang, asked));
-    log({ ...entry, status: res.status, asked });
+    log({ ...entry, status: res.status, asked, last: req.headers.get("last-event-id") });
+    if (process.env.RETRY_MS && url.pathname === "/api/guest/stream") return new Response((await res.text()).replace(/^retry: \d+/m, `retry: ${process.env.RETRY_MS}`), res);
     return res;
   },
   websocket: {

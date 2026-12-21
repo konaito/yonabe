@@ -245,7 +245,7 @@ const CODEX = 'diff --git "a//w/a.md" "b//w/a.md"\n--- /dev/null\n+++ "b//w/a.md
 // t3 0.1.16 が記録した file_change の形。changes を持つのは Codex だけ
 const EDITS: [string, Record<string, unknown>, string, unknown][] = [
   ["Claude Code", { fileName: "/w/notes.md", diffStr: PATCH }, "/w/notes.md", { file: "/w/notes.md" }],
-  ["agy", { fileName: "/w/agy.md", diffStr: PATCH, oldStr: "", newStr: "one" }, "/w/agy.md", { file: "/w/agy.md" }],
+  ["agy", { fileName: "/w/agy.md", diffStr: PATCH, title: "Create /w/agy.md" }, "/w/agy.md", { file: "/w/agy.md" }],
   ["Codex", { fileName: "/w/a.md", diffStr: CODEX, changes: [{ operation: "add", path: "/w/a.md" }, { operation: "update", path: "/w/c.md", oldPath: "/w/b.md" }] }, "/w/a.md (+1)", { files: ["/w/a.md", "/w/b.md → /w/c.md"] }],
 ];
 for (const [agent, fields, title, input] of EDITS)

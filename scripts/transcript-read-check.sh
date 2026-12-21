@@ -22,7 +22,7 @@ on_exit cleanup
 
 free_port() { bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)'; }
 ready() { local i; for ((i = 0; i < 240; i++)); do grep -qs ready "$1" && return 0; sleep 0.25; done; echo "$2が起きない"; cat "$1"; exit 1; }
-PORT=$(free_port); MODEL=$(free_port); O="http://localhost:$PORT"
+PORT=$(free_port); FAST=$(free_port); MODEL=$(free_port); O="http://localhost:$PORT"
 bun scripts/transcript-model.ts "$MODEL" >"$W/model.log" 2>&1 &
 PIDS+=($!); disown
 docker run -d --platform linux/amd64 --memory 4g --name "$C" -p 127.0.0.1::3780 -e ANTHROPIC_BASE_URL="http://host.docker.internal:$MODEL" -e ANTHROPIC_API_KEY=fake -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "$IMAGE" >/dev/null
@@ -46,7 +46,9 @@ asked || { echo "質問と承認の会話を作れない"; cat "$W/export.log"; 
 docker stop -t 5 "$C" >/dev/null
 bun scripts/transcript-read-server.ts "$PORT" "$W/copies.json" "$C" "$LOG" >"$W/relay.log" 2>&1 &
 PIDS+=($!); disown
-ready "$W/relay.log" 中継
+RETRY_MS=2000 bun scripts/transcript-read-server.ts "$FAST" "$W/copies.json" "$C" "$W/fast.jsonl" >"$W/fast.log" 2>&1 &
+PIDS+=($!); disown
+ready "$W/relay.log" 中継; ready "$W/fast.log" つなぎ直しの中継
 E=$(jq -r '.[0].env' "$W/copies.json")
 path_of() { echo "/$E/$(jq -rR @uri "$W/$1")"; }
 
@@ -95,10 +97,17 @@ echo "== 要求の数"
 is "コンテナは止まったまま" "$(running)" false
 is "止まっている間に、コンテナと起動の口へ1度も送っていない" "$(jq -rs '[.[]|select(.ws or .api or ((.asked//[])|index("container")))]|length' "$LOG")" 0
 
+echo "== 開いたままのタブのつなぎ直し（1日の間隔を2秒に縮めて見る）"
+ab open "http://localhost:$FAST$(path_of edit)" >/dev/null; until_js "$(said 'Finished the edit.')"
+again() { jq -rs '[.[]|select(.path=="/api/guest/stream" and .last)]' "$W/fast.jsonl"; }
+for ((i = 0; i < 60; i++)); do [ "$(again | jq length)" -ge 2 ] && break; sleep 0.5; done
+is "つなぎ直しは、台帳も写しも読まずに200で返る" "$(again | jq -r '(length>=2) and all(.[]; .status==200 and .asked==[])')" true
+see "つなぎ直した後も、会話が残っている" "$(said 'Finished the edit.')&&!document.body.innerText.includes('has ended')"
+
 echo "== t3 の公式の /guest"
 ab open "$O/guest?share=$(jq -rR '"official."+(@uri|@uri)' "$W/edit")" >/dev/null; until_js "$(said 'Finished the edit.')"
 press '/^Worked for/' >/dev/null; until_js "[...document.querySelectorAll('#root button')].some(b=>/^Ran /.test(b.innerText))"
-press '/^Ran /' >/dev/null; until_js "$(said notes.md)"; press '/notes\.md/' >/dev/null; sleep 2
+press '/^Ran /' >/dev/null; until_js "$(said notes.md)"; is "公式の画面で、編集の行を2つ開けた" "$(press '/notes\.md/')" 2; sleep 2
 see "公式の画面はまだ編集の diff を出さない（出すようになったら、lib/transcript-view.ts の editRow を外せる）" "$(said '+line two edited')" false
 
 echo "== 起こして続ける"
@@ -118,7 +127,8 @@ until_js "document.body.innerText.includes('Which size?')"; pick Small; pick Sub
 until_js "document.body.innerText.includes('Got the answer.')" 120; shot 7-answered
 is "止まる前の質問に、起こした後で答えられる" "$(js "document.body.innerText.includes('Got the answer.')")" true
 ab open "$O$(path_of approve)" >/dev/null; until_js "document.body.innerText.includes('Cancelled because')" 120; shot 8-approval-after-start
-is "止まる前の承認は、起こすと取り消される" "$(js "[...document.querySelectorAll('button:enabled')].some(b=>/^(Approve|Allow)/.test(b.innerText.trim()))")" false
+export_all
+is "止まる前の承認は、起こすと取り消される" "$(jq -r --arg t "$(cat "$W/approve")" '.[]|select(.thread==$t).view.projection.runtimeRequests|map(.status)|join(" ")' "$W/copies.json")" expired
 [ -z "$OUT" ] || cp "$LOG" "$OUT/relay.jsonl"
 
 [ "$FAILED" = 0 ] && echo "全部通った" || echo "外れた確かめがある"
