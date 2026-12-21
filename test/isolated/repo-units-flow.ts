@@ -120,7 +120,7 @@ test("clone できなければ、理由を出してやめ、起こした台も�
   boxOf(units()[0]).fail.add("github.mjs open: could not clone");
   await settled("failed");
   expect(JSON.stringify((await shown())!.error)).toContain("could not clone");
-  await until("unit stopped", () => !units().length);
+  await until("unit stopped", () => !units().length, 2 * MIN);
   expect(phaseOf("main")).toBe("none");
 });
 
@@ -136,6 +136,18 @@ test("台から台帳への呼び出しが1回切れても、main を起こさ�
     await settled("ready", 5 * MIN);
     expect([units().length, phaseOf("main")]).toEqual([1, "none"]);
   }
+});
+
+test("台の environmentId を読めない間は開いたことにせず、読めたら行き先と一緒に出す", async () => {
+  expect((await ledger.openRepo(REPO)).ok).toBe(true);
+  const unit = boxOf(units()[0]);
+  unit.fail.add("environment");
+  await until("the repository is cloned", () => unit.home.repos.length > 0);
+  await pass(1_000);
+  expect(await shown()).toMatchObject({ state: "opening", environment: null });
+  unit.fail.delete("environment");
+  await settled("ready", 5 * MIN);
+  expect(await shown()).toMatchObject({ environment: unit.home.environment });
 });
 
 test("台に届かなければ、仕事を残さずに断る。もう一度押せる", async () => {

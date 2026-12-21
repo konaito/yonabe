@@ -238,7 +238,7 @@ function tool(b: Box, name: string, args: Record<string, any>) {
 async function port(b: Box, req: Request) {
   if (!b.up) throw new Error("the container is not running");
   const path = new URL(req.url).pathname;
-  if (path === "/.well-known/t3/environment") return Response.json({ environmentId: b.home.environment });
+  if (path === "/.well-known/t3/environment") return b.fail.has("environment") ? new Response(null, { status: 503 }) : Response.json({ environmentId: b.home.environment });
   if (path === "/api/auth/session") return Response.json({ authenticated: true });
   if (path !== "/mcp") {
     b.log.push(`relay ${req.method} ${path}${new URL(req.url).search}`);
