@@ -47,6 +47,11 @@ test("月の時間は全部の台の合計で数える。main と run の台が�
   const r = await post();
   await running(r.id);
   expect([phaseOf("main"), units()]).toEqual(["running", [r.container!]]);
+  await pass(from + 20 * MIN - clock());
+  expect(units()).toEqual([r.container!]);
+  const used = (await api.status()).usage.usedMs;
+  expect(used).toBeGreaterThanOrEqual(38 * MIN);
+  expect(used).toBeLessThanOrEqual(40 * MIN);
   await until("both stopped", () => phaseOf("main") === "stopped" && !units().length, 90 * MIN);
   expect(clock() - from).toBeGreaterThanOrEqual(29 * MIN);
   expect(clock() - from).toBeLessThanOrEqual(33 * MIN);
