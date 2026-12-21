@@ -69,8 +69,8 @@ test("1会話の上限を超えた分は、古い項目から写さず、id を 
   const big = { output: Array.from({ length: 10 }, () => "x".repeat(60_000)) };
   const h = home("total", [{ id: "a", at: T(1) }], [...Array.from({ length: 10 }, (_, i) => ({ id: `i${i}`, thread: "a", type: "dynamic_tool", payload: big })), { id: "broken", thread: "a", payload: "{" }]);
   const t = state(h, "transcript", "a");
-  expect(Object.keys(t.items).sort()).toEqual(["i4", "i5", "i6", "i7", "i8", "i9"]);
-  expect(t.dropped.sort()).toEqual(["broken", "i0", "i1", "i2", "i3"]);
+  expect(Object.keys(t.items).sort()).toEqual(["i7", "i8", "i9"]);
+  expect(t.dropped.sort()).toEqual(["broken", "i0", "i1", "i2", "i3", "i4", "i5", "i6"]);
 });
 test("分けた会話（fork）は、元の会話の項目も返す。サブエージェントの親の項目は返さない", () => {
   const h = home("fork", [{ id: "root", at: T(1) }, { id: "fork", at: T(1), lineage: { parentThreadId: "root", relationshipToParent: "fork" } }, { id: "sub", at: T(1), lineage: { parentThreadId: "root", relationshipToParent: "subagent" } }], [

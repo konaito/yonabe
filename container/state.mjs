@@ -107,7 +107,7 @@ function moved(since) {
 /** t3 が画面の一覧（snapshot）から中身を抜くか切る型（t3 の WireProjection.ts の projectTurnItemForWire） */
 const DETAIL_TYPES = ["command_execution", "file_change", "dynamic_tool", "subagent", "handoff", "notification", "checkpoint"];
 const STRING_MAX = 64 * 1024;
-const ITEMS_MAX = 4 * 1024 * 1024;
+const ITEMS_MAX = 2 * 1024 * 1024;
 const CUT = "\n(cut by Yonabe)";
 
 function shorten(v, onCut) {

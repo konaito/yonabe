@@ -87,7 +87,7 @@ export type CopyJob = {
   failed: (thread: string, e: unknown) => Promise<void>;
 };
 const COPY_TRIES = 3;
-const VIEW_MAX = 4 * 1024 * 1024;
+const VIEW_MAX = 2 * 1024 * 1024;
 const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** コンテナから届いた値。先の時刻を通すと、次に見る時刻が先へ進み、その後に動いた会話を写さなくなる */

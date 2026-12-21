@@ -502,10 +502,10 @@ export class Lifecycle {
       }
       if (s.tries < SAVE_TRIES) {
         try {
-          // 止める前に、最後の状態を一覧の控えに写す
           if (s.tries === 0) {
-            await this.ledger.syncSessions();
             await this.copyBeforeStop();
+            // 止める前に、最後の状態を一覧の控えに写す
+            await this.ledger.syncSessions();
           }
           await this.container.stopT3();
           await this.backups.saveTo(false);
