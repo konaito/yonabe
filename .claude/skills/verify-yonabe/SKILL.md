@@ -9,7 +9,7 @@ description: Yonabe（T3 Code と Claude Code のコンテナを Void で Cloudf
 
 画面の文は、ブラウザの一番の言語が日本語なら日本語、ほかは英語で出る。この文書の「起動して開く」などの名前は日本語の画面のもの。判定は文でなく id と data 属性で見る。言語を決めて開くときは `--args "--lang=en-US,--accept-lang=en-US"`（日本語は `ja-JP`）を付ける。
 
-コンテナは、`limits.containers` が1（既定）なら1台しか動かない。2以上なら、run の専用のコンテナも動く（`scripts/cloud.sh status | jq .runContainers`、docs/10 の「run の台」）。本番を2人で同時に操作しない。先に `scripts/cloud.sh phase` を見て、`stopped` でなければ本人が使っている可能性があるので、止めずに確かめる。
+コンテナは、入口の `main` と、run と会話の専用の台が、合わせて `limits.containers`（既定も最小も2）まで並んで動く（`scripts/cloud.sh status | jq .runContainers`、docs/10 の「run の台」）。本番を2人で同時に操作しない。先に `scripts/cloud.sh phase` を見て、`stopped` でなければ本人が使っている可能性があるので、止めずに確かめる。
 
 ## Launch
 
@@ -36,7 +36,7 @@ export AC_URL=http://localhost:5291 AC_SESSION=yonabe-local AC_PROFILE=$(mktemp 
 
 ```sh
 scripts/cloud.sh open && scripts/cloud.sh status | jq '{phase,lastError,key,github,repo,usage}'   # 終了コード3なら login が要る
-scripts/cf-instance.sh        # Cloudflare 側の状態。running が 0 か 1。run の専用のコンテナがあれば、その分だけ増える
+scripts/cf-instance.sh        # Cloudflare 側の状態。running は動いている台の数。main と専用の台を合わせて 0 から limits.containers（既定2）まで
 bun run check       # 未ログインが全部断られる
 ```
 

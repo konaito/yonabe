@@ -1,6 +1,7 @@
 // 導入ごとに違う値（yonabe.config.json）を読み、Void の設定に直す。値の例は yonabe.config.example.json。
 // このファイルに特定の人の値を書かない（test/no-private-values.test.ts が見る）
 import type { defineConfig } from "void/config";
+import { MIN_CONTAINERS } from "./limits";
 
 export type Settings = {
   /** Worker の名前。R2 とコンテナの名前の元にもなる。導入した後に変えると、別の導入になる */
@@ -51,7 +52,8 @@ export function parseSettings(input: unknown): Settings {
     if (!["monthlyHours", "sessionHours", "idleMinutes", "parallelRuns", "runMinutes", "containers"].includes(k)) fail(`unknown key "limits.${k}"`);
     if (typeof v !== "number" || !(v > 0)) fail(`limits.${k} must be a number above 0`);
     if (k === "parallelRuns" && (!Number.isInteger(v) || v > 4)) fail("limits.parallelRuns must be an integer from 1 to 4");
-    if (k === "containers" && !Number.isInteger(v)) fail("limits.containers must be an integer of 1 or more");
+    if (k === "containers" && (!Number.isInteger(v) || v < MIN_CONTAINERS))
+      fail(`limits.containers must be an integer of ${MIN_CONTAINERS} or more. One container is kept for the page, and every API run and every session started from a chat gets a container of its own, so everything can no longer share one. Remove limits.containers to use the default (${MIN_CONTAINERS}), or set a larger number. limits.monthlyHours still caps the total of all containers`);
   }
   if (s.instanceType !== undefined && !INSTANCE_TYPES.includes(s.instanceType)) fail(`instanceType must be one of ${INSTANCE_TYPES.join(", ")}`);
   if (s.disabled !== undefined && typeof s.disabled !== "boolean") fail("disabled must be true or false");
@@ -98,7 +100,7 @@ export function voidConfig(s: Settings): Parameters<typeof defineConfig>[0] {
         IDLE_MINUTES: String(s.limits?.idleMinutes ?? 15),
         MAX_PARALLEL_RUNS: String(s.limits?.parallelRuns ?? 2),
         MAX_RUN_MINUTES: String(s.limits?.runMinutes ?? 30),
-        MAX_CONTAINERS: String(s.limits?.containers ?? 1),
+        MAX_CONTAINERS: String(s.limits?.containers ?? MIN_CONTAINERS),
         // 画面に出す大きさ。起動のときには選べない（Void の生成するクラスに固定される）
         INSTANCE_TYPE: s.instanceType ?? "standard-1",
         // "1" なら、起動を断り、動いているコンテナも次の alarm で止める

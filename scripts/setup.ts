@@ -7,6 +7,7 @@
 //   --yes               確認の質問を飛ばす
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MIN_CONTAINERS } from "../lib/limits";
 import { hostOf, namesOf, parseSettings, type Settings } from "../lib/settings";
 import { ask, Cf, CONFIG, checkAccess, dropLocalImage, flags, imageTagsIn, LOCK, main, readSettings, retryReason, ROOT, say, SECRET, stateDir, step, Stop, Store, voidCli, waitForAddress, withAccess, writeSettings, IMAGE_REPO, type AccessApp } from "./install-lib";
 
@@ -89,8 +90,8 @@ await main(async () => {
   say(`  ${worker ? "update" : "create"}  container "${n.container}" (${s.instanceType ?? "standard-1"}), built on this computer and pushed to your account`);
   say(`\n  PUBLIC  https://${hostOf(s) ?? `${n.worker}.<your subdomain>.workers.dev`} ${worker ? "is" : "will be"} on the internet. The Access login is put in front of it first,`);
   say("          and the Worker refuses everything by itself when Access is missing or a login cannot be verified.");
-  say("  COSTS   Needs Workers Paid (from $5 a month). The container is billed only while it runs: at most about $0.08 an hour");
-  say(`          on standard-1 at list prices. It stops after ${s.limits?.idleMinutes ?? 15} idle minutes, and will not run over ${s.limits?.monthlyHours ?? 40} hours a month.`);
+  say("  COSTS   Needs Workers Paid (from $5 a month). Each container is billed only while it runs: at most about $0.08 an hour");
+  say(`          on standard-1 at list prices. It stops after ${s.limits?.idleMinutes ?? 15} idle minutes. Up to ${s.limits?.containers ?? MIN_CONTAINERS} run at once, and together they will not run over ${s.limits?.monthlyHours ?? 40} hours a month.`);
   say("          Claude usage is billed by Anthropic to the key or subscription you add later.");
   say(`  FILES   ${store.dir} keeps the key and the list of created resources. Back up master-key.`);
   if (bool.has("--plan")) return say("\nNothing was changed (--plan).");

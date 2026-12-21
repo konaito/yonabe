@@ -59,8 +59,15 @@ test("コード、設定、テスト、画面に、特定の呼び出し元の�
   expect(files.length).toBeGreaterThan(20);
   for (const f of files) expect(`${f}: ${/observation/i.test(read(f)) ? "contains" : "ok"}`).toBe(`${f}: ok`);
 });
-test("同時に動かすコンテナの数は、設定ファイルの limits.containers から Worker に渡す。既定は1", () => {
-  expect(voidConfig({ name: "yonabe", access }).worker?.vars?.MAX_CONTAINERS).toBe("1");
-  expect(voidConfig({ name: "yonabe", access, limits: { containers: 2 } }).worker?.vars?.MAX_CONTAINERS).toBe("2");
-  for (const containers of [0, -1, 1.5]) expect(() => parseSettings({ name: "yonabe", limits: { containers } })).toThrow("limits.containers");
+test("同時に動かすコンテナの数は、設定ファイルの limits.containers から Worker に渡す。既定は2", () => {
+  expect(voidConfig({ name: "yonabe", access }).worker?.vars?.MAX_CONTAINERS).toBe("2");
+  expect(voidConfig(parseSettings({ name: "yonabe", access, limits: { containers: 3 } })).worker?.vars?.MAX_CONTAINERS).toBe("3");
+  for (const containers of [0, -1, 1.5, 2.5]) expect(() => parseSettings({ name: "yonabe", limits: { containers } })).toThrow("limits.containers");
+});
+test("limits.containers の1は、理由と直し方を出して断る（#96）", () => {
+  const refuse = () => parseSettings({ name: "yonabe", limits: { containers: 1 } });
+  expect(refuse).toThrow("limits.containers must be an integer of 2 or more");
+  expect(refuse).toThrow("container of its own");
+  expect(refuse).toThrow("Remove limits.containers to use the default (2)");
+  expect(refuse).toThrow("limits.monthlyHours");
 });

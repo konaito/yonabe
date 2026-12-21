@@ -144,14 +144,6 @@ test("同時の台数の上限に当たると、台を起こさず理由を返�
 
 });
 
-test("台数を1に戻した後、main が動いていると台を起こさず理由を返す", async () => {
-  const r = await stoppedUnit();
-  redeploy({ MAX_CONTAINERS: "1" });
-  await mainUp();
-  expect(await ledger.startEnvironment(envOf(r.container!))).toEqual({ ok: false, error: { code: "container_limit", args: { max: 1 } } });
-  expect(boxOf(r.container!).up).toBe(false);
-});
-
 test("履歴の台の行を開くと、台を起こしてその会話の道を返す。動いている run だけの台は、人が開くと IDLE_MINUTES で止まる形に変わる", async () => {
   const r = await stoppedUnit();
   const unit = r.container!;

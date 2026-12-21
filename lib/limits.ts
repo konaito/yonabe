@@ -88,13 +88,16 @@ export function readLimits(env: Record<string, unknown>, o?: Overrides): Limits 
   };
 }
 
-/** 同時に動かすコンテナの数。設定ファイル（limits.containers）にだけ置き、画面からは変えない */
-export const containerLimit = (env: Record<string, unknown>) => Math.max(1, Math.floor(num(env.MAX_CONTAINERS, 1)));
+/** 同時に動かすコンテナの数の、既定と最小。入口の main と、専用の台の1台（#96） */
+export const MIN_CONTAINERS = 2;
 
 /**
- * 同時に動かす、run の台の数。1台は、いつも入口の main のために空けておく。run が枠を使い切ると、人が画面を開けないため（docs/10）。
- * 0 なら、新しい run は今までどおり main で動かす。main で始める道は移行の間だけのもので、#4 の案の10で消す
+ * 同時に動かすコンテナの数。設定ファイル（limits.containers）にだけ置き、画面からは変えない。
+ * 1を書いた設定は lib/settings.ts が断る。値の無い導入と1のまま動いている導入は、起動を断らずに最小で動かす
  */
+export const containerLimit = (env: Record<string, unknown>) => Math.max(MIN_CONTAINERS, Math.floor(num(env.MAX_CONTAINERS, MIN_CONTAINERS)));
+
+/** 同時に動かす、run の台の数。1台は、いつも入口の main のために空けておく。run が枠を使い切ると、人が画面を開けないため（docs/10） */
 export const runContainerLimit = (env: Record<string, unknown>) => containerLimit(env) - 1;
 
 /**

@@ -3,6 +3,7 @@
 import { mock, setSystemTime } from "bun:test";
 import { seal } from "../../lib/crypto";
 import type { Run } from "../../lib/runs";
+import oneContainer from "../fixtures/one-container.json";
 
 const SECRET = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 export const MIN = 60_000;
@@ -357,6 +358,26 @@ export const stored = <T>(key: string, node = "main") => structuredClone(nodes.g
 export const alarmOf = (node: string) => nodes.get(node)?.alarm ?? null;
 /** Durable Object ごとの保存の全部 */
 export const everyStore = () => Object.fromEntries([...nodes.values()].map((n) => [n.name, Object.fromEntries(n.store)]));
+type Snapshot = { now: number; nodes: Record<string, { store: Record<string, unknown>; alarm: number | null }>; bucket: Record<string, string>; boxes: Record<string, Pick<Box, "up" | "home" | "boots" | "runFiles">> };
+/**
+ * 全部を1台にまとめていた最後の版（5ded176、台数の設定なし）が残した保存に、いまの版をデプロイした形にする（#96）。vars は Worker の変数。
+ * stopped は run と会話とつなぎが終わって main が止まった後、running と task は run が動いていて次が並んでいる途中、
+ * starting と launching は No project の会話から repo の会話を始めている途中。UUID は個人の値の検査に当たるので、番号だけを置いてある
+ */
+export async function upgradeFrom(scene: keyof typeof oneContainer, vars: Record<string, string> = {}) {
+  await reset(vars);
+  const s = JSON.parse(JSON.stringify(oneContainer[scene]).replace(/uuid:(\d{12})/g, "00000000-0000-4000-8000-$1")) as Snapshot;
+  setNow(s.now);
+  for (const [name, n] of Object.entries(s.nodes)) {
+    const node = nodeOf(name);
+    node.store.clear();
+    for (const [k, v] of Object.entries(n.store)) node.store.set(k, v);
+    node.alarm = n.alarm;
+  }
+  for (const [k, v] of Object.entries(s.bucket)) bucket.set(k, v);
+  for (const [id, b] of Object.entries(s.boxes)) Object.assign(boxOf(id), b);
+  ids = 1_000;
+}
 /** alarm が落ちた形にする */
 export const dropAlarm = (node: string) => void (nodes.get(node)!.alarm = null);
 export const phaseOf = (node: string) => stored<{ phase: string }>("session", node)?.phase ?? "none";

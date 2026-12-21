@@ -35,7 +35,7 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 7. スクリプトが無いときの戻り方。対象の会話の HTML を `fetch` で取り（差し込まれない）、`document.write` で書き込む。最初の発言の `button[aria-expanded=false]` を押して開き、`a[href*="/yonabe/links/"]` を押す。新しいタブの確認画面で `form button[type=submit]` を押すと、元の会話が出る
 8. `scripts/cloud.sh repo <既にある repo>`。No project を使った後でも、その repo の下書きに着く
 
-台数2以上の導入では、対象の会話は `chat-…` の台で起きる。手順は project-link.md の「台数2以上」にある。
+対象の会話は `chat-…` の台で起きる。手順は project-link.md の「専用の台」にある。
 
 ## 移るまでの時間を測る
 
