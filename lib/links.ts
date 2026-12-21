@@ -196,7 +196,7 @@ function quote(previous: Utterance[]): string {
   return out.join("\n");
 }
 
-/** 対象の repo で前に動いたセッション。「続き」を頼まれたときに、Claude が t3_thread_read で読む */
+/** 対象の repo で前に動いたセッション。「続き」を頼まれたときの手掛かりにする */
 export type Past = { threadId: string; title: string; updatedAt: number; branch: string | null; pr: number | null };
 /** どの台の会話も入れる。台からは t3_thread_read で読めないので、ブランチと PR を手掛かりにする */
 export function pastSessions(sessions: Session[], repo: string, except: string[]): Past[] {

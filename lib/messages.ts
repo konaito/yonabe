@@ -455,8 +455,8 @@ const HTML = {
     "repo ごとに1回保存すれば、その repo のセッションと API の run で、Claude Code の Bash が毎回読みます。開いているセッションにも、次の Bash から入ります。Claude が足りないと知らせた変数は、ここに出ます。",
   ],
   env_warn: [
-    "Claude Code in the container can read these values, and so can instructions hidden in an issue or a file it reads (prompt injection). Every session can read the values of every repository, because they all run in one container. Save only values you could afford to leak, with the narrowest scope. Do not save a value only because Claude asked for it.",
-    "コンテナの中の Claude Code はこの値を読めます。Claude が読んだ issue やファイルに隠れた指示（プロンプトインジェクション）からも読めます。コンテナは1台なので、どの repo のセッションからも、全部の repo の値を読めます。漏れても困らない値を、範囲を一番絞って保存してください。Claude に頼まれたというだけで保存しないでください。",
+    "Claude Code in the container can read these values, and so can instructions hidden in an issue or a file it reads (prompt injection). Every session can read the values of every repository, because every container receives all of them. Save only values you could afford to leak, with the narrowest scope. Do not save a value only because Claude asked for it.",
+    "コンテナの中の Claude Code はこの値を読めます。Claude が読んだ issue やファイルに隠れた指示（プロンプトインジェクション）からも読めます。どのコンテナにも全部の repo の値を渡すので、どの repo のセッションからも読めます。漏れても困らない値を、範囲を一番絞って保存してください。Claude に頼まれたというだけで保存しないでください。",
   ],
   env_repo: ["Repository", "repo"],
   env_name: ["Name", "名前"],

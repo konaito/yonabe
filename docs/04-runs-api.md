@@ -50,7 +50,7 @@ queued → starting → running → done / failed / cancelled
 ```
 
 1. 受け付けるとき、Worker が GitHub で repo と issue を読む。PR の番号、閉じた issue、トークンの無い owner はここで断る
-2. run を動かすコンテナを決める。`limits.containers` が1（既定）なら、入口の `main` で動かす。2以上なら、会話ごとに専用のコンテナを使い、枠が空いていれば、202 の run の `state` は `starting` になる。空いていなければ `queued` で、空くまで待つ（[docs/10](10-containers.md) の「run の台」）。下の「コンテナ」は、その run のコンテナを指す
+2. run を動かすコンテナを決める。会話ごとに専用のコンテナを使う。`main` にある会話への続きだけは `main` で動かす。枠が空いていれば、202 の run の `state` は `starting` になる。空いていなければ `queued` で、空くまで待つ（[docs/10](10-containers.md) の「run の台」）。下の「コンテナ」は、その run のコンテナを指す
 3. コンテナが止まっていれば起こす。run だけが起こしたコンテナは、run が全部終わってターンも無ければ3分（画面の「コンテナの設定」で1〜60分に変えられる）で止める。人が画面で起動を押したり repo を開いたりしたら、ふだんの15分に戻る。t3 の画面を開いてターンを送っただけでは3分のままである
 4. 同時に動かすのは、全部のコンテナを合わせて2件まで（`limits.parallelRuns`、1〜4。画面でも変えられる）。1台で1回の alarm に始めるのは1件で、始めたらすぐ次の alarm を予約する
 5. repo を開き、`t3 thread start` で worktree のスレッドを起こす。ブランチは `yonabe/issue-<番号>-<run の id の末尾6文字>`、元は `origin/<既定のブランチ>`。最初の依頼は issue の題、本文、新しいコメント20件を印の中に入れ、信用できない入力として扱うよう書く。本文とコメントを入れるのは、`author_association` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）が書いたものだけである。ほかの人が立てた issue は、題と書いた人だけを入れる。ほかの人のコメントは入れず、入れなかった件数を書き、gh で読みに行かないよう頼む
