@@ -419,11 +419,13 @@ export async function until(what: string, f: () => boolean, ms = 60 * MIN) {
 }
 
 type Api = {
-  createRun(req: object, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
+  createRun(req: object, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string }; retryAfter?: number }>;
   sendMessage(id: string, text: string | null, tokenId: string, key: string | null): Promise<{ status: number; run?: Run; error?: { code: string } }>;
   cancelRun(id: string, tokenId: string): Promise<{ ok: boolean; run?: Run; error?: { code: string } }>;
   runOutput(id: string, tokenId: string): Promise<{ tail: string; bytes: number; truncated: boolean } | null>;
   start(apiOnly?: boolean): Promise<{ ok: boolean; error?: { code: string } }>;
+  setKey(a: { kind: string; value: string }): Promise<void>;
+  deleteKey(): Promise<void>;
   stop(reason?: string): Promise<{ ok: boolean }>;
   status(): Promise<{ phase: string; runContainers: number; usage: { usedMs: number } }>;
   setRepoEnv(repo: string, name: string, value: string): Promise<{ ok: boolean; continued: number }>;

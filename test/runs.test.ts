@@ -22,6 +22,7 @@ import {
   parseIdempotencyKey,
   parseRunRequest,
   publicRun,
+  holdUntil,
   resetAtOf,
   retryAfterSeconds,
   RETRY,
@@ -108,6 +109,64 @@ test("リセットの時刻を読む。読めなければ null", () => {
   expect(resetAtOf("rate limited, resets at 2026-12-16T05:00:00Z", now)).toBe(Date.UTC(2026, 11, 16, 5));
   expect(resetAtOf("429 retry-after: 30", now)).toBe(now + 30_000);
   expect(resetAtOf("You've hit your limit", now)).toBeNull();
+});
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const WEEKLY = "Claude API rate limit reached. Try again later. You've hit your weekly limit · resets Dec 23, 3am (UTC)";
+test("Claude Code の文の、日付、時刻、タイムゾーンからリセットの時刻を読む", () => {
+  const at = Date.UTC(2026, 11, 21, 14, 20);
+  const cases: [string, number, number][] = [
+    [WEEKLY, at, Date.UTC(2026, 11, 23, 3)],
+    ["resets Dec 23, 3:30pm (UTC)", at, Date.UTC(2026, 11, 23, 15, 30)],
+    ["resets Dec 23 at 3am (Asia/Tokyo)", at, Date.UTC(2026, 11, 22, 18)],
+    ["resets December 23, 3 PM (America/New_York)", at, Date.UTC(2026, 11, 23, 20)],
+    ["resets 3pm (UTC)", at, Date.UTC(2026, 11, 21, 15)],
+    ["resets 2:20pm (UTC)", at, Date.UTC(2026, 11, 22, 14, 20)],
+    ["resets 12am (Asia/Tokyo)", at, Date.UTC(2026, 11, 21, 15)],
+    ["resets 12pm (Asia/Tokyo)", at, Date.UTC(2026, 11, 22, 3)],
+    ["resets 5:30am (Asia/Kolkata)", at, Date.UTC(2026, 11, 22)],
+  ];
+  for (const [text, from, want] of cases) expect([text, resetAtOf(text, from)]).toEqual([text, want]);
+  expect(classifyFailure(WEEKLY, at)).toMatchObject({ kind: "limit", resetAt: Date.UTC(2026, 11, 23, 3) });
+  for (const name of ["weekly", "session", "5-hour", "Opus"]) expect(classifyFailure(`You've hit your ${name} limit · resets Dec 23, 3am (UTC)`, at)).toMatchObject({ kind: "limit", resetAt: Date.UTC(2026, 11, 23, 3) });
+  expect(resetAtOf("failed at 2026-12-21T14:19:00Z. resets 3pm (UTC)", at)).toBe(Date.UTC(2026, 11, 21, 15));
+});
+test("年をまたぐ日付は次の年。年は文のタイムゾーンで数える", () => {
+  expect(resetAtOf("resets Jan 2, 3am (UTC)", Date.UTC(2026, 11, 30))).toBe(Date.UTC(2027, 0, 2, 3));
+  expect(resetAtOf("resets Jan 2, 2027, 3am (UTC)", Date.UTC(2026, 11, 30))).toBe(Date.UTC(2027, 0, 2, 3));
+  expect(resetAtOf("resets Jan 2, 2026, 3am (UTC)", Date.UTC(2026, 11, 30))).toBeNull();
+  expect(resetAtOf("resets Jan 1, 9am (Asia/Tokyo)", Date.UTC(2026, 11, 31, 16))).toBe(Date.UTC(2027, 0, 1));
+  expect(resetAtOf("resets Dec 31, 11pm (America/Los_Angeles)", Date.UTC(2027, 0, 1, 2))).toBe(Date.UTC(2027, 0, 1, 7));
+  expect(resetAtOf("resets 1am (UTC)", Date.UTC(2026, 11, 31, 23))).toBe(Date.UTC(2027, 0, 1, 1));
+});
+test("夏時間の切り替わりをまたいでも、文のタイムゾーンの時刻に合う", () => {
+  const ny = "(America/New_York)";
+  expect(resetAtOf(`resets Mar 9, 3am ${ny}`, Date.UTC(2026, 2, 6))).toBe(Date.UTC(2026, 2, 9, 7));
+  expect(resetAtOf(`resets 3am ${ny}`, Date.UTC(2026, 2, 7, 12))).toBe(Date.UTC(2026, 2, 8, 7));
+  expect(resetAtOf(`resets 3am ${ny}`, Date.UTC(2026, 9, 31, 12))).toBe(Date.UTC(2026, 10, 1, 8));
+  expect(resetAtOf(`resets 1:30am ${ny}`, Date.UTC(2026, 10, 1, 5))).toBe(Date.UTC(2026, 10, 1, 5, 30));
+  expect(resetAtOf(`resets 1:30am ${ny}`, Date.UTC(2026, 10, 1, 6))).toBe(Date.UTC(2026, 10, 1, 6, 30));
+  expect(resetAtOf(`resets Mar 8, 2:30am ${ny}`, Date.UTC(2026, 2, 6))).toBeNull();
+});
+test("タイムゾーンが無いか読めない、あり得ない日付と時刻、過去、8日より先は null", () => {
+  const at = Date.UTC(2026, 11, 21, 14, 20);
+  for (const t of [
+    "resets 3pm", "resets Dec 23, 3am", "resets Dec 23, 3am (Mars/Olympus)", "resets Dec 23, 3am ()", "resets Dec 23, 3am (your time)", "resets Dec 23, 3am (JST)",
+    "resets 13pm (UTC)", "resets 0am (UTC)", "resets 3:60pm (UTC)", "resets Dec 32, 3am (UTC)", "resets Dec 0, 3am (UTC)", "resets Foo 23, 3am (UTC)",
+    "resets Dec 21, 2pm (UTC)", "resets Dec 20, 3am (UTC)", "resets Dec 30, 3am (UTC)", "resets Jun 1, 3am (UTC)",
+    `usage limit reached|${(at - 1_000) / 1000}`, "usage limit reached|1900000000", "resets at 2026-12-20T05:00:00Z", "resets at 2027-02-01T05:00:00Z", "retry-after: 999999", "retry-after: 0",
+  ]) expect([t, resetAtOf(t, at)]).toEqual([t, null]);
+  expect(resetAtOf("resets Feb 29, 3am (UTC)", Date.UTC(2027, 1, 25))).toBeNull();
+  expect(resetAtOf("resets Feb 29, 3am (UTC)", Date.UTC(2028, 1, 25))).toBe(Date.UTC(2028, 1, 29, 3));
+  expect(resetAtOf("resets Dec 29, 2pm (UTC)", at)).toBe(Date.UTC(2026, 11, 29, 14));
+  expect(resetAtOf("resets Dec 29, 3pm (UTC)", at)).toBeNull();
+});
+test("新しい run を止める長さは、読めなければ1時間、読めてもリセットの時刻か6時間の早いほうまで", () => {
+  expect(holdUntil(null, now)).toBe(now + HOUR);
+  expect(holdUntil(undefined, now)).toBe(now + HOUR);
+  expect(holdUntil(now - 1, now)).toBe(now + HOUR);
+  expect(holdUntil(now + 5 * HOUR, now)).toBe(now + 5 * HOUR);
+  expect(holdUntil(now + 2 * DAY, now)).toBe(now + 6 * HOUR);
 });
 test("Retry-After は秒に切り上げ、1より小さくしない", () => {
   for (const [ms, seconds] of [[60_000, 60], [60_001, 61], [999, 1], [0, 1], [-5_000, 1]]) expect(retryAfterSeconds(now + ms, now)).toBe(seconds);
