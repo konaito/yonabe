@@ -428,7 +428,7 @@ It leaves the Workers Paid plan, the Zero Trust team and the One-time PIN login 
 - Each save packs the whole workspace, so large repositories make starting and stopping slower. We have not measured how large is practical
 - Old conversations are kept, so the backup grows with history and starts get slower. With 300 synthetic 1 MB conversations (a 44 MB backup), the page took a median of 17 seconds to open instead of 6 ([docs/05-history.md](docs/05-history.md))
 - It depends on internal details of the pinned T3 Code version. Do not change the version in `container/Dockerfile` without testing
-- If Claude Code prints a secret in a conversation, such as a repository environment variable, it stays in that conversation and in its encrypted backup
+- If Claude Code prints a secret in a conversation, such as a repository environment variable, it stays in that conversation, its encrypted backup and the encrypted copy of the conversation in R2
 - After a stop, an open T3 Code tab keeps saying it is reconnecting. Reload it
 - Not tested: an account that has never used Zero Trust or workers.dev, choosing between several Cloudflare accounts, the first browser sign-in to Cloudflare during setup, using `--domain` on the very first install, going back from a domain to workers.dev with the dashboard steps above, installing from Windows or Linux, and phones. With credentials added by the Worker, as they are now, we have also not tested long turns, T3 Code's pull request button, or Git LFS
 

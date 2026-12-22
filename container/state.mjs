@@ -1,6 +1,8 @@
 // コンテナの中の状態を扱う台本。Worker の Durable Object が exec で呼び、結果を標準出力の JSON 1行で読む。
 //   node state.mjs turns [--env]      動いているターンの数、一番新しいターンの依頼か終わりの時刻（latestTurnAt）、Codex のログインを書いた時刻（codexAuthAt）。--env なら、足りない変数の名前（envNeed、repo-env.mjs の take）と、
 //                                     repo で始める頼み（projectStarts、projects.mjs の takeStarts）も読んで消す
+//                                     --moved=<時刻> なら、その時刻から後に動いた会話（moved）も返す。時刻が空なら全部（#94）
+//   node state.mjs transcript <スレッド>   会話の題と、行を開いたときの中身（docs/05 の「会話の中身の写し」）
 //   node state.mjs save [--live] [--no-claude-config]   保存する場所を1つの暗号化したファイルにまとめる（/tmp/agent-cloud/save.bin）。
 //                                     --no-claude-config なら、~/.claude のうち main から写す分（CLAUDE_CONFIG）を入れない。main 以外の台は起こすたびに写すため
 //   node state.mjs restore            /tmp/agent-cloud/restore.bin を復号して元の場所へ戻す
@@ -75,6 +77,90 @@ function turns() {
     const n = (s) => Number(rows.find((r) => r.status === s)?.n ?? 0);
     const latest = Math.max(...rows.map((r) => Date.parse(r.at ?? "")).filter(Number.isFinite));
     return { active: n("preparing") + n("queued") + n("starting") + n("running"), waiting: n("waiting"), completed: n("completed"), failed: n("failed") + n("interrupted") + n("cancelled"), ...(Number.isFinite(latest) ? { latestTurnAt: latest } : {}) };
+  } finally {
+    db.close();
+  }
+}
+
+const MOVED_MAX = 2000;
+/** 項目は会話の時刻を進めずに変わることがある（t3 の再起動の後始末など）ので、両方の時刻を見る。読めなくてもターンの数は返す */
+function moved(since) {
+  if (!existsSync(DB)) return [];
+  const db = new DatabaseSync(DB, { readOnly: true, timeout: 3000 });
+  try {
+    return db
+      .prepare(
+        `SELECT thread_id AS thread, max(at) AS at FROM (
+           SELECT thread_id, updated_at AS at FROM orchestration_v2_projection_threads WHERE updated_at >= ?
+           UNION ALL SELECT thread_id, max(updated_at) FROM orchestration_v2_projection_turn_items WHERE updated_at >= ? GROUP BY thread_id
+         ) WHERE thread_id IN (SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+         GROUP BY thread_id ORDER BY at DESC, thread_id LIMIT ?`,
+      )
+      .all(since, since, MOVED_MAX);
+  } catch {
+    return undefined;
+  } finally {
+    db.close();
+  }
+}
+
+/** t3 が画面の一覧（snapshot）から中身を抜くか切る型（t3 の WireProjection.ts の projectTurnItemForWire） */
+const DETAIL_TYPES = ["command_execution", "file_change", "dynamic_tool", "subagent", "handoff", "notification", "checkpoint"];
+const STRING_MAX = 64 * 1024;
+const ITEMS_MAX = 2 * 1024 * 1024;
+const CUT = "\n(cut by Yonabe)";
+
+function shorten(v, onCut) {
+  if (typeof v === "string") {
+    if (v.length <= STRING_MAX) return v;
+    onCut();
+    return v.slice(0, STRING_MAX) + CUT;
+  }
+  if (Array.isArray(v)) return v.map((x) => shorten(x, onCut));
+  if (!v || typeof v !== "object") return v;
+  const { data, ...rest } = v;
+  const image = v.type === "image" && typeof data === "string";
+  return Object.fromEntries(Object.entries(image ? rest : v).map(([k, x]) => [k, shorten(x, onCut)]));
+}
+
+/** 分けた会話（fork）の画面には、元の会話の行も並ぶ */
+function forkedFrom(db, thread) {
+  const ids = [thread];
+  for (let at = thread; ids.length < 20; ) {
+    const row = db.prepare("SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?").get(at);
+    const lineage = row ? JSON.parse(row.payload_json).lineage : null;
+    if (lineage?.relationshipToParent !== "fork" || typeof lineage.parentThreadId !== "string" || ids.includes(lineage.parentThreadId)) break;
+    ids.push((at = lineage.parentThreadId));
+  }
+  return ids;
+}
+
+/** 上限まで、その会話の新しい項目から入れる */
+function transcript(thread) {
+  const db = new DatabaseSync(DB, { readOnly: true, timeout: 3000 });
+  try {
+    const items = {};
+    const dropped = [];
+    let size = 0;
+    const rows = db.prepare(`SELECT turn_item_id AS id, payload_json AS body FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type IN (${DETAIL_TYPES.map(() => "?").join()}) ORDER BY ordinal DESC`);
+    for (const from of forkedFrom(db, thread))
+      for (const { id, body } of rows.iterate(from, ...DETAIL_TYPES)) {
+        try {
+          let cut = false;
+          const item = shorten(JSON.parse(body), () => (cut = true));
+          const length = Buffer.byteLength(JSON.stringify(item));
+          if (size + length > ITEMS_MAX) {
+            dropped.push(id);
+            continue;
+          }
+          size += length;
+          items[id] = item;
+          if (cut) dropped.push(id);
+        } catch {
+          dropped.push(id);
+        }
+      }
+    return { title: db.prepare("SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ?").get(thread)?.title ?? "", items, dropped };
   } finally {
     db.close();
   }
@@ -441,7 +527,11 @@ if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
   mkdirSync(RUN, { recursive: true });
   try {
-    if (cmd === "turns") out(rest.includes("--env") ? { ...turns(), codexAuthAt: codexAuthAt(), envNeed: envNeed(), projectStarts: projectStarts() } : { ...turns(), codexAuthAt: codexAuthAt() });
+    if (cmd === "turns") {
+      const since = rest.find((x) => x.startsWith("--moved="))?.slice("--moved=".length);
+      const env = rest.includes("--env");
+      out({ ...turns(), codexAuthAt: codexAuthAt(), ...(env ? { envNeed: envNeed(), projectStarts: projectStarts() } : {}), ...(since === undefined ? {} : { moved: moved(since) }) });
+    } else if (cmd === "transcript") out(transcript(rest[0]));
     else if (cmd === "save") out(await save(rest.includes("--live"), !rest.includes("--no-claude-config")));
     else if (cmd === "restore") out(await restore());
     else if (cmd === "claude-save") out(await claudeSave(rest[0] ?? ""));

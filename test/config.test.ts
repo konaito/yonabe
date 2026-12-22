@@ -37,6 +37,8 @@ test("おかしな設定は、既定に戻さずに止める", () => {
 // 変えると、今までに保存した鍵と退避を戻せなくなる。名前を変える作業で一緒に変えないよう、ここで固定する
 test("保存したものが頼っている名前は変えない", () => {
   expect(read("lib/crypto.ts")).toContain("info: enc.encode(`agent-cloud/${purpose}`)");
+  expect(read("lib/transcript.ts")).toContain('const PREFIX = "transcripts/"');
+  expect(read("lib/transcript.ts")).toContain('b.AGENT_CLOUD_SECRET, "transcript-key"');
   expect(read("env.ts")).toContain("AGENT_CLOUD_SECRET: string()");
   expect(read("container/state.mjs")).toContain('const LIVE_DB = ".agent-cloud-live.sqlite"');
   expect(read("durable-objects/workspace.ts")).toContain('defineDurableObject({ name: "workspace"');
