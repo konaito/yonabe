@@ -286,21 +286,60 @@ export const runFileBody = (r: Pick<Run, "repo" | "issue" | "branch" | "base">) 
 
 // ---- Claude の失敗の分け方
 
-const LIMIT = /\b429\b|\b529\b|rate[_ -]?limit|overloaded|hit your (usage )?limit|usage limit|limit reached|out of (extra )?usage|credit balance is too low|quota/i;
+const LIMIT = /\b429\b|\b529\b|rate[_ -]?limit|overloaded|hit your ([\w-]+ )?limit|usage limit|limit reached|out of (extra )?usage|credit balance is too low|quota/i;
 const AUTH = /could not authenticate|invalid api key|invalid x-api-key|authentication[_ ]error|\b401\b|\b403\b|permission[_ ]error|oauth (access )?token|not_found_error|\b404\b|model .*(not found|does not exist|not available)|please run \/login|logged out/i;
 
-/** 失敗の文から、リセットの時刻（ミリ秒）を読む。読めなければ null */
+/** 週の枠は7日で、いちばん長い。1日の余裕を足し、それより先の時刻は読み違いとみなす */
+const RESET_WITHIN = 8 * 86_400_000;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** Claude Code の文の「resets Dec 23, 3am (UTC)」「resets 3:30pm (Asia/Tokyo)」 */
+const RESETS = /\bresets?\s+(?:at\s+)?(?:([a-z]{3,9})\s+(\d{1,2})(?:,\s*(\d{4}))?(?:,|\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])m\s*\((UTC|GMT|[a-z_]+(?:\/[a-z0-9_+-]+)+)\)/i;
+
+function wallClock(zone: string): ((t: number) => number) | null {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  } catch {
+    return null;
+  }
+  return (t) => {
+    const at = Object.fromEntries(format.formatToParts(t).map((p) => [p.type, Number(p.value)]));
+    return Date.UTC(at.year, at.month - 1, at.day, at.hour, at.minute);
+  };
+}
+
+/** 夏時間の終わりで2回来る時刻は両方、始まりで飛ばされる時刻は空を返す */
+function instantsOf(wall: number, wallAt: (t: number) => number): number[] {
+  const offsets = [wall - 86_400_000, wall + 86_400_000].map((t) => wallAt(t) - t);
+  return [...new Set(offsets)].map((o) => wall - o).filter((t) => wallAt(t) === wall).sort((a, b) => a - b);
+}
+
+function spokenReset(text: string, now: number): number | null {
+  const m = RESETS.exec(text);
+  const wallAt = m && wallClock(m[7]);
+  if (!m || !wallAt) return null;
+  const [hour, minute] = [Number(m[4]), Number(m[5] ?? 0)];
+  if (hour < 1 || hour > 12 || minute > 59) return null;
+  const time = [(hour % 12) + (m[6].toLowerCase() === "p" ? 12 : 0), minute] as const;
+  const today = new Date(wallAt(now));
+  const year = today.getUTCFullYear();
+  let days: number[][];
+  if (m[1]) {
+    const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
+    const day = Number(m[2]);
+    if (month < 0) return null;
+    days = (m[3] ? [Number(m[3])] : [year, year + 1]).filter((y) => new Date(Date.UTC(y, month, day)).getUTCDate() === day).map((y) => [y, month, day]);
+  } else days = [0, 1].map((d) => [year, today.getUTCMonth(), today.getUTCDate() + d]);
+  return days.flatMap(([y, month, day]) => instantsOf(Date.UTC(y, month, day, ...time), wallAt)).find((t) => t > now) ?? null;
+}
+
+/** 失敗の文から、リセットの時刻（ミリ秒）を読む。読めないか、過去か、枠としてあり得ないほど先なら null */
 export function resetAtOf(text: string, now: number): number | null {
   const epoch = /\|(\d{10})(?:\D|$)/.exec(text);
-  if (epoch) return Number(epoch[1]) * 1000;
-  const iso = /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/.exec(text);
-  if (iso && /reset|retry|try again/i.test(text)) {
-    const t = Date.parse(iso[1]);
-    if (Number.isFinite(t) && t > now) return t;
-  }
+  const iso = /reset|retry|try again/i.test(text) && /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/.exec(text);
   const after = /retry[- ]after[^\d]{0,5}(\d{1,6})\s*(s|sec|seconds)?\b/i.exec(text);
-  if (after) return now + Number(after[1]) * 1000;
-  return null;
+  const read = [epoch && Number(epoch[1]) * 1000, iso && Date.parse(iso[1]), after && now + Number(after[1]) * 1000, spokenReset(text, now)];
+  return read.find((t): t is number => typeof t === "number" && t > now && t <= now + RESET_WITHIN) ?? null;
 }
 
 export function classifyFailure(text: string, now: number): RunError {
@@ -310,6 +349,10 @@ export function classifyFailure(text: string, now: number): RunError {
   if (AUTH.test(text)) return { kind: "auth", message: of("claude_auth") };
   return { kind: "transient", message: of("claude_error") };
 }
+
+/** 5時間の枠は最後まで待つ。週の枠は途中で戻ることがあり、コンテナの中でログインし直しても Yonabe には分からないので、止めるのは6時間までにする */
+const HOLD_AT_MOST = 6 * 3_600_000;
+export const holdUntil = (resetAt: number | null | undefined, now: number) => (resetAt && resetAt > now ? Math.min(resetAt, now + HOLD_AT_MOST) : now + 3_600_000);
 
 /** 429 の Retry-After。受け付けを再開する時刻までの秒数 */
 export const retryAfterSeconds = (until: number, now: number) => Math.max(1, Math.ceil((until - now) / 1000));

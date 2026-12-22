@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { stateOf, type Session } from "../../lib/history";
 import { msg } from "../../lib/messages";
-import type { Run } from "../../lib/runs";
+import { classifyFailure, type Run } from "../../lib/runs";
 import { alarmOf, api, boxes, boxOf, bucket, clock, countAlarms, crash, cut, cutStarts, endTurn, github, logs, MIN, node, pass, phaseOf, post, put, redeploy, reset, rpc, run, stored, threadOf, until, upgradeFrom } from "./cluster";
 
 const state = (id: string) => run(id).state;
@@ -623,4 +623,59 @@ test("main のイメージが古く写しを作れなくても、main の保存�
   expect(stored<{ object: string; live: boolean }[]>("backups")!.map((b) => b.live)).toEqual([false, true]);
   expect(copies()).toBeUndefined();
   expect(stored<{ event: string }[]>("log")!.filter((n) => n.event === "claude-config-failed")).toHaveLength(1);
+});
+
+const HOUR = 60 * MIN;
+const WEEKLY = "Claude API rate limit reached. Try again later. You've hit your weekly limit · resets Dec 23, 3am (UTC)";
+const KEY = { kind: "api-key", value: "sk-ant-api03-" + "K".repeat(40) };
+const ask = () => api.createRun({ repo: "octo/app", issue: 900, source: null, model: null }, "t_1", null);
+async function hitLimit(failure: string) {
+  const r = await post();
+  await running(r.id);
+  endTurn(threadOf(run(r.id)), { status: "failed", failure });
+  await until("the run hits the limit", () => state(r.id) === "failed");
+  return run(r.id);
+}
+
+test("週の利用上限は、run にリセットの時刻を書き、新しい run は6時間だけ止める。続けて当たれば、また6時間止める（#103）", async () => {
+  for (let i = 0; i < 2; i++) {
+    const r = await hitLimit(WEEKLY);
+    expect(r.error).toMatchObject({ kind: "limit", resetAt: Date.UTC(2026, 11, 23, 3) });
+    const held = await ask();
+    expect([held.status, held.error?.code]).toEqual([429, "claude_limit_hold"]);
+    expect(held.retryAfter! * 1000).toBeGreaterThan(5.9 * HOUR);
+    expect(held.retryAfter! * 1000).toBeLessThanOrEqual(6 * HOUR);
+    await pass(6 * HOUR);
+  }
+  expect((await ask()).status).toBe(202);
+});
+
+test("6時間より早くリセットされるなら、その時刻まで止める（#103）", async () => {
+  await hitLimit("You've hit your limit · resets 5:30am (UTC)");
+  expect(stored<{ until: number }>("claudeHold")!.until).toBe(Date.UTC(2026, 11, 16, 5, 30));
+});
+
+test("Claude の認証の情報を保存するか消すと、利用上限の止めを解く（#103）", async () => {
+  for (const change of [() => api.setKey(KEY), () => api.deleteKey()]) {
+    await reset({ MAX_CONTAINERS: "2" });
+    await hitLimit(WEEKLY);
+    expect((await ask()).status).toBe(429);
+    await change();
+    expect((await ask()).status).toBe(202);
+  }
+});
+
+test("認証の情報を替える前に始まった run の失敗が後から届いても、新しい run を止めない（#103）", async () => {
+  for (const change of [() => api.setKey(KEY), () => api.deleteKey()]) {
+    await reset({ MAX_CONTAINERS: "2" });
+    const old = await post();
+    await running(old.id);
+    await pass(MIN);
+    const { session } = stored<Record<string, { session: string }>>("boxes")![old.container!];
+    await change();
+    await node("main").unitRun(old.container!, session, "did", [old.id, { do: "stop", error: classifyFailure(WEEKLY, clock()) }, 1]);
+    expect(run(old.id).error?.kind).toBe("limit");
+    expect(stored("claudeHold")).toBeUndefined();
+    expect((await ask()).status).toBe(202);
+  }
 });

@@ -124,6 +124,7 @@ import {
   containerIdOf,
   failureComment,
   hashToken,
+  holdUntil,
   isActive,
   isModel,
   modelFor,
@@ -549,13 +550,19 @@ class WorkspaceObject extends DurableObject<Env> {
   /** 認証の情報は動いている t3 の環境変数に残るので、変えたら止める。新しいものは次の起動から使う */
   async setKey(a: ClaudeAuth) {
     await this.kv.put("apiKey", { kind: a.kind, box: await seal(a.value, this.env.AGENT_CLOUD_SECRET, CLAUDE_PURPOSE[a.kind]), savedAt: Date.now() } satisfies StoredKey);
+    await this.releaseClaudeHold();
     await this.note("key-saved", { kind: a.kind });
     await this.stop("key-changed");
   }
   async deleteKey() {
     await this.kv.delete("apiKey");
+    await this.releaseClaudeHold();
     await this.note("key-deleted");
     await this.stop("key-changed");
+  }
+  private async releaseClaudeHold() {
+    await this.kv.put("claudeChangedAt", Date.now());
+    await this.kv.delete("claudeHold");
   }
 
   // ---- GitHub
@@ -2406,9 +2413,9 @@ class WorkspaceObject extends DurableObject<Env> {
     const now = Date.now();
     if (questions) r.questions = questions;
     await this.endRun(r, "failed", error);
-    if (error.kind === "limit") {
-      const until = error.resetAt && error.resetAt > now ? error.resetAt : now + 3_600_000;
-      await this.kv.put("claudeHold", { until, message: error.message } satisfies ClaudeHold);
+    const changedAt = (await this.kv.get<number>("claudeChangedAt")) ?? 0;
+    if (error.kind === "limit" && (r.startedAt ?? r.createdAt) >= changedAt) {
+      await this.kv.put("claudeHold", { until: holdUntil(error.resetAt, now), message: error.message } satisfies ClaudeHold);
       // 同じ鍵で続けても同じ上限に当たるので、まだ頼みを送っていない run も同じ理由で終える。Claude を使わない決まった命令の run は残す
       const waiting = (x: Run) => usesClaude(x) && (x.state === "queued" || (x.state === "starting" && x.startedAt === undefined));
       for (const q of (await this.activeRuns()).filter(waiting)) await this.endRun(q, "failed", { ...error, message: msg("claude_limit_previous", { reason: error.message }) });

@@ -234,7 +234,7 @@ Each run's session gets a container of its own. One container is always kept fre
 | `limits.parallelRuns` | `2` | Runs at the same time, 1 to 4 |
 | `limits.runMinutes` | `30` | Longest single run |
 
-If Claude hits a usage limit (429, overloaded, "hit your limit"), Yonabe does not retry. It records the reset time on the run and refuses new runs until then. Those 429 responses carry `Retry-After`, the number of seconds until Yonabe accepts runs again. Authentication and permission errors stop at once. Other errors are retried up to 3 times, after 1, 2 and 4 minutes.
+If Claude hits a usage limit (429, overloaded, "hit your limit"), Yonabe does not retry. It records the reset time on the run and refuses new runs until then, for at most 6 hours, or for 1 hour if it cannot read the time. Saving or deleting the Claude credentials on the page lifts this at once. Those 429 responses carry `Retry-After`, the number of seconds until Yonabe accepts runs again. Authentication and permission errors stop at once. Other errors are retried up to 3 times, after 1, 2 and 4 minutes.
 
 Issue text and comments come from anyone who can write on the issue. Only text written by the owner, organization members and collaborators (OWNER, MEMBER, COLLABORATOR) goes to Claude; for an issue opened by anyone else, Claude gets the title only. That text is still marked as untrusted input. Claude Code is also blocked from pushing to the default branch, force pushing, deleting branches, merging pull requests and printing tokens. Those checks read the commands Claude runs and can be bypassed, so turn on branch protection or rulesets on GitHub as well.
 
