@@ -25,6 +25,7 @@ const deps = (lang: Lang = "en") =>
     unit: (id: string) => node(`container:${id}`),
     sandbox: (id: string) => containerOf(id).openSandbox(),
     assets,
+    transcript: async () => null,
   }) as unknown as Parameters<typeof relay>[1];
 const page = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document", ...headers } });
 const call = (path: string, headers: Record<string, string> = {}) => new Request(`${ORIGIN}${path}`, { headers: { accept: "application/json", "sec-fetch-dest": "empty", ...headers } });
@@ -159,6 +160,22 @@ test("履歴の台の行を開くと、台を起こしてその会話の道を�
   expect(stored<{ apiOnly: boolean }>("session", `container:${busy.container}`)?.apiOnly).toBe(false);
   await pass(5 * MIN);
   expect(phaseOf(`container:${busy.container}`)).toBe("running");
+});
+
+test("写しのある会話は、止まった台のときだけ写しの画面へ移る。起動の途中は待つ画面のまま、動いたら普通の画面を開く（#95）", async () => {
+  const r = await stoppedUnit();
+  const unit = r.container!;
+  const copied = { ...deps(), transcript: async () => ({ dropped: [], view: {}, items: {} }) } as unknown as Parameters<typeof relay>[1];
+  const open = () => relay(page(`/threads/${envOf(unit)}/${run(r.id).threadId}`), copied);
+  const boots = boxOf(unit).boots;
+  const reading = await open();
+  expect([reading.status, reading.headers.get("location")?.startsWith("/guest?share=")]).toEqual([302, true]);
+  expect(boxOf(unit).boots).toBe(boots);
+  expect(await ledger.openSession(run(r.id).threadId!)).toMatchObject({ ok: true, phase: "starting" });
+  const waiting = await open();
+  expect([waiting.status, (await waiting.text()).includes('data-unit-phase="starting"')]).toEqual([503, true]);
+  await until("unit running", () => phaseOf(`container:${unit}`) === "running");
+  expect((await open()).status).toBe(200);
 });
 
 test("知らない environmentId はページに 404 の画面、fetch に 404。main の id をまだ読めていなければ main へ送る", async () => {

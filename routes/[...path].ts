@@ -5,6 +5,7 @@ import { errorBody, msg, pickLang } from "../lib/messages";
 import { relayable } from "../lib/proxy";
 import { relay as relayTo } from "../lib/relay";
 import { T3_CLIENT_DIR } from "../lib/t3-client";
+import { readTranscript, type TranscriptBindings } from "../lib/transcript";
 import { unitContainer } from "../lib/units";
 
 const relay = defineHandler(async (c) => {
@@ -17,6 +18,7 @@ const relay = defineHandler(async (c) => {
     unit: unitWorkspace,
     sandbox: (id) => (id === MAIN_CONTAINER ? containerOf(MAIN_CONTAINER) : unitContainer(id)).openSandbox(),
     assets: { fetch: (path, headers) => c.env.ASSETS.fetch(new Request(new URL(T3_CLIENT_DIR + path, req.url), { headers })) },
+    transcript: (env, thread) => readTranscript(env, thread, c.env as unknown as TranscriptBindings),
   });
 });
 

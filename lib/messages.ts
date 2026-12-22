@@ -266,6 +266,11 @@ const ERRORS = {
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
     "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
   ],
+  transcript_missing: ["Yonabe has no copy of this conversation, or of this part of it", "この会話か、この部分の写しがありません"],
+  transcript_read_only: [
+    "Not sent. This is a copy, and the container is stopped. Copy your text, press \"Start and continue\" at the top, and send it there",
+    "送っていません。止まっている会話の写しです。書いた文をコピーし、上の「起こして続ける」を押してから、開いた画面で送ってください",
+  ],
   environment_not_found: ["No container has this conversation. Open it from the history in Yonabe", "この会話のコンテナが見つかりません。Yonabe の履歴から開いてください"],
   session_other_container: [
     "This session runs in another container. Opening it from the history is not supported yet",
@@ -562,6 +567,23 @@ const UNIT = {
   unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
+/** 写しを読む画面（lib/transcript-view.ts）の上に出す文 */
+const READ = {
+  title: ["Reading a copy. The container is stopped.", "写しを読んでいます。コンテナは止まっています。"],
+  halted_question: ["It stopped while waiting for your answer. Start it to answer.", "質問の答えを待っている途中で止まりました。起こすと答えられます。"],
+  halted_approval: ["It stopped while waiting for your approval. The request is cancelled, so start it and ask again.", "承認を待っている途中で止まりました。この承認は取り消されるので、起こしてから頼み直してください。"],
+  halted_working: ["It stopped in the middle of its work.", "作業の途中で止まりました。"],
+  copied: ["Copied {time}.", "{time} の写しです。"],
+  without: ["Attachments and per-turn diffs are not in the copy.", "添付と、ターンごとの差分は入っていません。"],
+  partial: ["Some long or old parts were left out.", "長い部分か古い部分を省いています。"],
+  start: ["Start and continue", "起こして続ける"],
+  starting: ["Starting the container. This conversation opens when it is ready.", "コンテナを起こしています。起きたら、この会話を開きます。"],
+  failed: ["Could not start the container", "コンテナを起こせませんでした"],
+  waited: ["It is taking longer than expected. Try again.", "思ったより時間がかかっています。もう一度押してください。"],
+  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
+  yonabe: ["Open Yonabe", "Yonabe を開く"],
+} as const satisfies Record<string, Pair>;
+
 /** /yonabe の script が使う文。textContent に入れるので、HTML の印を書かない */
 const SCRIPT = {
   phase_stopped: ["Stopped", "止まっています"],
@@ -707,6 +729,7 @@ const SCRIPT = {
   history_ended: ["To continue, ask for a new branch from the latest default branch", "続きは、最新の既定のブランチから新しいブランチを切るよう頼んでください"],
   history_starting: ["Opens once Yonabe has started", "起動してから開きます"],
   history_failed: ["Could not read the history", "履歴を読めませんでした"],
+  history_read: ["Read without starting", "起こさずに読む"],
   session_failed: ["Could not open it ({status})", "開けませんでした（{status}）"],
   env_failed: ["Could not read the repository environment variables", "repo の環境変数を読めませんでした"],
   env_saved: ["Saved. Claude Code reads it from the next Bash command", "保存しました。Claude Code は次の Bash から読みます"],
@@ -751,7 +774,7 @@ const CHAT = {
   unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
-export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT };
+export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT, READ };
 
 export type Code = keyof typeof ERRORS;
 type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
@@ -818,3 +841,4 @@ export const linkText = (key: keyof typeof LINK, lang: Lang, repo: string): stri
 export const chatText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(CHAT).map(([k, v]) => [k, v[at(lang)]]));
 export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));
 export const unitText = (lang: Lang) => Object.fromEntries(Object.entries(UNIT).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof UNIT, string>;
+export const readText = (lang: Lang) => Object.fromEntries(Object.entries(READ).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof READ, string>;

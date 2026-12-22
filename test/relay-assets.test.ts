@@ -35,7 +35,8 @@ function setup(opts: { containerCsp?: string } = {}) {
   };
   const deps: RelayDeps = {
     lang: "en",
-    ledger: { relayInfo: async () => ({ main: { bearer: "token-main" }, environments: {}, up: [] }), suspect: async () => {} },
+    ledger: { relayInfo: async () => ({ main: { bearer: "token-main" }, environments: {}, up: [] }), environmentView: async () => null, suspect: async () => {} },
+    transcript: async () => null,
     unit: () => ({ unitAccess: async () => null, unitSuspect: async () => {} }),
     sandbox: async () => container,
     assets: {
