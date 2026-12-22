@@ -149,7 +149,7 @@ bun run setup --domain yonabe.example.com
 
 トークンとClaudeの鍵の値は、コンテナに入れません。GitHubとAnthropicへの通信はWorkerが受けて、Workerが値を付けます。Claudeの鍵を付けるのは、推論と、organizationの設定の取得に使う道だけです。AnthropicのほかのAPIには付けません。コンテナの中のClaude Codeは値を読めませんが、トークンの権限で操作することはできます。runを流すなら、トークンはclassicではなく、runを流すリポジトリだけに絞ったfine-grained tokenにしてください。runは専用のコンテナで動き、そのコンテナからGitHubへの書き込みは、runのリポジトリだけに絞ります。gitとRESTの読みは同じownerまでです。GraphQLの読みは絞れないので、fine-grained tokenを勧めることは変わりません（[docs/03](docs/03-credentials.md)の「台のrepoに絞る」）。
 
-トークンを保存したら、「repo を開く」に`owner/repo`を入れます。cloneして、T3 Codeのプロジェクトに足します。T3 Codeの画面のPRボタンは、いつも既定のトークンを使います。ほかのownerのリポジトリでは、Claude CodeにPRを出すよう頼んでください。
+トークンを保存したら、「repo を開く」に`owner/repo`を入れます。Yonabeが専用のコンテナを起こし、その中にcloneして、新しい会話を開きます。T3 Codeの画面のPRボタンは、いつも既定のトークンを使います。ほかのownerのリポジトリでは、Claude CodeにPRを出すよう頼んでください。
 
 画面で消しても、トークンは無効になりません。GitHubやAnthropicの側でも消してください。詳しくは[docs/03-credentials.md](docs/03-credentials.md)にあります。
 

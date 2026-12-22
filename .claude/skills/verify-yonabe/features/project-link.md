@@ -47,7 +47,7 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
   - 台数2で台が動いたまま入口から頼むと、`link_container_limit` になる
 
 ## Gotchas
-- 一度 repo を開くと、t3 の新しい会話の既定がその repo になる。「or start without a project」を押してから送る
+- `main` で一度プロジェクトの会話を開くと、t3 の新しい会話の既定がそのプロジェクトになる。「repo を開く」は専用の台で開くので、`main` の既定は変わらない（#97）。「or start without a project」を押してから送る
 - `/yonabe` の「開く」で下書きに着いても、パンくずの `nav ol .lucide-message-square-dashed` が出るまで送らない。入力欄はこの印より先に出ることがある。印の前に文を入れて送ると、前に開いた repo の会話になったことがある（#9 で1回）。docs/08 のとおり、書きかけの文があると画面のスクリプトは No project に選び直さない
 - 候補の選び方を本物のターンで見るときは、Claude が非公開の repo を選んで clone することがある（#9 で5回。うち2回は頼んだものと違う repo だった）。選ばれたら `starting` のうちに `POST /yonabe/api/links/revert` で戻す。依頼は読むだけにし、試験用の repo の外で書き込みが起きる依頼は送らない
 - `starting` のうちに戻しても、clone は済んでいることがある。#81 では、戻した repo が次の `find` で `already in the container` と出た。clone した repo は、手元の退避にも残る

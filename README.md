@@ -149,7 +149,7 @@ Add workflow permission if you want to push changes to `.github/workflows`. Eith
 
 The token and the Claude key never enter the container. The Worker receives the container's traffic to GitHub and Anthropic and adds the credential there. The Claude key is added only to the requests Claude Code needs for model calls and for your organization's settings, not to other Anthropic APIs. Claude Code inside the container cannot read the values, but it can still act with the token's permissions. If you use runs, use a fine-grained token limited to the repositories you run on, not a classic token. Each run gets its own container. The Worker lets that container write to GitHub only in the run's repository, and read with git and REST only within the same owner. It cannot narrow GraphQL reads, so the advice to use a fine-grained token still holds (see "台のrepoに絞る" in [docs/03](docs/03-credentials.md)).
 
-Once a token is saved, enter `owner/repo` under **Open a repository** to clone it and add it to T3 Code. T3 Code's own pull request button always uses the default token. For other owners, ask Claude Code to open the pull request.
+Once a token is saved, enter `owner/repo` under **Open a repository**. Yonabe starts a container for it, clones the repository there and opens a new conversation. T3 Code's own pull request button always uses the default token. For other owners, ask Claude Code to open the pull request.
 
 Deleting a credential on the page does not revoke it. Revoke it at GitHub or Anthropic too. Details, in Japanese: [docs/03-credentials.md](docs/03-credentials.md).
 

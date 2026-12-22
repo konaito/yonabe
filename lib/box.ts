@@ -1,7 +1,7 @@
 // main 以外の台（同じ Workspace のクラスの、container:<id> という名前の Durable Object）と、台帳との呼び合い（#32、docs/10-containers.md）。
 // 台帳から台へ（UnitApi）の中で台は台帳を呼ばず、台から台帳へ（LedgerApi）は台の alarm の中からだけ呼ぶ。呼び合いを輪にせず、互いに待たないため。
 // 台のコンテナを触るのは台だけにする。台帳が値を置くときに、止めた台のコンテナを起こさないため。
-// 画面から repo を開く仕事は main だけが進める。つなぎは、台に置く対象の会話を起こすところだけを台が進める（#63）。
+// つなぎは対象の会話を起こすところだけを、画面から repo を開く仕事は clone を、台が進める（#63、#97）。
 // 台は、台帳から仕事があると知らされたとき（unitLinkReady）だけ台帳に聞く。run だけの台の見回りに呼び出しを足さない。
 // run は、その台に割り当てた分だけを台が進める（lib/run-driver.ts）。記録と判断は台帳が持ち、止まったときに失敗にするのも台帳である（#50）
 // 履歴は、台が自分の t3 の一覧を台帳へ送り、台帳がその台の行として控える（#42）
@@ -12,8 +12,9 @@ import { listThreads, readThreads, type T3Call, type T3List, type T3Thread } fro
 import { parseStarts, threadPathOf, type LinkDone, type LinkWork, type UnitThreadView } from "./links";
 import { applyT3Defaults, Lifecycle, type Env, type Ledger, type LedgerKey, type Result, type Session, type Unit } from "./lifecycle";
 import { readLimits, type Limits, type StopReason } from "./limits";
-import { msg, type Text } from "./messages";
+import { msg, textOf, type Text } from "./messages";
 import { message } from "./redact";
+import type { RepoDone, RepoWork } from "./repo-job";
 import { remoteRunLedger, RunDriver, t3Unauthorized, type RunLedger } from "./run-driver";
 import { isT3Providers } from "./t3-settings";
 
@@ -40,9 +41,10 @@ export type LedgerApi = {
   unitEnvReports(id: string, session: string, raw: unknown): Promise<void>;
   /** RunLedger の1つを、この台の run に対して呼ぶ */
   unitRun(id: string, session: string, op: string, args: unknown[]): Promise<unknown>;
-  /** この台で起こす対象の会話。まだ起こせなければ null（#63） */
-  unitLinkWork(id: string, session: string): Promise<LinkWork | null>;
+  /** この台で起こす対象の会話（#63）か、画面から開く repo（#97）。まだ始められなければ null */
+  unitLinkWork(id: string, session: string): Promise<LinkWork | RepoWork | null>;
   unitLinkDone(id: string, session: string, link: string, done: LinkDone): Promise<void>;
+  unitRepoDone(id: string, session: string, done: RepoDone): Promise<void>;
 };
 export type UnitStart = { id: string; session: string; apiOnly: boolean; limits: Limits; used: number };
 export type Applied = { ok: true; applied: boolean } | { ok: false; error: string; stopped: boolean };
@@ -59,8 +61,10 @@ export type UnitApi = {
   unitSuspect(): Promise<void>;
   unitOpen(): Promise<void>;
   unitView(): Promise<UnitView>;
-  /** 起こす対象の会話があると知らせる。台は次の alarm で台帳に聞く（#63） */
+  /** 起こす対象の会話か、開く repo があると知らせる。台は次の alarm で台帳に聞く（#63、#97） */
   unitLinkReady(): Promise<void>;
+  /** 動いていて、会話がまだ1つも無いか（#97） */
+  unitUnused(): Promise<boolean>;
   /** 対象の会話の最初の文と、戻しても残るもの。台が動いていなければ null */
   unitThreadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null>;
 };
@@ -78,7 +82,6 @@ export function roleOf(name: string | undefined, key: string | undefined): Role 
 type Unsettled = { session: string; ranMs: number };
 const LINK_PENDING = "linkPending";
 const none = async () => {};
-const no = async () => false;
 
 export class Box {
   readonly life: Lifecycle;
@@ -166,16 +169,29 @@ export class Box {
   }
 
   /**
-   * 台帳に知らされたときだけ、起こす対象の会話を聞き、repo を開いて会話を起こす。知らせは先に消すので、
-   * 台帳に届かなかったときは、main の次の見回りが知らせ直す
+   * 台帳に知らされたときだけ仕事を聞き、repo を開く。つなぎの仕事なら会話も起こす。
+   * 知らせは台帳が結果を受けてから消す。画面から開くときは main が止まっていることがあり、知らせ直す見回りが無い
    */
   private async linkTick(): Promise<boolean> {
     if ((await this.ctx.storage.get<boolean>(LINK_PENDING)) !== true) return false;
     const s = await this.life.session();
     if (!s) return false;
-    await this.ctx.storage.delete(LINK_PENDING);
     const w = await this.ledger.unitLinkWork(this.id, s.id);
-    if (!w) return false;
+    if (w && "open" in w) await this.ledger.unitRepoDone(this.id, s.id, await this.openRepo(w.open));
+    else if (w) await this.startLinked(s.id, w);
+    await this.ctx.storage.delete(LINK_PENDING);
+    return w !== null;
+  }
+  private async openRepo(repo: string): Promise<RepoDone> {
+    const t0 = Date.now();
+    try {
+      const { cloned, added } = await this.container.openRepo(repo);
+      return { cloned, added, ms: Date.now() - t0 };
+    } catch (e) {
+      return { error: textOf(e) };
+    }
+  }
+  private async startLinked(session: string, w: LinkWork) {
     let done: LinkDone;
     try {
       let threadId = w.retry ? await this.findLaunched(w) : null;
@@ -189,8 +205,7 @@ export class Box {
     } catch (e) {
       done = { error: message(e) };
     }
-    await this.ledger.unitLinkDone(this.id, s.id, w.link, done);
-    return true;
+    await this.ledger.unitLinkDone(this.id, session, w.link, done);
   }
   /** 前の試みが途中で切れていたら、そのスレッドを使う。題は元の会話と同じなので、控えが決めたブランチの名前で見分ける */
   private async findLaunched(w: LinkWork): Promise<string | null> {
@@ -234,7 +249,6 @@ export class Box {
       activeLinks: async () => [],
       failLink: none,
       dropLostTargets: none,
-      runRepoJob: no,
       runTick: async () => {
         const r = await this.runs.tick();
         if (r.started) this.life.startedRun = true;
@@ -335,6 +349,10 @@ export class Box {
   async linkReady() {
     await this.ctx.storage.put(LINK_PENDING, true);
     if ((await this.life.session())?.phase === "running") await this.ctx.storage.setAlarm(Date.now());
+  }
+  async unused(): Promise<boolean> {
+    if ((await this.life.session())?.phase !== "running" || !(await this.container.running())) return false;
+    return !(await listThreads(await this.t3())).threads.length;
   }
   async threadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null> {
     if ((await this.life.session())?.phase !== "running" || !(await this.container.running())) return null;
@@ -438,6 +456,9 @@ export class UnitHost {
   }
   async linkReady(): Promise<void> {
     await (await this.unit())?.linkReady();
+  }
+  async unused(): Promise<boolean> {
+    return (await this.unit())?.unused() ?? false;
   }
   async threadView(threadId: string, base: string | null, branch: string): Promise<UnitThreadView | null> {
     return (await this.unit())?.threadView(threadId, base, branch) ?? null;

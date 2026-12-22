@@ -1164,5 +1164,167 @@
     "runFiles": {}
    }
   }
+ },
+ "repoQueued": {
+  "now": 1797390000000,
+  "nodes": {
+   "main": {
+    "store": {
+     "githubTokens": [
+      {
+       "owner": null,
+       "kind": "pat",
+       "user": {
+        "id": 1,
+        "login": "octo",
+        "name": null
+       },
+       "box": "K344b35LNL4FFnDqHj4/MRceCuETIDko4/DF2gc8k3H2ccQx",
+       "savedAt": 1
+      }
+     ],
+     "apiTokens": [
+      {
+       "id": "t_1",
+       "name": "check",
+       "repo": null,
+       "hash": "",
+       "createdAt": 1,
+       "lastUsedAt": null,
+       "allow": [
+        "*"
+       ],
+       "text": true
+      }
+     ],
+     "repoJob": {
+      "name": "octo/app",
+      "state": "queued",
+      "at": 1797390000000,
+      "tries": 0
+     },
+     "session": {
+      "id": "uuid:000000900001",
+      "phase": "starting",
+      "startedAt": 1797390000000,
+      "lastTurnAt": 1797390000000,
+      "turnActive": false,
+      "savedAt": 1797390000000,
+      "marks": {},
+      "tries": 0,
+      "apiOnly": false
+     }
+    },
+    "alarm": 1797390000000
+   }
+  },
+  "bucket": {},
+  "boxes": {}
+ },
+ "repoOpening": {
+  "now": 1797390000000,
+  "nodes": {
+   "main": {
+    "store": {
+     "githubTokens": [
+      {
+       "owner": null,
+       "kind": "pat",
+       "user": {
+        "id": 1,
+        "login": "octo",
+        "name": null
+       },
+       "box": "K344b35LNL4FFnDqHj4/MRceCuETIDko4/DF2gc8k3H2ccQx",
+       "savedAt": 1
+      }
+     ],
+     "apiTokens": [
+      {
+       "id": "t_1",
+       "name": "check",
+       "repo": null,
+       "hash": "",
+       "createdAt": 1,
+       "lastUsedAt": null,
+       "allow": [
+        "*"
+       ],
+       "text": true
+      }
+     ],
+     "repoJob": {
+      "name": "octo/app",
+      "state": "opening",
+      "at": 1797390000000,
+      "tries": 1
+     },
+     "session": {
+      "id": "uuid:000000900001",
+      "phase": "running",
+      "startedAt": 1797390000000,
+      "lastTurnAt": 1797390000000,
+      "turnActive": false,
+      "savedAt": 1797390000000,
+      "marks": {
+       "container": 0,
+       "restored": 0,
+       "t3": 0,
+       "ready": 0
+      },
+      "tries": 0,
+      "apiOnly": false,
+      "environment": "uuid:000000000002",
+      "cluesAt": 1797390000000
+     },
+     "bearer": {
+      "box": "v9jcZ/R4jDdGOxo4eEjD0FFRb1Bx9sdHqkV0PTsl4GuTnWe+N6w=",
+      "issuedAt": 1797390000000
+     },
+     "environments": {
+      "uuid:000000000002": "main"
+     },
+     "log": [
+      {
+       "at": 1797390000000,
+       "event": "project-clues-failed",
+       "owner": null,
+       "error": "Not found. The name is wrong, or the token has no access"
+      },
+      {
+       "at": 1797390000000,
+       "event": "started",
+       "marks": {
+        "container": 0,
+        "restored": 0,
+        "t3": 0,
+        "ready": 0
+       },
+       "restored": false
+      }
+     ]
+    },
+    "alarm": 1797390000000
+   }
+  },
+  "bucket": {},
+  "boxes": {
+   "main": {
+    "up": true,
+    "home": {
+     "environment": "uuid:000000000002",
+     "threads": {},
+     "repos": [],
+     "claude": {},
+     "t3Defaults": [
+      "/home/node/.t3/userdata/settings.json",
+      "claude-opus-5-5",
+      ""
+     ]
+    },
+    "boots": 1,
+    "runFiles": {}
+   }
+  }
  }
 }

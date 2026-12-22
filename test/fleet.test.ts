@@ -152,6 +152,7 @@ function ledgerApi(): LedgerApi {
     unitModel: () => up(async () => "claude-opus-5-5"),
     unitLinkWork: (id) => up(async () => (linkAsks.push(id), null)),
     unitLinkDone: () => up(async () => {}),
+    unitRepoDone: () => up(async () => {}),
     unitSessions: (id, s, batch) =>
       up(async () => {
         await fleet.known(id, s);
@@ -191,6 +192,7 @@ function unitApi(id: string): UnitApi {
     unitOpen: async () => h().open(),
     unitView: async () => h().view(),
     unitLinkReady: async () => h().linkReady(),
+    unitUnused: async () => h().unused(),
     unitThreadView: async (t, b, br) => h().threadView(t, b, br),
   };
 }

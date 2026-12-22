@@ -54,7 +54,7 @@ import { claudeLaunchEnv, githubPlaceholder, type EgressFrom, type EgressSecrets
 import { EGRESS_CA } from "../lib/egress-intercept";
 import { Fleet, unitName, usedBy, type Environments } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
-import { applyT3Defaults, Lifecycle, pending, type Env, type LedgerKey, type Phase, type RepoJob, type Result, type Session, type Unit } from "../lib/lifecycle";
+import { applyT3Defaults, Lifecycle, type Env, type LedgerKey, type Phase, type Result, type Session, type Unit } from "../lib/lifecycle";
 import {
   checkOverrides,
   containerLimit,
@@ -88,6 +88,7 @@ import {
   modelOf,
   needsStop,
   newLink,
+  newLinkId,
   parseStarts,
   pastSessions,
   POLL_MS,
@@ -113,6 +114,8 @@ import { McpRegistry } from "../lib/mcp-registry";
 import type { McpCall } from "../lib/mcp-servers";
 import { AppError, msg, textOf, type Code, type Text } from "../lib/messages";
 import { message } from "../lib/redact";
+import { pending, repoJobSeen, worn, type RepoDone, type RepoJob, type RepoWork } from "../lib/repo-job";
+import { isEnvironmentId } from "../lib/routing";
 import { routingOn, type RelayInfo } from "../lib/relay";
 import { isRunOp, RunDriver, type RunAct, type RunFailure, type RunLedger, type SeenThread, type TaskAct } from "../lib/run-driver";
 import {
@@ -228,7 +231,6 @@ class WorkspaceObject extends DurableObject<Env> {
     activeLinks: () => this.activeLinks(),
     failLink: (id, error) => this.failLink(id, error),
     dropLostTargets: (savedAt) => this.dropLostTargets(savedAt),
-    runRepoJob: () => this.runRepoJob(),
     runTick: () => this.runTick(),
     canStartRun: async () => (await this.nextRun(MAIN_CONTAINER)) !== null,
     failActiveRuns: (reason) => this.failRunsAt(MAIN_CONTAINER, reason),
@@ -258,7 +260,7 @@ class WorkspaceObject extends DurableObject<Env> {
     console.log(JSON.stringify({ workspace: event, ...data }));
   }
 
-  // ---- 台帳と台（lib/box.ts、lib/fleet.ts、docs/10-containers.md）。main 以外の台を起こすのは、API の run だけである（#50）
+  // ---- 台帳と台（lib/box.ts、lib/fleet.ts、docs/10-containers.md）。main 以外の台を起こすのは、API の run（dispatchRuns）と人（openUnit）だけである
 
   private readonly host = new UnitHost(this.ctx.storage, this.ctx.id?.name, (id) => new Box(this.ctx, this.env, id, unitContainer(id), Workspace.get(MAIN_CONTAINER)));
   private ledgerOnly() {
@@ -367,10 +369,10 @@ class WorkspaceObject extends DurableObject<Env> {
     if (!isRunOp(op)) throw new Error(`not a run operation: ${op}`);
     return (this.runLedger(id)[op] as (...a: unknown[]) => Promise<unknown>)(...args);
   }
-  async unitLinkWork(id: string, session: string): Promise<LinkWork | null> {
+  async unitLinkWork(id: string, session: string): Promise<LinkWork | RepoWork | null> {
     await this.ledgerOnly();
     await this.fleet.known(id, session);
-    return this.linkWork(id);
+    return (await this.repoWork(id)) ?? this.linkWork(id);
   }
   async unitLinkDone(id: string, session: string, link: string, done: LinkDone): Promise<void> {
     await this.ledgerOnly();
@@ -417,6 +419,9 @@ class WorkspaceObject extends DurableObject<Env> {
   unitLinkReady() {
     return this.host.linkReady();
   }
+  unitUnused() {
+    return this.host.unused();
+  }
   unitThreadView(threadId: string, base: string | null, branch: string) {
     return this.host.threadView(threadId, base, branch);
   }
@@ -434,7 +439,7 @@ class WorkspaceObject extends DurableObject<Env> {
       this.kv.get<Text>("lastError"),
       this.tokens(),
       this.kv.get<Chosen>("githubDefault"),
-      this.kv.get<RepoJob>("repoJob"),
+      this.repoJob(),
       this.kv.get<RestoreFallback>("restoreFallback"),
       this.kv.get<number>("envRev"),
     ]);
@@ -454,7 +459,7 @@ class WorkspaceObject extends DurableObject<Env> {
       lastError: lastError ?? null,
       key: key ? { kind: key.kind ?? ("api-key" as ClaudeKind), savedAt: key.savedAt } : null,
       github: tokens.map((t) => ({ owner: t.owner, kind: t.kind, login: t.user.login, savedAt: t.savedAt, isDefault: t === main })),
-      repo: repo ? { name: repo.name, state: repo.state, at: repo.at, error: repo.error ?? null } : null,
+      repo: repo ? { name: repo.name, state: repo.state, at: repo.at, error: repo.error ?? null, environment: repo.state === "ready" && repo.container ? await this.environmentOf(repo.container) : null } : null,
       backup: backups?.[0] ? { at: backups[0].at, size: backups[0].size, live: backups[0].live } : null,
       restoreFallback: fallback ?? null,
       usage: { month: monthOf(now), usedMs: usedBy({ now, usage, main: s, units }), limitMs: l.monthMs },
@@ -483,7 +488,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * 人が main 以外の台を開く。止まった台の画面の「起こす」、履歴の「開く」、No project の会話から始める repo の会話（#63）が呼ぶ。
+   * 人が main 以外の台を開く。止まった台の画面の「起こす」、履歴の「開く」、画面の「リポジトリを開く」（#97）、No project の会話から始める repo の会話（#63）が呼ぶ。
    * 数え方は main と同じ。上限に当たれば起こさず理由を返す
    */
   private async openUnit(id: string): Promise<Result> {
@@ -734,54 +739,110 @@ class WorkspaceObject extends DurableObject<Env> {
     return { repos: [...seen.values()], errors };
   }
 
-  /**
-   * repo を開く。止まっていれば起こし、無ければ clone、あれば取り込み、t3 のプロジェクトに足す。
-   * 受け付けるとすぐ返り、進み具合は status の repo に出る。同じ repo で何度呼んでもよい
-   */
-  async openRepo(name: string): Promise<Result> {
-    const now = await this.kv.get<RepoJob>("repoJob");
-    if (now && pending(now)) return now.name.toLowerCase() === name.toLowerCase() ? { ok: true } : { ok: false, error: msg("repo_busy", { repo: now.name }) };
-    const t = tokenFor(await this.tokens(), name);
-    const owner = name.split("/")[0];
-    if (!t) return { ok: false, error: msg("github_token_missing", { owner }) };
-    let repo: Repo;
-    try {
-      repo = await fetchRepo(await this.unseal(t), name);
-    } catch (e) {
-      return { ok: false, error: msg("about_repo", { repo: name, reason: textOf(e) }) };
-    }
-    if ((await this.session())?.phase === "stopping") return { ok: false, error: msg("stopping") };
-    await this.kv.put("repoJob", { name: repo.name, state: "queued", at: Date.now(), tries: 0 } satisfies RepoJob);
-    const started = await this.start(false);
-    if (!started.ok) {
-      await this.kv.delete("repoJob");
-      return started;
-    }
-    // 起動の途中なら、起動し終えた後の alarm が進める
-    if ((await this.session())?.phase === "running") await this.kv.setAlarm(Date.now());
-    return { ok: true };
+  // ---- 画面の「リポジトリを開く」（lib/repo-job.ts、docs/08 の「画面から開く」）
+
+  /** 1つずつ順に受ける。GitHub を待つ間にもう一度押されても、台を2つ起こさないため */
+  private repoTurn: Promise<unknown> = Promise.resolve();
+  private inRepoTurn<T>(f: () => Promise<T>): Promise<T> {
+    const run = this.repoTurn.then(f);
+    this.repoTurn = run.catch(() => {});
+    return run;
+  }
+  private async repoJob(): Promise<RepoJob | undefined> {
+    const [job, units, main] = await Promise.all([this.kv.get<RepoJob>("repoJob"), this.fleet.units(), this.session()]);
+    return repoJobSeen(job, (id) => (id === undefined ? main !== undefined && main.phase !== "stopped" : id in units), Date.now());
   }
 
-  /** 失敗しても投げない（コンテナは動かし続ける）。途中で切れたら1回だけやり直す */
-  private async runRepoJob() {
-    const job = await this.kv.get<RepoJob>("repoJob");
-    if (!job || !pending(job)) return false;
-    const put = (p: Partial<RepoJob>) => this.kv.put("repoJob", { ...job, at: Date.now(), ...p });
-    if (job.tries >= 2) {
-      await put({ state: "failed", error: msg("repo_open_interrupted") });
-      return false;
-    }
-    await put({ state: "opening", tries: job.tries + 1 });
+  /**
+   * 専用の台を起こし、その台で repo を開く。main は起こさない。受け付けるとすぐ返り、進み具合は status の repo に出る。
+   * 開いている途中と、開いた台でまだ会話を始めていない間は、同じ repo で何度呼んでも台は増えない
+   */
+  openRepo(name: string): Promise<Result> {
+    return this.inRepoTurn(async () => {
+      const job = await this.repoJob();
+      if (pending(job)) return job.name.toLowerCase() === name.toLowerCase() ? { ok: true } : { ok: false, error: msg("repo_busy", { repo: job.name }) };
+      const t = tokenFor(await this.tokens(), name);
+      const owner = name.split("/")[0];
+      if (!t) return { ok: false, error: msg("github_token_missing", { owner }) };
+      let repo: Repo;
+      try {
+        repo = await fetchRepo(await this.unseal(t), name);
+      } catch (e) {
+        return { ok: false, error: msg("about_repo", { repo: name, reason: textOf(e) }) };
+      }
+      return this.openRepoUnit(repo.name, (await this.unusedUnit(job, repo.name)) ?? linkUnitId(newLinkId(Date.now())));
+    });
+  }
+  private async unusedUnit(job: RepoJob | undefined, repo: string): Promise<string | null> {
+    if (job?.state !== "ready" || !job.container || job.name !== repo || !(job.container in (await this.fleet.units()))) return null;
+    return (await this.unit(job.container).unitUnused().catch(() => false)) ? job.container : null;
+  }
+  private async openRepoUnit(name: string, container: string): Promise<Result> {
+    await this.bindUnitRepo(container, name);
+    await this.kv.put("repoJob", { name, state: "queued", at: Date.now(), tries: 0, container } satisfies RepoJob);
+    let r: Result;
     try {
-      const t0 = Date.now();
-      const r = await container.openRepo(job.name);
-      await put({ state: "ready", path: r.path });
-      await this.note("repo-opened", { repo: job.name, cloned: r.cloned, added: r.added, ms: Date.now() - t0 });
+      r = await this.openUnit(container);
+      if (r.ok) await this.unit(container).unitLinkReady();
     } catch (e) {
-      await put({ state: "failed", error: textOf(e) });
-      await this.note("repo-failed", { repo: job.name, error: message(e) });
+      await this.note("repo-failed", { repo: name, container, error: message(e) });
+      r = { ok: false, error: msg("container_unreachable") };
     }
-    return true;
+    if (r.ok) return r;
+    await this.kv.delete("repoJob");
+    if (container in (await this.fleet.units())) await this.fleet.stop(container, "user");
+    else await this.kv.delete(unitRepoKey(container));
+    return { ok: false, error: await this.repoRefusal(r.error) };
+  }
+  /** 起こせなかった理由に、空け方を添える */
+  private async repoRefusal(error: Text): Promise<Text> {
+    if (typeof error === "string") return error;
+    if (error.code === "container_limit") return msg("repo_container_limit", await this.slots());
+    return error.code === "month_limit" ? msg("repo_month_limit", { hours: (await this.limits()).monthMs / 3_600_000 }) : error;
+  }
+  /** main で開いていた版が、開いている途中で残した仕事（#97） */
+  private moveRepoJob(): Promise<void> {
+    return this.inRepoTurn(async () => {
+      const job = await this.kv.get<RepoJob>("repoJob");
+      if (!pending(job) || job.container) return;
+      const r = await this.openRepoUnit(job.name, linkUnitId(newLinkId(Date.now())));
+      if (!r.ok) await this.kv.put("repoJob", { name: job.name, state: "failed", at: Date.now(), tries: job.tries, error: r.error } satisfies RepoJob);
+    });
+  }
+
+  private async unitRepoJob(unit: string): Promise<RepoJob | undefined> {
+    const job = await this.kv.get<RepoJob>("repoJob");
+    return pending(job) && job.container === unit ? job : undefined;
+  }
+  private async repoWork(unit: string): Promise<RepoWork | null> {
+    const job = await this.unitRepoJob(unit);
+    if (!job) return null;
+    if (worn(job)) {
+      await this.failRepo(job, msg("repo_open_interrupted"));
+      return null;
+    }
+    await this.kv.put("repoJob", { ...job, state: "opening", at: Date.now(), tries: job.tries + 1 } satisfies RepoJob);
+    return { open: job.name };
+  }
+  private async failRepo(job: RepoJob, error: Text, stop = true) {
+    await this.kv.put("repoJob", { ...job, state: "failed", at: Date.now(), error } satisfies RepoJob);
+    await this.note("repo-failed", { repo: job.name, container: job.container, error: typeof error === "string" ? error : error.code });
+    if (stop && job.container) this.ctx.waitUntil(this.fleet.stop(job.container, "user"));
+  }
+  /** environmentId を読めていない台は、画面から行けない。投げて、台の次の見回りでやり直させる */
+  async unitRepoDone(id: string, session: string, done: RepoDone): Promise<void> {
+    await this.ledgerOnly();
+    await this.fleet.known(id, session);
+    const job = await this.unitRepoJob(id);
+    if (!job) return;
+    if ("error" in done) return this.failRepo(job, done.error);
+    if (!(await this.environmentOf(id))) throw new Error(`the environment of ${id} is not known yet`);
+    await this.kv.put("repoJob", { ...job, state: "ready", at: Date.now() } satisfies RepoJob);
+    await this.note("repo-opened", { repo: job.name, container: id, ...done });
+  }
+  private async environmentOf(id: string): Promise<string | null> {
+    const envs = (await this.kv.get<Environments>("environments")) ?? {};
+    return Object.keys(envs).find((env) => envs[env] === id && isEnvironmentId(env)) ?? null;
   }
 
   // ---- No project の会話から始めた repo の会話（lib/links.ts、docs/08）
@@ -817,10 +878,12 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.note("link-failed", { link: id, error: typeof error === "string" ? error : error.code });
     if (stop && l.container && l.container in (await this.fleet.units())) this.ctx.waitUntil(this.fleet.stop(l.container, "user"));
   }
-  /** 台の起動が1つ終わった。run を失敗にし、その台で始めている途中のつなぎをやめる */
+  /** 台の起動が1つ終わった。run を失敗にし、その台で始めている途中のつなぎと、開いている途中の repo をやめる */
   private async unitStopped(id: string, reason: StopReason) {
     await this.failRunsAt(id, reason);
     for (const l of await this.activeLinks()) if (l.container === id) await this.failLink(l.id, msg("link_stopped"), false);
+    const job = await this.unitRepoJob(id);
+    if (job) await this.failRepo(job, msg("repo_open_stopped"), false);
   }
 
   /** t3 の MCP を読む。トークンが断られたら、作り直して1回だけやり直す */
@@ -874,14 +937,14 @@ class WorkspaceObject extends DurableObject<Env> {
     const r = await this.openUnit(unit);
     if (r.ok) return;
     const full = typeof r.error !== "string" && r.error.code === "container_limit";
-    await this.failLink(id, full ? await this.slotsText() : r.error, false);
+    await this.failLink(id, full ? msg("link_container_limit", await this.slots()) : r.error, false);
   }
-  private async slotsText(): Promise<Text> {
+  private async slots() {
     const ids = Object.keys(await this.fleet.units());
     const chats = ids.filter(isLinkUnit).length;
     const phase = (await this.session())?.phase;
     const main = phase && phase !== "stopped" ? 1 : 0;
-    return msg("link_container_limit", { max: containerLimit(this.env), running: main + ids.length, runs: ids.length - chats, chats });
+    return { max: containerLimit(this.env), running: main + ids.length, main, runs: ids.length - chats, chats };
   }
   private async forgetLink(id: string) {
     const l = await this.getLink(id);
@@ -915,6 +978,7 @@ class WorkspaceObject extends DurableObject<Env> {
 
   /** alarm ごとに1回。始めている途中のものがあれば true */
   private async linkTick(): Promise<boolean> {
+    await this.moveRepoJob();
     const active = await this.activeLinks();
     for (const l of active) {
       try {

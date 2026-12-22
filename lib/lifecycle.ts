@@ -18,7 +18,7 @@ import { CLAUDE_PURPOSE, type StoredKey } from "./claude-auth";
 import type { Container, MAIN_CONTAINER } from "./container";
 import { open, seal } from "./crypto";
 import { monthOf, stopReason, turnSeenAt, usedMs, type Limits, type StopReason, type Usage } from "./limits";
-import { actionable, CLUES_MS, defersSave, type StoredLink } from "./links";
+import { actionable, CLUES_MS, type StoredLink } from "./links";
 import type { T3Providers } from "./t3-settings";
 import { copyMoved, type CopyState } from "./transcript";
 import { AppError, msg, textOf, type Text } from "./messages";
@@ -49,8 +49,6 @@ export type Session = {
   /** 古いイメージの main で、保存のたびに記録しないため */
   claudeConfigFailed?: boolean;
 };
-/** repo を開く仕事。alarm が順に進める。一度に1つだけ */
-export type RepoJob = { name: string; state: "queued" | "opening" | "ready" | "failed"; at: number; tries: number; path?: string; error?: Text };
 /** 断るときは、言語を決めない文（lib/messages.ts の Msg）を返す。文にするのは routes */
 export type Result = { ok: true } | { ok: false; error: Text };
 type Bearer = { box: string; issuedAt: number };
@@ -73,7 +71,6 @@ export type Ledger = {
   activeLinks(): Promise<StoredLink[]>;
   failLink(id: string, error: Text): Promise<void>;
   dropLostTargets(savedAt: number): Promise<void>;
-  runRepoJob(): Promise<boolean>;
   runTick(): Promise<boolean>;
   canStartRun(): Promise<boolean>;
   failActiveRuns(reason: StopReason): Promise<void>;
@@ -124,7 +121,6 @@ const BEARER_REUSE_MS = 20 * 24 * 3_600_000;
 const SAVE_TRIES = 3;
 /** 会話の中身を写す件数と時間の上限。止める直前は、次の見回りが無いので多く写す */
 const COPY = { tick: { max: 5, ms: 20_000 }, stop: { max: 20, ms: 45_000 } };
-export const pending = (j: RepoJob | undefined) => j?.state === "queued" || j?.state === "opening";
 
 export class Lifecycle {
   private readonly backups: Backups;
@@ -308,13 +304,13 @@ export class Lifecycle {
     await this.next();
   }
 
-  /** 次の alarm。開く repo が待っているときだけすぐに、ほかは1分後。止める側が予約した後は触らない */
+  /** 次の alarm。始められる run かつなぎが待っているときだけすぐに、ほかは1分後。止める側が予約した後は触らない */
   private async next() {
     if ((await this.session())?.phase !== "running") return;
     // run を始めた alarm の後だけ、すぐ次を予約する。始められなかったときに即時の予約を繰り返さないため
     const started = this.startedRun;
     this.startedRun = false;
-    const soon = pending(await this.kv.get<RepoJob>("repoJob")) || (started && (await this.ledger.canStartRun())) || (await this.ledger.activeLinks()).some((l) => actionable(l, this.unit?.id ?? MAIN));
+    const soon = (started && (await this.ledger.canStartRun())) || (await this.ledger.activeLinks()).some((l) => actionable(l, this.unit?.id ?? MAIN));
     await this.kv.setAlarm(soon ? Date.now() : Date.now() + TICK_MS);
   }
 
@@ -361,9 +357,7 @@ export class Lifecycle {
     }
     const conflict = await this.reportEnvironment(s, false);
     if (conflict) return this.beginStop(conflict);
-    // 開いた直後は、ターンが無くても止める時刻を延ばす
-    if (await this.ledger.runRepoJob()) s = { ...s, lastTurnAt: Date.now() };
-    // No project の会話から頼まれた repo で始める
+    // 画面か No project の会話から頼まれた repo で始める。開いた直後は、ターンが無くても止める時刻を延ばす
     if (await this.ledger.linkTick()) s = { ...s, lastTurnAt: Date.now() };
     if (Date.now() - (s.cluesAt ?? 0) > CLUES_MS) this.ctx.waitUntil(Promise.all([this.ledger.writeLinks(), this.ledger.writeClues()]));
     // run が動いている間は、ターンが動いているのと同じに扱う（質問の答えを待つ間や、やり直しの間隔の間も止めない）
@@ -392,8 +386,7 @@ export class Lifecycle {
     const lastTurnAt = turnSeenAt({ prev: s.lastTurnAt, now, active: turnActive, latest });
     // ターンが終わった直後、長いターンの途中、Codex のログインが書き換わった直後に、動かしたまま保存する
     let savedAt = s.savedAt;
-    const deferred = defersSave(await this.ledger.activeLinks());
-    if (checkpointDue({ deferred, wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
+    if (checkpointDue({ wasActive: Boolean(s.turnActive), active: turnActive, now, savedAt: s.savedAt, seenCodexAuthAt: s.codexAuthAt, codexAuthAt, latestTurnAt: latest })) {
       try {
         await this.backups.saveTo(true);
         await this.copyClaudeConfig();
@@ -404,10 +397,8 @@ export class Lifecycle {
       savedAt = now;
     }
     await this.copyTranscripts(moved, COPY.tick);
-    // 後に回した保存は、対象の会話のターンが終わった直後か、CHECKPOINT_MS が過ぎたときに行う。
-    // Codex のログインの時刻は、保存を試した後か初めて見たときだけ覚える。後に回した間は前の値のままにし、後で保存させる。失敗しても覚え、毎分の保存を繰り返さない
-    const seen = codexAuthAt === undefined || (deferred && s.codexAuthAt !== undefined) ? s.codexAuthAt : codexAuthAt;
-    await this.patch({ turnActive: turnActive || (deferred && Boolean(s.turnActive)), lastTurnAt, savedAt, codexAuthAt: seen, tries: 0 });
+    // Codex のログインの時刻は、保存に失敗しても覚え、毎分の保存を繰り返さない
+    await this.patch({ turnActive, lastTurnAt, savedAt, codexAuthAt: codexAuthAt === undefined ? s.codexAuthAt : codexAuthAt, tries: 0 });
     const why = stopReason({ now, startedAt: s.startedAt, lastTurnAt, used: await this.used(now), limits: await this.limits(), apiOnly: (await this.session())?.apiOnly === true });
     if (why) return this.beginStop(why);
     await this.next();
@@ -555,8 +546,6 @@ export class Lifecycle {
     // 止めている途中に届いた stop() が予約した分も消す。前の版のコードは、どの名前の Durable Object の alarm でも main のコンテナを扱う（docs/10）
     else await this.kv.deleteAlarm();
     await this.unit?.closed(s, ranMs, reason);
-    const job = await this.kv.get<RepoJob>("repoJob");
-    if (job && pending(job)) await this.kv.put("repoJob", { ...job, state: "failed", at: now, error: msg("repo_open_stopped") });
     await this.ledger.failActiveRuns(reason);
     for (const l of await this.ledger.activeLinks()) await this.ledger.failLink(l.id, msg("link_stopped"));
     await this.note("stopped", { reason, ranMs });

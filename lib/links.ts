@@ -77,11 +77,6 @@ export const POLL_MS = 2_000;
 export const CLUES_MS = 30 * 60_000;
 /** 元の会話のターンの終わりを、もう待たないか。会話を消されて読めないときも、ここで諦める。諦めないと、自動停止の時刻が延び続ける */
 export const overdue = (l: Pick<StoredLink, "createdAt">, now: number) => now - l.createdAt > SOURCE_LIMIT_MS;
-/**
- * 始めている途中は、動かしたままの保存を後に回すか。保存の間は alarm が進まず、対象の会話が起きるのがその分遅れる（手元で19.5秒）。
- * 元の会話のターンの終わりを待っている間は回さない。待ちは長くなりうる
- */
-export const defersSave = (links: Pick<StoredLink, "state" | "step" | "container">[]) => links.some((l) => l.state === "starting" && l.step !== "wait" && !l.container);
 const THREAD = /^[A-Za-z0-9:._-]{1,200}$/;
 export const isThreadId = (v: unknown): v is string => typeof v === "string" && THREAD.test(v);
 export const isLinkId = (v: unknown): v is string => typeof v === "string" && /^l_[a-z0-9]{10,40}$/.test(v);

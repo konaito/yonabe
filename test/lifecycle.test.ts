@@ -81,7 +81,7 @@ const ledger = new Proxy({} as LifecycleArgs[3], {
     if (name === "limits") return readLimits({});
     if (name === "activeLinks") return links;
     if (name === "runTick") return holding;
-    if (name === "linkTick" || name === "runRepoJob" || name === "canStartRun") return false;
+    if (name === "linkTick" || name === "canStartRun") return false;
   },
 });
 
@@ -525,17 +525,12 @@ test("ターンが動いている間は、記録の時刻が新しくても、�
   }
 });
 
-test("保存を後に回している間は記録の時刻でも保存せず、明けた後の見回りで1回保存する（#75）", async () => {
+test("会話を始めている途中のつなぎがあっても、終わったターンを次の見回りで1回だけ保存する（#97）", async () => {
   try {
     await settled();
     links = [{ state: "starting", step: "launch" }];
     latest = now + 30_000;
     await alarm();
-    await alarm();
-    expect(saves()).toBe(0);
-    links = [];
-    await alarm();
-    expect(saves()).toBe(1);
     await alarm();
     expect(saves()).toBe(1);
   } finally {

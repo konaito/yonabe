@@ -52,7 +52,7 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh project` | 起動した直後の t3 に `~/work/demo` を足す。復元した後は要らない |
 | `scripts/cloud.sh new [worktree]` | 新しいスレッドの下書きを開く。プロジェクトは `AC_PROJECT` で選ぶ（既定は demo） |
 | `scripts/cloud.sh claude` / `github [owner]` | 標準入力の値を画面の欄から保存する。`key` は API キー |
-| `scripts/cloud.sh repo <owner/repo>` | 「repo を開く」で開き、t3 の画面に移るまで待つ |
+| `scripts/cloud.sh repo <owner/repo>` | 「repo を開く」で開き、専用の台の t3 の画面に移るまで待つ。`main` は起こさない |
 | `scripts/cloud.sh github-default <owner>` / `github-delete <owner>` | 既定にする、消す。owner の無いものは `*` |
 | `scripts/cloud.sh turn '<文>'` | Haiku 5.5 で送り、「Stop generation」が消えるか、終わったターンの数が増えるまで待つ。Enter が拾われなければ1回だけ送り直す |
 | `scripts/cloud.sh status` / `metrics` | 状態、ターンの数、メモリの JSON |
