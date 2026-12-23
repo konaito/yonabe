@@ -48,7 +48,19 @@ ENV HOME=/home/node
 WORKDIR /home/node
 # npm の t3 は 24KB の起動役で、最初の起動で GitHub Release から約 530MB の実行環境を ~/.t3/runtime に落とす。
 # 起動のたびに落とさないよう、ビルドの時に1回走らせてイメージに焼く
-RUN t3 --version && test -f "/home/node/.t3/runtime/versions/$(t3 --version | sed 's/^t3 v//')/.install-complete"
+#
+# Worker は t3 の画面をコンテナから返さず、Assets から返す（GHSA-78gf）。Assets に入れるものと、焼いた t3 の画面が同じことを確かめてから、
+# 同じ RUN の中で画面のファイルを消す。別の RUN で消しても、前の層に残って小さくならない（docs/09 の「使わないファイルを消す」）。
+# index.html は残す。無いと t3 が / に 503 を返し、t3 が立ったかを / で見る Worker と台本が待ち続ける。
+# libggml-vulkan.so は GPU 用で、libvulkan.so.1 の無いこのイメージでは読み込めない。音声の文字起こしは CPU 用で動く
+USER root
+COPY t3-client.json t3-client-check.mjs /opt/agent-cloud/
+USER node
+RUN t3 --version && R="/home/node/.t3/runtime/versions/${T3_VERSION}" && test -f "$R/.install-complete" \
+  && node /opt/agent-cloud/t3-client-check.mjs "$R/client" /opt/agent-cloud/t3-client.json \
+  && find "$R/client" -type f ! -name index.html ! -iname '*license*' -delete && find "$R/client" -type d -empty -delete \
+  && test -s "$R/client/index.html" && test -s "$R/client/third-party-licenses.json" \
+  && rm "$R"/node_modules/@transcribe-cpp/*/libggml-vulkan.so
 # Worker（Durable Object）が exec で呼ぶ台本と、歯止め（hooks、gh のラッパー、managed settings）。
 # t3 の実行環境を焼く層より後に置き、台本を直しても 530MB の層を作り直さない。
 # /opt/agent-cloud、/etc/claude-code、/usr/local/bin/gh と git は root の持ち物にし、node（Claude Code）からは書き換えられない
@@ -90,9 +102,6 @@ COPY t3-shim.sh /usr/local/bin/t3
 # managed settings に置くので、repo の .claude/settings.json の disableAllHooks では外れない
 COPY hooks/ /opt/agent-cloud/hooks/
 COPY managed-settings.json /etc/claude-code/managed-settings.json
-# Worker は t3 の画面をコンテナから返さず、Assets から返す（GHSA-78gf）。Assets に入れるものと、ここに焼いた t3 の画面が同じことを確かめる
-COPY t3-client.json t3-client-check.mjs /opt/agent-cloud/
-RUN node /opt/agent-cloud/t3-client-check.mjs "/home/node/.t3/runtime/versions/${T3_VERSION}/client" /opt/agent-cloud/t3-client.json
 # Codex の管理者の hook。t3 の MCP の道具での PR のマージを止める（docs/09）
 COPY codex-requirements.toml /etc/codex/requirements.toml
 # t3 の会話と端末は root の持ち物に書けない（start-t3.sh）。npm i -g は、退避に入らない ~/.npm-global に入れる
