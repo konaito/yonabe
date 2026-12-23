@@ -10,12 +10,18 @@ export type Backup = { object: string; keyBox: string; size: number; at: number;
 /** 一番新しい退避を戻せず、古いものから戻したときの記録。画面に出す */
 export type RestoreFallback = { at: number; from: number; skipped: number; error: Text };
 
+/** 退避を戻す段の内訳。sendMs は R2 から読みながらコンテナへ送る時間、checkMs は認証タグの確認、unpackMs は復号と展開 */
+export type RestoreTiming = { size: number; sendMs: number; checkMs: number; unpackMs: number };
+
 const KEEP_BACKUPS = 3;
 export const backupPrefix = (id: string) => `workspaces/${id}/`;
 const MAIN: typeof MAIN_CONTAINER = "main";
 const ownBackup = (id: string, object: string) => object.startsWith(backupPrefix(id)) || (id === MAIN && !object.startsWith("workspaces/"));
 
 export class Backups {
+  /** 最後の restoreLatest で戻した退避の内訳 */
+  restored?: RestoreTiming;
+
   constructor(
     private readonly kv: DurableObjectStorage,
     private readonly env: { AGENT_CLOUD_SECRET: string; STORAGE: R2Bucket },
@@ -29,6 +35,7 @@ export class Backups {
    * 退避があるのに1つも戻せなければ投げる。空のまま起こすと、空の退避で古いものを押し出すため
    */
   async restoreLatest(): Promise<number> {
+    this.restored = undefined;
     const list = (await this.kv.get<Backup[]>("backups")) ?? [];
     const usable = list.filter((b) => !b.broken);
     if (!usable.length) {
@@ -42,7 +49,7 @@ export class Backups {
         if (!ownBackup(this.id, b.object)) throw new AppError(msg("backup_other_container", { object: b.object }));
         const obj = await createStorage(this.env.STORAGE).get(b.object);
         if (!obj) throw new AppError(msg("backup_missing", { object: b.object }));
-        await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
+        this.restored = await this.container.restore(obj.body, await open(b.keyBox, this.env.AGENT_CLOUD_SECRET, "backup-key"));
       } catch (e) {
         errors.push(textOf(e));
         await this.note("restore-failed", { object: b.object, error: message(e) });
