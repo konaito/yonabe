@@ -29,7 +29,7 @@ export type Session = {
   gone?: boolean;
   /** PR が終わったので worktree を片付けた。再開すると t3 がブランチから作り直す */
   worktreeRemoved?: boolean;
-  /** 片付けようとして残した理由（変更がある、push していないなど）。次からは片付けない */
+  /** 片付けようとして残した理由（変更がある、push していない、無視されたファイルがあるなど）。会話が動くまでは、もう試さない */
   worktreeKept?: string;
   /** GitHub で PR の状態を最後に確かめた時刻 */
   prCheckedAt?: number;
@@ -81,24 +81,28 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
   const pr: SessionPr | null = latest
     ? { number: latest.number!, url: latest.url ?? `https://github.com/${repo}/pull/${latest.number}`, state: prev?.pr && prev.pr.number === latest.number && prev.pr.state !== "open" ? prev.pr.state : prState(latest.state) }
     : prev?.pr ?? null;
+  // ブランチと worktree は、t3 の一覧に無く、詳しく読んだときだけ届く
+  const worktreePath = t.worktreePath !== undefined ? t.worktreePath ?? null : prev?.worktreePath ?? null;
+  const updatedAt = ms(t.updatedAt, prev?.updatedAt ?? now);
+  const still = prev !== undefined && worktreePath === prev.worktreePath && updatedAt === prev.updatedAt;
   return {
     threadId: t.threadId,
     title: (t.title ?? prev?.title ?? "").slice(0, 200),
     repo,
     branch: t.branch !== undefined ? t.branch ?? null : prev?.branch ?? null,
-    worktreePath: t.worktreePath !== undefined ? t.worktreePath ?? null : prev?.worktreePath ?? null,
+    worktreePath,
     threadPath,
     status: t.status ?? prev?.status ?? "unknown",
     createdAt: ms(t.createdAt, prev?.createdAt ?? now),
-    updatedAt: ms(t.updatedAt, prev?.updatedAt ?? now),
+    updatedAt,
     pr,
     runId: prev?.runId ?? null,
     issue: prev?.issue ?? null,
     source: prev?.source ?? "ui",
     error: prev?.error ?? null,
-    // 片付けた後に再開されると t3 が worktree を作り直すので、動いたら印を外す
-    ...(prev?.worktreeRemoved && t.worktreePath === prev.worktreePath && ms(t.updatedAt, prev.updatedAt) === prev.updatedAt ? { worktreeRemoved: true } : {}),
-    ...(prev?.worktreeKept && t.worktreePath === prev.worktreePath ? { worktreeKept: prev.worktreeKept } : {}),
+    // 片付けた後に再開されると t3 が worktree を作り直す。残した理由も変わりうるので、動いたら印を外す
+    ...(still && prev.worktreeRemoved ? { worktreeRemoved: true } : {}),
+    ...(still && prev.worktreeKept ? { worktreeKept: prev.worktreeKept } : {}),
     ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
   };
 }

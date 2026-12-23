@@ -189,8 +189,11 @@ curl -X POST https://<host>/api/runs/r_…/messages -H … -d '{"text":"README �
 - パスが `~/.t3/worktrees/` の下にある
 - 変更が無い（`git status --porcelain` が空）
 - HEAD が origin のどれかのブランチに含まれる
+- `node_modules` のほかに、`.gitignore` などで無視されたファイルが無い
 
-消すのは `git worktree remove` で、`--force` は付けない。ローカルのブランチは残す。消せなかったものは理由を控えに書き、もう試さない。開き直すと t3 が作り直す。
+消すのは `git worktree remove` で、`--force` は付けない。ローカルのブランチは残す。消せなかったものは理由を控えに書き、その会話が動くまでは試さない。開き直すと t3 が作り直す。
+
+無視されたファイルは、`git status` に出ず、`git worktree remove` も断らずに消す。人が置いた `.env` は git から戻せないので、残す側に倒す（#105）。`dist` のようなビルドの結果も見分けずに残す。調べられなかったときも残す。戻した会話の worktree（docs/08）も、同じ `state.mjs prune` で判断する。
 
 ## 退避が壊れていたとき
 
