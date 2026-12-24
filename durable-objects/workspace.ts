@@ -1280,7 +1280,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await container.stopThread(threadId);
     }
   }
-  /** 変更があるもの、push していないもの、PR が開いているものは残す（pruneWorktrees と同じ） */
+  /** 変更があるもの、push していないもの、無視されたファイルがあるもの、PR が開いているものは残す（pruneWorktrees と同じ） */
   private async pruneReverted(threadId: string) {
     const sess = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
     const path = sess?.worktreePath ?? (await this.withMcp((t) => container.readHead(t, threadId))).worktreePath;
@@ -2493,7 +2493,7 @@ class WorkspaceObject extends DurableObject<Env> {
     return r.read;
   }
 
-  /** PR が終わったセッションの worktree を、1回の見回りで3つまで片付ける。消さなかった理由は控えに残し、次からは試さない */
+  /** PR が終わったセッションの worktree を、1回の見回りで3つまで片付ける。消さなかった理由は控えに残し、会話が動くまでは試さない */
   private async pruneWorktrees() {
     try {
       const busy = new Set((await this.activeRuns()).flatMap((r) => (r.threadId ? [r.threadId] : [])));

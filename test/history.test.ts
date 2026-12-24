@@ -87,6 +87,16 @@ test("片付けた worktree の印は、再開されて動いたら外す", () =
   expect(moved.worktreeRemoved).toBeUndefined();
 });
 
+test("t3 の一覧には worktreePath が無い。動いていない会話なら、片付けた印も残した理由も引き継ぐ（#105）", () => {
+  const at = (p: Session, t = p.updatedAt) => sessionOf({ threadId: "mcp:a", updatedAt: new Date(t).toISOString() }, () => "octo/app", p, now);
+  const removed = session({ worktreeRemoved: true });
+  const kept = session({ worktreeKept: "ignored" });
+  expect(at(removed)).toEqual(removed);
+  expect(at(kept)).toEqual(kept);
+  expect(at(removed, now).worktreeRemoved).toBeUndefined();
+  expect(at(kept, now).worktreeKept).toBeUndefined();
+});
+
 test("状態は、動いているか、失敗か、PR の状態", () => {
   expect(stateOf(session({ status: "running" }))).toBe("running");
   expect(stateOf(session({ status: "waiting" }))).toBe("waiting");

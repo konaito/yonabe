@@ -46,6 +46,7 @@ let latest: unknown;
 let holding: boolean;
 let links: unknown[];
 let runsFailed: unknown[];
+let notes: unknown[][];
 let moved: { thread: string; at: string }[] | undefined;
 let during: Record<string, () => Promise<unknown>>;
 const hook = async (name: string) => {
@@ -58,7 +59,7 @@ const container = {
   destroy: async () => (calls.push("destroy"), await hook("destroy"), void (up = false)),
   boot: async () => ((up = true), calls.push("boot"), await hook("boot")),
   trustEgressCa: async () => void calls.push("trustEgressCa"),
-  restore: async (body: ReadableStream) => void calls.push(`restore ${await new Response(body).text()}`),
+  restore: async (body: ReadableStream) => (calls.push(`restore ${await new Response(body).text()}`), { size: 7, sendMs: 3, checkMs: 1, unpackMs: 2 }),
   startT3: async (_auth: unknown, e?: unknown) => void (calls.push("startT3"), (entrance = e)),
   waitForT3: async () => (calls.push("waitForT3"), await hook("waitForT3")),
   issueBearer: async () => (calls.push("issueBearer"), "bearer-1"),
@@ -74,8 +75,9 @@ const container = {
 } as unknown as LifecycleArgs[2];
 
 const ledger = new Proxy({} as LifecycleArgs[3], {
-  get: (_t, name: string) => async (arg: unknown) => {
+  get: (_t, name: string) => async (arg: unknown, data?: unknown) => {
     calls.push(`ledger.${name}`);
+    if (name === "note") notes.push([arg, data]);
     if (name === "failActiveRuns") runsFailed.push(arg);
     await hook(`ledger.${name}`);
     if (name === "limits") return readLimits({});
@@ -102,6 +104,7 @@ beforeEach(() => {
   holding = false;
   links = [];
   runsFailed = [];
+  notes = [];
   moved = undefined;
   during = {};
   now = Date.UTC(2026, 11, 1);
@@ -158,6 +161,23 @@ test("起こし直すと、main の一番新しい退避を戻す", async () => 
     await alarm();
     expect(calls.filter((c) => !c.startsWith("ledger."))).toEqual(["running", "boot", "trustEgressCa", "restore state-1", "startT3", "waitForT3", "bearerWorks"]);
     expect((await life.session())?.phase).toBe("running");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("起動の記録に、戻した退避を送る時間と展開する時間を分けて残す。戻す退避が無い起動には残さない（#3）", async () => {
+  const started = () => notes.filter(([event]) => event === "started").map(([, data]) => data as { marks: Record<string, number>; restore?: unknown });
+  try {
+    await life.start();
+    await alarm();
+    await life.stop();
+    await alarm();
+    kv.takeAlarm();
+    await life.start();
+    await alarm();
+    expect(started().map((s) => s.restore)).toEqual([undefined, { size: 7, sendMs: 3, checkMs: 1, unpackMs: 2 }]);
+    expect(Object.keys(started()[1]!.marks)).toEqual(["container", "restored", "t3", "ready"]);
   } finally {
     Date.now = realNow;
   }

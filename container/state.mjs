@@ -11,11 +11,12 @@
 //   node state.mjs claude-apply       /tmp/agent-cloud/claude-config-in.bin を復号し、~/.claude の写す分だけを置き換える。projects などは消さない
 //   node state.mjs metrics            メモリ、CPU、プロセス
 //   node state.mjs runfiles           /tmp/agent-cloud/runfiles.json（{名前: 中身}）を、歯止めが読む run のファイルとして書く
-//   node state.mjs prune <worktree>   変更が無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
+//   node state.mjs prune <worktree>   変更も、node_modules のほかの無視されたファイルも無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
 //   node state.mjs left <worktree> <branch> <base>   worktree に残るもの。origin の base より進んだコミットか push したブランチ（kept）と、変更（changes）
 // save、restore、claude-save、claude-apply の鍵は AGENT_CLOUD_BACKUP_KEY（base64 の32バイト。ファイルごとに使い捨て）で受ける。
 //
 // 保存しないもの: Claude.ai のログイン（.credentials.json）、.claude.json のログインの欄、その写しが入る .claude/backups。
+// T3 Code の診断の記録と、Claude Code が送れなかった利用統計も入れない（RECORDS_SKIP）。
 // 画面から入れた Claude と GitHub の認証の情報は、環境変数と /tmp にだけあるので、ここには入らない（docs/03）。
 // Codex と Antigravity CLI のログインは保存する。Codex は ~/.codex/auth.json、agy は .t3/userdata の下にある（docs/09）。
 import { spawn, execFileSync, spawnSync } from "node:child_process";
@@ -43,6 +44,11 @@ const CODEX_REMOTE_PLUGINS = ["openai-curated-remote", "created-by-me-remote", "
 const CODEX_PLUGIN_STAGING = ["plugins/.remote-plugin-install-staging", "plugins/.marketplace-plugin-source-staging"];
 /** ~/.codex のうち、t3 の画面から入れたバイナリと、Codex が取り直すもの（plugins の写し、ログ）。~/.codex を頭に固定して外す */
 const CODEX_SKIP = ["packages", ".tmp", "tmp", "log", "logs_*", ...CODEX_PLUGIN_STAGING, ...CODEX_REMOTE_PLUGINS.map((m) => `plugins/cache/${m}`)];
+/**
+ * 起動にも会話の表示と再開にも読まれない記録。t3 0.1.16 では、trace は診断の画面と t3 trace、provider と event-loop-stalls は調べものだけが読む。
+ * logs を丸ごと外さないのは、logs/terminals に端末の表示の続きがあるため（t3 の terminal/Manager.ts の readHistory）
+ */
+const RECORDS_SKIP = [".t3/userdata/logs/server.trace.ndjson*", ".t3/userdata/logs/event-loop-stalls.ndjson*", ".t3/userdata/logs/provider", ".claude/telemetry"].map((x) => `--exclude=${x}`);
 const LOGIN_FIELDS = ["oauthAccount", "primaryApiKey", "customApiKeyResponses"];
 // 許可リストにするのは、Claude Code が記録の置き場を足しても写さないため。plugins の data はトークンを置く plugin がありうる。.trash は外した版
 const CLAUDE_CONFIG = ["settings.json", "CLAUDE.md", "rules", "skills", "commands", "agents", "output-styles", "workflows", "plugins", "hooks"].map((x) => `.claude/${x}`);
@@ -283,7 +289,7 @@ async function save(live, withClaudeConfig) {
   const claudeConfig = withClaudeConfig ? [] : CLAUDE_CONFIG.map((x) => `--exclude=${x}`);
   const paths = PATHS.filter((x) => existsSync(`${HOME}/${x}`));
   const tmp = `${RUN}/save.tmp`;
-  await packTo(["-cf", "-", ...excludes, "--anchored", ...codex, ...claudeConfig, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], tmp, key(), paths);
+  await packTo(["-cf", "-", ...excludes, "--anchored", ...RECORDS_SKIP, ...codex, ...claudeConfig, "--no-anchored", "-C", HOME, ...paths, "-C", stage, ...staged], tmp, key(), paths);
   renameSync(tmp, `${RUN}/save.bin`);
   rmSync(stage, { recursive: true, force: true });
   return { path: `${RUN}/save.bin`, size: statSync(`${RUN}/save.bin`).size, ms: Date.now() - t0, live };
@@ -314,7 +320,10 @@ async function packTo(args, file, secret, paths) {
   }
 }
 
-async function unpackTo(file, plain) {
+const READ_SIZE = 1024 * 1024;
+/** 最後の認証タグまで確かめてから、中身を HOME に展開する関数を返す。途中で切れたものや書き換えられたものは、展開する前にここで例外になる */
+async function checkSealed(file) {
+  const t0 = Date.now();
   const size = statSync(file).size;
   if (size <= IV + TAG) throw new Error("the backup file is too short");
   const iv = Buffer.alloc(IV);
@@ -323,11 +332,24 @@ async function unpackTo(file, plain) {
   readSync(fd, iv, 0, IV, 0);
   readSync(fd, tag, 0, TAG, size - TAG);
   closeSync(fd);
-  const decipher = createDecipheriv("aes-256-gcm", key(), iv);
-  decipher.setAuthTag(tag);
-  // 最後の認証タグまで確かめてから展開する。途中で切れたものや書き換えられたものは、ここで例外になる
-  await pipeline(createReadStream(file, { start: IV, end: size - TAG - 1 }), decipher, createZstdDecompress(), createWriteStream(plain, { mode: 0o600 }));
-  return size;
+  const secret = key();
+  const decipher = () => createDecipheriv("aes-256-gcm", secret, iv).setAuthTag(tag);
+  const sealed = () => createReadStream(file, { start: IV, end: size - TAG - 1, highWaterMark: READ_SIZE });
+  const check = decipher();
+  for await (const chunk of sealed()) check.update(chunk);
+  check.final();
+  const unpack = async () => {
+    const { p, done } = tar(["-xf", "-", "-C", HOME], ["pipe", "ignore", "pipe"]);
+    // p.stdin を pipeline に渡さない。tar が全部読んで先に終わると、node が stdin を閉じ、正しい退避でも「Premature close」で落ちることがある
+    p.stdin.on("error", () => {});
+    const feed = pipeline(sealed(), decipher(), createZstdDecompress(), async (plain) => {
+      for await (const chunk of plain) await new Promise((ok, ng) => p.stdin.write(chunk, (e) => (e ? ng(e) : ok())));
+    }).finally(() => p.stdin.end());
+    const ends = await Promise.allSettled([done, feed]);
+    const failed = ends.find((x) => x.status === "rejected");
+    if (failed) throw failed.reason;
+  };
+  return { size, checkMs: Date.now() - t0, unpack };
 }
 
 function settingsForUnits(j) {
@@ -376,15 +398,13 @@ async function claudeSave(prev) {
 async function claudeApply() {
   const t0 = Date.now();
   const file = `${RUN}/claude-config-in.bin`;
-  const plain = `${RUN}/claude-config-in.tar`;
   try {
-    const size = await unpackTo(file, plain);
+    const { size, unpack } = await checkSealed(file);
     for (const x of CLAUDE_CONFIG) rmSync(`${HOME}/${x}`, { recursive: true, force: true });
     mkdirSync(`${HOME}/.claude`, { recursive: true });
-    await tar(["-xf", plain, "-C", HOME], ["ignore", "ignore", "pipe"]).done;
+    await unpack();
     return { ms: Date.now() - t0, size };
   } finally {
-    rmSync(plain, { force: true });
     rmSync(file, { force: true });
   }
 }
@@ -417,20 +437,20 @@ async function stageCodexDbs(dir) {
 async function restore() {
   const t0 = Date.now();
   const file = `${RUN}/restore.bin`;
-  const plain = `${RUN}/restore.tar`;
-  const size = await unpackTo(file, plain);
-  for (const x of [...PATHS, ".claude.json", LIVE_CODEX]) rmSync(`${HOME}/${x}`, { recursive: true, force: true });
-  const { done } = tar(["-xf", plain, "-C", HOME], ["ignore", "ignore", "pipe"]);
-  await done;
-  if (existsSync(`${HOME}/${LIVE_DB}`)) renameSync(`${HOME}/${LIVE_DB}`, DB);
-  if (existsSync(`${HOME}/${LIVE_CODEX}`)) {
-    mkdirSync(`${HOME}/${CODEX}`, { recursive: true });
-    for (const n of readdirSync(`${HOME}/${LIVE_CODEX}`)) renameSync(`${HOME}/${LIVE_CODEX}/${n}`, `${HOME}/${CODEX}/${n}`);
-    rmSync(`${HOME}/${LIVE_CODEX}`, { recursive: true, force: true });
+  try {
+    const { size, checkMs, unpack } = await checkSealed(file);
+    for (const x of [...PATHS, ".claude.json", LIVE_CODEX]) rmSync(`${HOME}/${x}`, { recursive: true, force: true });
+    await unpack();
+    if (existsSync(`${HOME}/${LIVE_DB}`)) renameSync(`${HOME}/${LIVE_DB}`, DB);
+    if (existsSync(`${HOME}/${LIVE_CODEX}`)) {
+      mkdirSync(`${HOME}/${CODEX}`, { recursive: true });
+      for (const n of readdirSync(`${HOME}/${LIVE_CODEX}`)) renameSync(`${HOME}/${LIVE_CODEX}/${n}`, `${HOME}/${CODEX}/${n}`);
+      rmSync(`${HOME}/${LIVE_CODEX}`, { recursive: true, force: true });
+    }
+    return { ms: Date.now() - t0, checkMs, size };
+  } finally {
+    rmSync(file, { force: true });
   }
-  rmSync(plain, { force: true });
-  rmSync(file, { force: true });
-  return { ms: Date.now() - t0, size };
 }
 
 /** 名前は Durable Object の runFileName と同じ規則（英数字と ._- だけ）。それ以外の名前は書かない */
@@ -449,8 +469,9 @@ function runfiles() {
 }
 
 /**
- * PR が終わった worktree を片付ける。消してよいのは ~/.t3/worktrees の下で、変更も追跡していないファイルも無く、
- * HEAD が origin のどれかのブランチに含まれるものだけ。消してもローカルのブランチは残り、再開すると t3 が作り直す（確かめた）
+ * worktree を片付ける。消してよいのは ~/.t3/worktrees の下で、変更も追跡していないファイルも無く、
+ * HEAD が origin のどれかのブランチに含まれるものだけ。無視されたファイルは git が変更に数えず、worktree remove も断らずに消すので、
+ * 人が置いた .env などを失わないよう、node_modules のほかにあれば残す（#105）。消してもローカルのブランチは残り、再開すると t3 が作り直す（確かめた）
  */
 function prune(path) {
   const root = `${HOME}/.t3/worktrees/`;
@@ -467,6 +488,7 @@ function prune(path) {
     const git = repoGit(["-C", path]);
     if (hasChanges(path, git)) return keep("dirty");
     if (!git(["branch", "-r", "--contains", "HEAD"])) return keep("unpushed");
+    if (git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0").some((x) => x && !/(^|\/)node_modules\/$/.test(x))) return keep("ignored");
     common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   } catch {
     return keep("not-a-worktree");
