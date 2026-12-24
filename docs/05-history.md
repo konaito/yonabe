@@ -202,6 +202,8 @@ PR が閉じた worktree を消せなかったときは、理由を控えに書�
 
 `main` 以外の台の worktree は片付けない。clone（`~/work`）は、どの台でも消さない。
 
+消える数は、`scripts/worktree-count.ts` で先に数えられる。履歴の JSON から sh を作り、`main` の端末で流すと、消える数と残る理由ごとの数を MiB と一緒に出す。何も消さず、名前とパスは出さない。
+
 無視されたファイルは、`git status` に出ず、`git worktree remove` も断らずに消す。人が置いた `.env` は git から戻せないので、残す側に倒す（#105）。`dist` のようなビルドの結果も見分けずに残す。調べられなかったときも残す。戻した会話の worktree（docs/08）も、同じ `state.mjs prune` で判断する。
 
 ## 退避が壊れていたとき

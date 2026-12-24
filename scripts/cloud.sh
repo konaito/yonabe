@@ -249,8 +249,8 @@ case "$cmd" in
     done
     [ -n "$seen" ] || die "対象の会話の画面に移らない"
     api "links?thread=$thread" | jq -c --argjson sent "$T" --argjson seen "$seen" '.link | {state, sendToVisible: (($seen - $sent) * 10 | round / 10), readyToVisible: (if .readyAt then (($seen * 1000 - .readyAt) / 100 | round / 10) else null end), createdToReady: (if .readyAt then ((.readyAt - .createdAt) / 100 | round / 10) else null end)}' ;;
-  history) # [検索の語] 一覧の JSON。止まっていても読める
-    on_panel; api "history?q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;
+  history) # [検索の語] 一覧の JSON（500件まで）。止まっていても読める
+    on_panel; api "history?limit=500&q=$(jq -rn --arg q "${1:-}" '$q|@uri')" | jq . ;;
   open-session) # <threadId> 一覧の行を押し、t3 のそのスレッドの画面に移るまで待つ。main 以外の台の行は、止まった台の画面（docs/10）が t3 を読み込み直すまで待つ
     on_panel; ab wait '#history-list li' >/dev/null; T=$(now)
     ab click "#history-list li[data-thread=\"$1\"] button" >/dev/null || die "一覧に $1 がありません"
