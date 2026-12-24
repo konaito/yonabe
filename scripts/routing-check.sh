@@ -78,8 +78,8 @@ conditional() { # t3 の <道> へ、前の応答の ETag と Last-Modified（�
   tag=$(grep -i '^etag:' "$W/head" | cut -d' ' -f2- | tr -d '\r' || true); since=$(grep -i '^last-modified:' "$W/head" | cut -d' ' -f2- | tr -d '\r' || true)
   echo "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: ${tag:-*}" -H "If-Modified-Since: ${since:-$NOW}" "$u") $([ -n "$tag$since" ] && echo validators || echo none)"
 }
-ASSET=$(curl -s "http://127.0.0.1:$(at a)/" | grep -oE '/assets/[^"]+\.js' | head -1 || true)
-is "t3 の /assets/ は、条件付きの GET に 304 を返す（下の2つの確かめ方が空振りしない）" "$(conditional "$ASSET")" "304 validators"
+# イメージの t3 の画面は、index.html とライセンスのほかを消してある（container/Dockerfile）。残っているファイルで見る
+is "t3 の HTML でないファイルは、条件付きの GET に 304 を返す（下の2つの確かめ方が空振りしない）" "$(conditional /third-party-licenses.json)" "304 validators"
 is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag も Last-Modified も付けない（/）" "$(conditional /)" "200 none"
 is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag も Last-Modified も付けない（/draft/x）" "$(conditional /draft/x)" "200 none"
 

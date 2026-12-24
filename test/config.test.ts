@@ -10,6 +10,12 @@ test("コンテナの sandbox-shim の版が @cloudflare/sandbox と同じ", () 
   const sdk = JSON.parse(read("node_modules/@cloudflare/sandbox/package.json")).version;
   expect(read("container/Dockerfile")).toContain(`cloudflare/sandbox:${sdk} `);
 });
+test("t3 の画面のファイルは、一覧と照らした後に、t3 を焼く RUN の中で消す", () => {
+  const bake = read("container/Dockerfile").replaceAll("\\\n", "").split("\n").find((l) => l.startsWith("RUN t3 --version"));
+  const steps = ["t3-client-check.mjs", "! -name index.html", "-delete", "libggml-vulkan.so"].map((s) => bake!.indexOf(s));
+  expect(steps).not.toContain(-1);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
+});
 test("Access の値がそろうまでは、公開先を1つも持たない", () => {
   for (const s of [{ name: "yonabe" }, { name: "yonabe", domain: "yonabe.example.com" }]) {
     const c = voidConfig(s);

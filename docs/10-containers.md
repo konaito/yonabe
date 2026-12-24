@@ -305,6 +305,7 @@ Assetsに入れる画面と、イメージのt3のサーバは同じ版にする
 - `vite build`と`vite`の開発サーバーの始めに、`scripts/t3-client.ts`がarchiveを落とし、sha256を照らして`public/_t3/`に広げる。archiveは`~/.cache/yonabe/t3/`に置き、次からはそれを使う。版が`T3_VERSION`と違うとき、ファイルが一覧と違うとき、1ファイルが25MiBを超えるとき、ファイルが2万個を超えるときは止まる
 - `bun run build`の最後に、`bun scripts/t3-client.ts check-build`が、出力のAssetsに画面があり、Assetsより先にWorkerが動く設定（`run_worker_first`）であることを確かめる
 - イメージを組むとき、`container/t3-client-check.mjs`が、イメージの中のt3の画面のファイルを一覧と照らす。違えばイメージを組めない
+- 照らした後、同じ`RUN`の中で、イメージから`index.html`とライセンスのほかの画面のファイルを消す（[docs/09](09-codex-agy.md)の「使わないファイルを消す」）。コンテナの3780番を直に開いても、画面は動かない
 
 更新の直後は、動いているコンテナが止まるまで前のイメージのままである。その間は、Workerの画面だけが新しいt3になる。READMEの「更新」のとおり、先に「保存して止める」を押してから更新する。
 
