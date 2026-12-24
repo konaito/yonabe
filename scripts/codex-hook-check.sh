@@ -197,7 +197,7 @@ ARCH=$(docker version --format '{{.Server.Arch}}')
 if [ "$ARCH" = amd64 ]; then
   NATIVE=$IMAGE
 elif [ "$BUILD" = 1 ]; then
-  sed -e '/^RUN curl .*gh\.deb/,/rm \/tmp\/gh\.deb$/d' -e '/^RUN curl .*agy\.tgz/,/agy --version/d' -e '/^COPY --from=.*sandbox-shim/d' container/Dockerfile \
+  sed -e '/^RUN curl .*gh\.deb/,/rm \/tmp\/gh\.deb$/d' -e '/^RUN curl .*agy\.tgz/,/agy --version/d' -e '/^COPY --from=.*sandbox-shim/d' -e '/^ARG UV_SHA256=/,/uv --version/d' container/Dockerfile \
     | docker build --platform "linux/$ARCH" -q -t "$NATIVE" -f - container/ >/dev/null
 fi
 up "linux/$ARCH" "$NATIVE" sandboxProbe '{"defaultRuntimeMode":"auto"}'
