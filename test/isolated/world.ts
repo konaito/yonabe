@@ -18,6 +18,8 @@ export const t3 = {
   heads: {} as Record<string, Record<string, unknown>>,
   reads: [] as string[],
 };
+/** 偽の state.mjs prune。reply が無い worktree は消せたことにする */
+export const pruned = { calls: [] as string[], reply: {} as Record<string, unknown> };
 export const comments: string[] = [];
 /** 偽の container/task.mjs の read が返す状態 */
 export const task = { seen: { state: "running", exitCode: null, signal: null, timedOut: false, stopped: false, lost: false, spawnError: null, bytes: 0, tail: "", startedAt: 1, endedAt: null } as Record<string, unknown> };
@@ -46,7 +48,10 @@ async function exec(argv: string[]) {
   else if (line.includes("t3 thread start")) out = JSON.stringify({ threadId: `mcp:${++t3.threads}`, projectId: "p", runId: "run:1" });
   else if (line.includes("t3 thread send")) t3.sent.push(argv.at(-2)!);
   else if (line.includes("repo-env.mjs take")) out = "[]";
-  else if (line.includes("task.mjs start")) out = JSON.stringify({ started: true });
+  else if (line.includes("state.mjs prune")) {
+    pruned.calls.push(argv.slice(-2).join(" "));
+    out = JSON.stringify(pruned.reply[argv.at(-1)!] ?? { removed: true });
+  } else if (line.includes("task.mjs start")) out = JSON.stringify({ started: true });
   else if (line.includes("task.mjs read")) out = JSON.stringify(task.seen);
   return { exitCode: 0, stdout: bytes(out), stderr: new ArrayBuffer(0) };
 }

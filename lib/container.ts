@@ -378,7 +378,7 @@ export function containerOf(id: string) {
     return state<{ written: number }>(["runfiles"], 60_000);
   }
 
-  /** PR が終わった worktree を片付ける。変更があるもの、push していないものは消さない（state.mjs の prune） */
+  /** PR が終わった worktree を片付ける。変更があるもの、push していないもの、node_modules のほかに無視されたファイルがあるものは消さない（state.mjs の prune） */
   const pruneWorktree = (path: string) => state<{ removed: boolean; reason?: string }>(["prune", path], 120_000);
 
   /** worktree に残るもの。kept は、origin の base より進んだコミットがあるか、同じ名前のブランチを push したとき。読むだけ */

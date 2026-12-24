@@ -257,7 +257,9 @@ git -C ${P} branch -f signed $(git -C ${P} hash-object -t commit -w /tmp/evil/si
   await same("pruneWorktree: 読む権限の無いディレクトリに残った、追跡していないファイルがあれば消さない", { removed: false, reason: "dirty" }, w.pruneWorktree(W));
   talk(`[ "$(stat -c %a ${W}/new)" = 0 ]; chmod 700 ${W}/new; rm -r ${W}/new; echo x >> ${W}/README`);
   await same("worktreeLeft: 変更がある", { kept: false, changes: true }, w.worktreeLeft(W, "w1", "master"));
-  talk(`git -C ${W} checkout -q README; echo cache >> ${P}/.git/info/exclude; mkdir -p ${W}/cache/ro; echo x > ${W}/cache/ro/x; chmod 555 ${W}/cache/ro`);
+  talk(`git -C ${W} checkout -q README; echo node_modules >> ${P}/.git/info/exclude; echo .env >> ${P}/.git/info/exclude; mkdir -p ${W}/node_modules/ro; echo x > ${W}/node_modules/ro/x; chmod 555 ${W}/node_modules/ro; echo x > ${W}/.env`);
+  await same("pruneWorktree: 無視された .env があれば消さない", { removed: false, reason: "ignored" }, w.pruneWorktree(W));
+  talk(`[ -s ${W}/.env ]; rm ${W}/.env`);
   await same("pruneWorktree: 変更の無い worktree は、書けないディレクトリがあっても消す", { removed: true }, w.pruneWorktree(W));
   talk(`[ ! -e ${W} ]; git -C ${P} worktree add -q ${W} w1`);
   for (const [name, entries, more] of [gitCases[0], gitCases[1], gitCases[3], gitCases[4]]) {

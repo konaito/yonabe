@@ -11,7 +11,7 @@
 //   node state.mjs claude-apply       /tmp/agent-cloud/claude-config-in.bin を復号し、~/.claude の写す分だけを置き換える。projects などは消さない
 //   node state.mjs metrics            メモリ、CPU、プロセス
 //   node state.mjs runfiles           /tmp/agent-cloud/runfiles.json（{名前: 中身}）を、歯止めが読む run のファイルとして書く
-//   node state.mjs prune <worktree>   変更が無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
+//   node state.mjs prune <worktree>   変更も、node_modules のほかの無視されたファイルも無く、HEAD が origin のどれかのブランチに含まれる worktree を消す。ブランチは残す
 //   node state.mjs left <worktree> <branch> <base>   worktree に残るもの。origin の base より進んだコミットか push したブランチ（kept）と、変更（changes）
 // save、restore、claude-save、claude-apply の鍵は AGENT_CLOUD_BACKUP_KEY（base64 の32バイト。ファイルごとに使い捨て）で受ける。
 //
@@ -469,8 +469,9 @@ function runfiles() {
 }
 
 /**
- * PR が終わった worktree を片付ける。消してよいのは ~/.t3/worktrees の下で、変更も追跡していないファイルも無く、
- * HEAD が origin のどれかのブランチに含まれるものだけ。消してもローカルのブランチは残り、再開すると t3 が作り直す（確かめた）
+ * worktree を片付ける。消してよいのは ~/.t3/worktrees の下で、変更も追跡していないファイルも無く、
+ * HEAD が origin のどれかのブランチに含まれるものだけ。無視されたファイルは git が変更に数えず、worktree remove も断らずに消すので、
+ * 人が置いた .env などを失わないよう、node_modules のほかにあれば残す（#105）。消してもローカルのブランチは残り、再開すると t3 が作り直す（確かめた）
  */
 function prune(path) {
   const root = `${HOME}/.t3/worktrees/`;
@@ -487,6 +488,7 @@ function prune(path) {
     const git = repoGit(["-C", path]);
     if (hasChanges(path, git)) return keep("dirty");
     if (!git(["branch", "-r", "--contains", "HEAD"])) return keep("unpushed");
+    if (git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0").some((x) => x && !/(^|\/)node_modules\/$/.test(x))) return keep("ignored");
     common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   } catch {
     return keep("not-a-worktree");
