@@ -290,7 +290,7 @@ export class Lifecycle {
     if (!(await booting())) return this.patch({ tries: 0 });
     const now = Date.now();
     await this.patch({ phase: "running", lastTurnAt: now, savedAt: now, tries: 0 });
-    await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length) });
+    await this.note("started", { marks: s.marks, restored: Boolean((await this.kv.get<Backup[]>("backups"))?.length), restore: this.backups.restored });
     if (conflict) return this.beginStop(conflict);
     // 起動の途中で鍵を変えたときは、古い鍵のまま動かさない
     if ((await this.read<StoredKey>("apiKey"))?.savedAt !== keySavedAt) return this.beginStop("key-changed");

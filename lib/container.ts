@@ -3,6 +3,7 @@
 // getSandbox は呼ぶたびに設定を丸ごと上書きし、enableInternet の既定は false。省いた呼び出しが1回でもあると、
 // 次の起動から Anthropic に届かなくなる。必ず OPTIONS を渡す。
 import { getSandbox } from "void/sandbox";
+import type { RestoreTiming } from "./backup";
 import type { ClaudeAuth } from "./claude-auth";
 import { claudeLaunchEnv } from "./egress";
 import { EGRESS_CA } from "./egress-intercept";
@@ -292,9 +293,12 @@ export function containerOf(id: string) {
   const readSaved = () => readFile(SAVE_FILE);
   const readClaudeConfig = () => readFile(CLAUDE_CONFIG_FILE);
 
-  async function restore(body: ReadableStream<Uint8Array>, key: string) {
+  async function restore(body: ReadableStream<Uint8Array>, key: string): Promise<RestoreTiming> {
+    const t0 = Date.now();
     await (await openSandbox()).files.writeFile(RESTORE_FILE, body);
-    return state<{ ms: number; size: number }>(["restore"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+    const sendMs = Date.now() - t0;
+    const { size, checkMs, ms } = await state<{ ms: number; checkMs: number; size: number }>(["restore"], 600_000, { AGENT_CLOUD_BACKUP_KEY: key });
+    return { size, sendMs, checkMs, unpackMs: ms - checkMs };
   }
 
   async function applyClaudeConfig(body: ReadableStream<Uint8Array>, key: string) {
