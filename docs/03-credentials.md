@@ -486,6 +486,8 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 
 本番の退避は復号して調べていない。退避の検索は、上の手元のものだけである。
 
+2026-12-24から、T3 Codeのtraceと、Claude Codeなどとのやり取りの写しは退避に入れない（[docs/05](05-history.md)の「退避に入れない記録」、#3）。
+
 ## T3 Codeからcapabilityを外す
 
 Refs #24。Cloudflareは、`node`で動かすexecにも、`CAP_SYS_ADMIN`や`CAP_DAC_OVERRIDE`など20個のcapabilityを持たせる。`container/start-t3.sh`は、`setpriv --inh-caps=-all --ambient-caps=-all --no-new-privs`を通してt3を起こす。t3の子の会話と端末も、capabilityを持たない。
