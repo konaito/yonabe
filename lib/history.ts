@@ -27,10 +27,12 @@ export type Session = {
   error: Text | null;
   /** t3 の一覧から見えなくなった（画面で消したか、退避から戻せなかった） */
   gone?: boolean;
-  /** PR が終わったので worktree を片付けた。再開すると t3 がブランチから作り直す */
+  /** worktree を片付けた。再開すると t3 がブランチから作り直す */
   worktreeRemoved?: boolean;
   /** 片付けようとして残した理由（変更がある、push していない、無視されたファイルがあるなど）。会話が動くまでは、もう試さない */
   worktreeKept?: string;
+  /** 動いていない worktree を片付けようとして残した時刻と理由。IDLE_WORKTREE_MS たつまで、もう試さない */
+  worktreeIdle?: { at: number; reason: string };
   /** GitHub で PR の状態を最後に確かめた時刻 */
   prCheckedAt?: number;
   /** この会話を持つ台の id。入口の台（main）の行と、この項目より前に書いた行には無い */
@@ -103,6 +105,7 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
     // 片付けた後に再開されると t3 が worktree を作り直す。残した理由も変わりうるので、動いたら印を外す
     ...(still && prev.worktreeRemoved ? { worktreeRemoved: true } : {}),
     ...(still && prev.worktreeKept ? { worktreeKept: prev.worktreeKept } : {}),
+    ...(still && prev.worktreeIdle ? { worktreeIdle: prev.worktreeIdle } : {}),
     ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
   };
 }
@@ -348,18 +351,32 @@ export const hasFeedback = (f: Feedback) => f.threads.length + f.notes.length + 
 
 const WORKTREES = "/home/node/.t3/worktrees/";
 
+const inWorktrees = (s: Session) => inMain(s) && Boolean(s.worktreePath?.startsWith(WORKTREES)) && !s.worktreeRemoved && !s.gone;
+
 /** マージか閉じた PR の worktree で、動いていないもの。実際に消すかは、コンテナの中で変更と push を確かめてから決める */
 export function prunable(s: Session, busy: Set<string>): boolean {
   return Boolean(
     s.pr &&
       s.pr.state !== "open" &&
-      inMain(s) &&
-      s.worktreePath?.startsWith(WORKTREES) &&
-      !s.worktreeRemoved &&
+      inWorktrees(s) &&
       !s.worktreeKept &&
-      !s.gone &&
       !busy.has(s.threadId) &&
       stateOf({ ...s, pr: null, error: null }) !== "running" &&
       s.status !== "waiting",
   );
+}
+
+/** 最後に動いてから、または前に片付けようとしてから、この時間がたった worktree を片付ける（#5） */
+export const IDLE_WORKTREE_MS = 14 * 24 * 3_600_000;
+/** t3 0.1.16 のスレッドの状態のうち、ターンが終わっているもの。知らない状態は動いているかもしれないので入れない */
+const ENDED = new Set(["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"]);
+
+const resting = (s: Session, busy: Set<string>, now: number) =>
+  s.pr?.state !== "open" && ENDED.has(s.status) && !busy.has(s.threadId) && now - Math.max(s.updatedAt, s.worktreeIdle?.at ?? 0) >= IDLE_WORKTREE_MS;
+
+/** 長く動いていない会話の worktree で、開いた PR の無いもの。同じ worktree を使う会話が1つでも当たらなければ入れない */
+export function idleWorktrees(list: Session[], busy: Set<string>, now: number): Session[] {
+  const live = list.filter(inWorktrees);
+  const used = new Set(live.filter((s) => !resting(s, busy, now)).map((s) => s.worktreePath));
+  return live.filter((s) => !used.has(s.worktreePath));
 }
