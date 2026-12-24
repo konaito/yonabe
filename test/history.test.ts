@@ -1,7 +1,7 @@
 // 履歴の決まり。一覧の控え、絞り込みと検索、PR からセッションを探す、続きの依頼の文、順番、worktree の片付け
 import { expect, test } from "bun:test";
 import type { Feedback } from "../lib/github";
-import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, ingest, listThreads, matches, parseText, prPreamble, prunable, readThreads, refuseOpen, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
+import { changed, feedbackPrompt, filterSessions, findByPr, hasFeedback, IDLE_WORKTREE_MS, idleWorktrees, ingest, listThreads, matches, parseText, prPreamble, prunable, readThreads, refuseOpen, sessionOf, stateOf, syncedSessions, textPrompt, toRead, type RunLink, type Session, type T3Thread, type ThreadList } from "../lib/history";
 import { classifyFailure, nextStep, pickNext, type Run, type ThreadView } from "../lib/runs";
 import { readLimits } from "../lib/limits";
 
@@ -228,6 +228,51 @@ test("worktree を片付けるのは、PR が終わり、動いておらず、t3
   expect(prunable({ ...merged, gone: true }, new Set())).toBe(false);
   expect(prunable({ ...merged, worktreePath: "/home/node/work/octo/app" }, new Set())).toBe(false);
   expect(prunable({ ...merged, worktreePath: null }, new Set())).toBe(false);
+});
+
+const DAY = 24 * 3_600_000;
+const idle = (p: Partial<Session> = {}) => session({ pr: null, updatedAt: now - 14 * DAY, ...p });
+const idleIds = (...xs: Session[]) => idleWorktrees(xs, new Set(["busy"]), now).map((s) => s.threadId);
+
+test("PR の無い会話の worktree は、最後に動いてから14日で片付ける。13日では片付けない（#5）", () => {
+  expect(IDLE_WORKTREE_MS).toBe(14 * DAY);
+  expect(idleIds(idle())).toEqual(["mcp:a"]);
+  expect(idleIds(idle({ updatedAt: now - 14 * DAY + 1 }))).toEqual([]);
+  expect(idleIds(idle({ updatedAt: now - 13 * DAY }))).toEqual([]);
+  expect(idleIds(idle({ error: { code: "run_timeout" }, status: "failed" }))).toEqual(["mcp:a"]);
+});
+
+test("14日たっても、動いている、返事を待っている、run が使っている、PR が開いている、知らない状態の会話は片付けない（#5）", () => {
+  for (const status of ["preparing", "queued", "starting", "running", "waiting", "unknown", "paused"]) expect(idleIds(idle({ status }))).toEqual([]);
+  expect(idleIds(idle({ threadId: "busy" }))).toEqual([]);
+  expect(idleIds(idle({ pr: { number: 34, url: "u", state: "open" } }))).toEqual([]);
+  expect(idleIds(idle({ container: "b" }))).toEqual([]);
+  expect(idleIds(idle({ gone: true }))).toEqual([]);
+  expect(idleIds(idle({ worktreeRemoved: true }))).toEqual([]);
+  expect(idleIds(idle({ worktreePath: "/home/node/work/octo/app" }))).toEqual([]);
+  expect(idleIds(idle({ worktreePath: null }))).toEqual([]);
+});
+
+test("同じ worktree を使う会話が1つでも動いていれば片付けない（#5）", () => {
+  expect(idleIds(idle(), idle({ threadId: "b", updatedAt: now - DAY }))).toEqual([]);
+  expect(idleIds(idle(), idle({ threadId: "b" }))).toEqual(["mcp:a", "b"]);
+  expect(idleIds(idle(), idle({ threadId: "b", updatedAt: now - DAY, worktreePath: "/home/node/.t3/worktrees/app/other" }))).toEqual(["mcp:a"]);
+});
+
+test("残した worktree は、14日たつまで試さない。会話が同じ worktree のままなら、その印を引き継ぐ（#5）", () => {
+  const kept = idle({ updatedAt: now - 40 * DAY, worktreeIdle: { at: now - 13 * DAY, reason: "dirty" } });
+  expect(idleIds(kept)).toEqual([]);
+  expect(idleIds({ ...kept, worktreeIdle: { at: now - 14 * DAY, reason: "dirty" } })).toEqual(["mcp:a"]);
+  expect(sessionOf({ threadId: "mcp:a" }, () => null, kept, now).worktreeIdle).toEqual(kept.worktreeIdle);
+  expect(sessionOf({ threadId: "mcp:a", worktreePath: "/home/node/.t3/worktrees/app/other" }, () => null, kept, now).worktreeIdle).toBeUndefined();
+  expect(prunable({ ...kept, pr: { number: 34, url: "u", state: "closed" } }, new Set())).toBe(true);
+});
+
+test("PR が閉じたときに残した worktree も、14日動かなければもう一度見る（#5）", () => {
+  const kept = idle({ pr: { number: 34, url: "u", state: "merged" }, worktreeKept: "dirty" });
+  expect(prunable(kept, new Set())).toBe(false);
+  expect(idleIds(kept)).toEqual(["mcp:a"]);
+  expect(idleIds({ ...kept, updatedAt: now - 13 * DAY })).toEqual([]);
 });
 
 // ---- 見回り

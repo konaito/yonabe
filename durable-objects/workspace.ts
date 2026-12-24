@@ -34,13 +34,16 @@ import {
   feedbackPrompt,
   findByPr,
   hasFeedback,
+  idleWorktrees,
   ingest,
+  inMain,
   listThreads,
   ownerOf,
   prunable,
   pushToHead,
   readThreads,
   refuseOpen,
+  sessionOf,
   sessionsView,
   stateOf,
   textPrompt,
@@ -2467,14 +2470,18 @@ class WorkspaceObject extends DurableObject<Env> {
     if (changed(prev, next)) await this.putSession(next);
   }
 
+  /** 前の見回りで t3 の一覧を控えに写せたか。写せていなければ、動いていない worktree を片付けない */
+  private listed = false;
   /** t3 のスレッドの一覧を控えに写す。変わったものだけ書く。失敗しても投げない */
   private async syncSessions() {
+    this.listed = false;
     try {
       const token = await this.mcpToken();
       const call: T3Call = (tool, args) => container.mcpTool(token, tool, args);
       const list = await listThreads(call);
       const read = await this.ingestSessions(MAIN_CONTAINER, list);
       if (read.length) await this.ingestSessions(MAIN_CONTAINER, { ...list, threads: list.threads.filter((t) => read.includes(t.threadId)) }, await readThreads(call, read));
+      this.listed = true;
     } catch (e) {
       if (e instanceof McpAuthError) await this.kv.delete("mcpToken");
       await this.note("history-sync-failed", { error: message(e) });
@@ -2493,19 +2500,43 @@ class WorkspaceObject extends DurableObject<Env> {
     return r.read;
   }
 
-  /** PR が終わったセッションの worktree を、1回の見回りで3つまで片付ける。消さなかった理由は控えに残し、会話が動くまでは試さない */
+  /** PR が終わった会話と、長く動いていない会話の worktree を、1回の見回りで合わせて3つまで片付ける。消さなかった理由は控えに残し、毎回は試さない */
   private async pruneWorktrees() {
     try {
       const busy = new Set((await this.activeRuns()).flatMap((r) => (r.threadId ? [r.threadId] : [])));
-      const todo = (await this.sessionList()).filter((x) => prunable(x, busy) && !x.worktreeKept).slice(0, PRUNE_PER_TICK);
+      const list = await this.sessionList();
+      const todo = list.filter((x) => prunable(x, busy)).slice(0, PRUNE_PER_TICK);
       for (const x of todo) {
         const r = await container.pruneWorktree(x.worktreePath!);
-        await this.putSession(r.removed || r.reason === "missing" ? { ...x, worktreeRemoved: true } : { ...x, worktreeKept: r.reason ?? "unknown" });
+        await this.putSession(r.removed || r.reason === "missing" ? { ...x, worktreeRemoved: true } : { ...x, worktreeKept: r.reason ?? "unknown", worktreeIdle: { at: Date.now(), reason: r.reason ?? "unknown" } });
         if (r.removed) await this.note("worktree-pruned", { thread: x.threadId, pr: x.pr?.number });
       }
+      if (!this.listed) return;
+      const tried = new Set(todo.map((x) => x.worktreePath));
+      const idle = idleWorktrees(list, busy, Date.now()).filter((x) => !tried.has(x.worktreePath)).slice(0, PRUNE_PER_TICK - todo.length);
+      for (const x of idle) await this.pruneIdle(x, list.filter((y) => y.worktreePath === x.worktreePath && inMain(y) && !y.gone), busy);
     } catch (e) {
       await this.note("worktree-prune-failed", { error: message(e) });
     }
+  }
+
+  /** 失敗しても、次に試すのは IDLE_WORKTREE_MS の後にする。失敗し続ける1件が、毎回の見回りの枠を使わないようにするため */
+  private async pruneIdle(x: HistoryEntry, users: HistoryEntry[], busy: Set<string>) {
+    const r = await this.tryPruneIdle(x, users, busy).catch((e) => ({ removed: false, reason: message(e) }));
+    if (!r) return;
+    await this.putSession(r.removed || r.reason === "missing" ? { ...x, worktreeRemoved: true } : { ...x, worktreeIdle: { at: Date.now(), reason: r.reason ?? "unknown" } });
+    if (r.removed) await this.note("worktree-pruned", { thread: x.threadId, idleDays: Math.floor((Date.now() - x.updatedAt) / 86_400_000) });
+  }
+  /** 控えは古いことがある（まだ詳しく読んでいない会話など）ので、消す直前に、同じ worktree を使う会話を t3 で読み直す。動いていたら null */
+  private async tryPruneIdle(x: HistoryEntry, users: HistoryEntry[], busy: Set<string>): Promise<{ removed: boolean; reason?: string } | null> {
+    const seen: HistoryEntry[] = [];
+    for (const y of users) {
+      const head = await this.withMcp((t) => container.readHead(t, y.threadId));
+      if (Array.isArray(head.pendingBackgroundTasks) && head.pendingBackgroundTasks.length) return null;
+      seen.push(sessionOf({ ...head, threadId: y.threadId }, () => null, y, Date.now()));
+    }
+    if (!idleWorktrees(seen, busy, Date.now()).some((y) => y.threadId === x.threadId && y.worktreePath === x.worktreePath)) return null;
+    return container.pruneWorktree(x.worktreePath!);
   }
 
   /** 開いている PR の状態を GitHub で確かめ直す。5分に1回、20件まで。コンテナは要らない */

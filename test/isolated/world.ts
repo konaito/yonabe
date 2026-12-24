@@ -17,6 +17,7 @@ export const t3 = {
   projects: [] as Record<string, unknown>[],
   heads: {} as Record<string, Record<string, unknown>>,
   reads: [] as string[],
+  down: false,
 };
 /** 偽の state.mjs prune。reply が無い worktree は消せたことにする */
 export const pruned = { calls: [] as string[], reply: {} as Record<string, unknown> };
@@ -56,6 +57,7 @@ async function exec(argv: string[]) {
   return { exitCode: 0, stdout: bytes(out), stderr: new ArrayBuffer(0) };
 }
 function tool(name: string, args: Record<string, unknown>) {
+  if (name === "t3_thread_list" && t3.down) return null;
   if (name === "t3_thread_list") return { threads: t3.list };
   if (name === "t3_project_list") return { projects: t3.projects };
   if (name === "t3_thread_read" && (args.threadId as string) in t3.heads) {
