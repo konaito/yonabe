@@ -435,8 +435,11 @@ T3 Codeの版が変わった更新では、最初のビルドでT3 Codeのreleas
 | `yonabe.config.json` | `action.config.json` | ファイルの名前を変えます。両方があるときは、新しい方だけを読みます |
 | `~/.config/yonabe/<名前>/` | `~/.config/action/<名前>/` | ディレクトリごと移します。移すまでは、古い置き場を使い続けます |
 | repoの環境変数に使えない、`YONABE_`で始まる名前 | `ACTION_`で始まる名前も使えません | `ACTION_`で始まる変数があれば、画面と`tasks.json`の`env`の両方で、別の名前に変えます |
+| `yonabe/…`という名前のブランチ | `action/…` | 新しいrunは`action/…`へpushします。ブランチの決まりやworkflowの絞り込みで古い接頭辞を見ているものを直します |
+| コンテナの中の`yonabe-env`と`yonabe-project` | `action-env`と`action-project` | repoの文書でClaude Codeに古い命令を流すよう書いていれば、直します |
+| `~/.cache/yonabe/t3/` | `~/.cache/action/t3/` | 古いディレクトリを消します。次のビルドで、T3 Codeのreleaseをもう一度落とします |
 
-導入のWorker、バケット、コンテナ、Durable Objectのクラスは、今の名前のままです。設定に`names.sandboxClass`が無いときは、`bun run setup`が`YonabeSandbox`を書き足します。導入を作ったときのクラスの名前です。ほかの方法でデプロイしている導入は、更新の前に、設定に`"names": { "sandboxClass": "YonabeSandbox" }`を自分で足してください。
+導入のWorker、バケット、コンテナ、Durable Objectのクラスは、今の名前のままです。設定に`names.sandboxClass`が無いときは、`bun run setup`が`YonabeSandbox`を書き足します。導入を作ったときのクラスの名前です。ほかの方法でデプロイしている導入は、更新の前に、設定に`"names": { "sandboxClass": "YonabeSandbox" }`を自分で足してください。`--name`の既定は`action`になりました。設定ファイルの無いディレクトリで流すときは、`--name`に自分の導入の名前を渡してください。名前を決めずに入れた導入の名前は`yonabe`です。渡さないと、setupは`action`という名前の新しい導入を作る計画を出します。
 
 ## 消し方
 

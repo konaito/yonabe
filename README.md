@@ -435,8 +435,11 @@ These old names still work. A later version will stop reading them, so move to t
 | `yonabe.config.json` | `action.config.json` | Rename the file. When both exist, only the new one is read |
 | `~/.config/yonabe/<name>/` | `~/.config/action/<name>/` | Move the whole folder. Until you do, the old folder is used |
 | Names starting with `YONABE_` cannot be used for repository environment variables | Names starting with `ACTION_` cannot be used either | Rename any variable that starts with `ACTION_`, on the page and in the `env` list of `tasks.json` |
+| Branches named `yonabe/...` | `action/...` | New runs push to `action/...`. Update anything of yours that matches the old prefix, such as branch rules and workflow filters |
+| `yonabe-env` and `yonabe-project` in the container | `action-env` and `action-project` | Update notes in your repositories that tell Claude Code to run the old commands |
+| `~/.cache/yonabe/t3/` | `~/.cache/action/t3/` | Delete the old folder. The next build downloads the T3 Code release again |
 
-The Worker, the bucket, the container and the Durable Object class of your installation keep the names they have. When your config has no `names.sandboxClass`, `bun run setup` writes `YonabeSandbox` there, the class name your installation was made with. If you deploy in another way, add `"names": { "sandboxClass": "YonabeSandbox" }` to your config yourself before you update.
+The Worker, the bucket, the container and the Durable Object class of your installation keep the names they have. When your config has no `names.sandboxClass`, `bun run setup` writes `YonabeSandbox` there, the class name your installation was made with. If you deploy in another way, add `"names": { "sandboxClass": "YonabeSandbox" }` to your config yourself before you update. The default for `--name` is now `action`. In a folder that does not have your config file, pass `--name` with the name of your installation, which is `yonabe` if you never chose one. Without it, setup plans a new installation named `action`.
 
 ## Remove
 
