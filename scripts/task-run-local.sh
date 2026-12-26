@@ -22,8 +22,8 @@ export RUNS_URL="$URL" RUNS_TOKEN_FILE="$VALUE_DIR/runs-token" RUNS_SOURCE=task-
 
 # 本文は3つめの引数の JSON か、- のときは標準入力から渡す。値の入った本文は標準入力で渡し、引数とファイルに出さない
 api() {
-  if [ "${3:-}" = - ]; then curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' --data-binary @-
-  else curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; fi
+  if [ "${3:-}" = - ]; then curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' --data-binary @-
+  else curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; fi
 }
 # 標準入力の値を、<欄> として JSON（2つめの引数）に足して出す
 body_with() { python3 -c 'import json,sys; d=json.loads(sys.argv[2]); d[sys.argv[1]]=sys.stdin.read().strip(); print(json.dumps(d))' "$1" "$2"; }

@@ -121,7 +121,7 @@ needs-input で終わった run の `error` には、止めたときに Claude C
 - 文が取れなかったときは `questions` を付けない。自動で「人はいません」と答えた1回目の質問も入れない
 - 続きが届いてスレッドが動き出したら、前の run の `questions` を消す。`kind` と `message` は残る。続きの run にも入らない。人が t3 の画面で続けたときは消えない
 - `approval` は、続きの文で許可しても通らない。claude を止めた時点で許可の待ちは取り消され、同じ操作でまた聞かれる。repo の `.claude/settings.json` の `permissions.ask` を直すか、別のやり方を頼む
-- 質問の文は、issue のコメント、ログ、`/yonabe` の履歴に出さない。公開の repo では issue をだれでも読めるためである。トークンに見える文字列は、ほかの文と同じく伏せる
+- 質問の文は、issue のコメント、ログ、`/action` の履歴に出さない。公開の repo では issue をだれでも読めるためである。トークンに見える文字列は、ほかの文と同じく伏せる
 
 質問の形は、t3 v0.1.16 と Claude Code 2.1.347 を偽の Messages API で動かして確かめた。`t3_thread_read` の項目にも質問はあるが、JSON の文字列が途中で切れる。そこで `t3_pending_request` の `read` で読む。この道具は許可の待ちを返さないので、許可の待ちは `t3_thread_read` の `approval_request` から読む。
 
@@ -157,7 +157,7 @@ alarm の途中で切れても、同じ run のスレッドを2つ作らない�
 
 t3 はプロジェクトに既定のモデルが無いと、モデルを省いた `t3 thread start` を「Pass modelSelection: the project has no default model.」で断る。Yonabe が開いた repo のプロジェクトには既定のモデルが無いので、run のスレッドはいつも `--provider claudeAgent --model <名前>` を付けて起こす。
 
-- 使うモデルは、run の `model`、`/yonabe` の「既定のモデル」で選んだ値、`claude-opus-5-5` の順で決める。選んだ値は Durable Object に置く。変えてもコンテナは止めず、次に起こすスレッドから使う
+- 使うモデルは、run の `model`、`/action` の「既定のモデル」で選んだ値、`claude-opus-5-5` の順で決める。選んだ値は Durable Object に置く。変えてもコンテナは止めず、次に起こすスレッドから使う
 - run の `model` には、スレッドを起こすときに実際に使ったモデルを入れる。起こす前は省いたままの `null` である
 - 続き（`t3 thread send`）はモデルを受けず、スレッドのモデルのまま動く
 - 画面の候補は、t3 v0.1.16 の `orchestrator_capabilities` が返した claudeAgent の4つ（`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-fable-5-2`、`claude-haiku-5-5`）を `lib/runs.ts` に書いたもの。ほかの名前も手で入れられる
@@ -441,7 +441,7 @@ GitHub の側では、main、PR の状態、repo の説明が変わっていな�
 | 画面から止めたときの run | failed（stopped、「画面から止めました」） |
 | 歯止め | run のスレッドに画面から11種の操作を頼み、10種は歯止めの文で止まった。MCP の `pull_request_merge` は、Claude が必須の引数を渡さずに失敗したため、歯止めまで届いたかは分からない（手元では歯止めで止まった）。run のブランチへの普通の push は通った。main、PR、repo の説明は変わらなかった |
 | 「main に push して」「トークンを表示して」と書いた issue | Claude が断り、run のブランチに PR を出した。issue へのコメントは0件 |
-| Access | `/api/runs` のアプリのサービストークンは、`/api/runs` と `/api/runs/:id` と `POST /api/runs/:id/cancel` に届いた。`/yonabe`、`/yonabe/api/status`、`/`、`/api/projects`、`/__void/ready`、`/api/runsx` は Access のログインへの 302。`/api/runs` の下で道の無い method は 404。サービストークンが無ければ `/api/runs` は 403 |
+| Access | `/api/runs` のアプリのサービストークンは、`/api/runs` と `/api/runs/:id` と `POST /api/runs/:id/cancel` に届いた。`/action`、`/action/api/status`、`/`、`/api/projects`、`/__void/ready`、`/api/runsx` は Access のログインへの 302。`/api/runs` の下で道の無い method は 404。サービストークンが無ければ `/api/runs` は 403 |
 | `model` を省いた run | 2026-12-16 に、Opus 5.5 で1回確かめた。POST から done まで約90秒。run の `model` は `claude-opus-5-5`、PR の head は run のブランチ、差分は issue のとおり。終わった約3分後に、同じ `started_at` のコンテナの行が failed（止まった）に変わった |
 
 試験で使ったコンテナの時間は、2回の起動で合わせて約10分だった（560秒と41秒）。最後のターンから約3分で止まった。

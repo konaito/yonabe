@@ -30,9 +30,9 @@ CLAUDE_VALUE="sk-ant-oat01-yonabeCanary$(openssl rand -hex 24)"
 
 api() { curl -sS -f -X "$1" "$URL$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 cleanup() {
-  api DELETE /yonabe/api/claude >/dev/null 2>&1 || true
-  api DELETE /yonabe/api/github/tokens '{"owner":null}' >/dev/null 2>&1 || true
-  api POST /yonabe/api/stop >/dev/null 2>&1 || true
+  api DELETE /action/api/claude >/dev/null 2>&1 || true
+  api DELETE /action/api/github/tokens '{"owner":null}' >/dev/null 2>&1 || true
+  api POST /action/api/stop >/dev/null 2>&1 || true
 }
 on_exit 'cleanup; rm -f "${MARK:-}"'
 
@@ -40,20 +40,20 @@ on_exit 'cleanup; rm -f "${MARK:-}"'
 wait_phase() { # <phase> <回数>
   local i
   for i in $(seq 1 "$2"); do
-    phase="$(api GET /yonabe/api/status | jq -r .phase)"
+    phase="$(api GET /action/api/status | jq -r .phase)"
     [ "$phase" = "$1" ] && return 0
     sleep 2
   done
   return 1
 }
 echo "## 保存して起動する（${URL}、${NAME}）"
-api POST /yonabe/api/stop >/dev/null 2>&1 || true
+api POST /action/api/stop >/dev/null 2>&1 || true
 wait_phase stopped 90 || { echo "止まらなかった（${phase}）" >&2; exit 2; }
-api PUT /yonabe/api/claude "$(jq -nc --arg v "$CLAUDE_VALUE" '{value:$v}')" | jq -c '{ok,kind}'
-api PUT /yonabe/api/github/tokens "$(jq -nc --arg v "$GH_VALUE" '{token:$v}')" | jq -c '{ok,kind}'
+api PUT /action/api/claude "$(jq -nc --arg v "$CLAUDE_VALUE" '{value:$v}')" | jq -c '{ok,kind}'
+api PUT /action/api/github/tokens "$(jq -nc --arg v "$GH_VALUE" '{token:$v}')" | jq -c '{ok,kind}'
 wait_phase stopped 90 || { echo "止まらなかった（${phase}）" >&2; exit 2; }
-api POST /yonabe/api/start | jq -c '{ok}'
-wait_phase running 150 || { echo "running にならなかった（${phase}）" >&2; api GET /yonabe/api/status | jq -c '{phase,lastError}' >&2; exit 2; }
+api POST /action/api/start | jq -c '{ok}'
+wait_phase running 150 || { echo "running にならなかった（${phase}）" >&2; api GET /action/api/status | jq -c '{phase,lastError}' >&2; exit 2; }
 
 C="$(docker ps --format '{{.Names}}' | grep -E "^workerd-[0-9a-f]+-${NAME}-[A-Za-z]+Sandbox-[0-9a-f]+$" | head -1)"
 [ -n "$C" ] || { echo "コンテナが見つからない（名前に ${NAME} を含むもの）" >&2; exit 2; }

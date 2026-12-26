@@ -44,7 +44,7 @@ function readTranscript(w, on) {
     "section",
     { id: "yonabe-read", "data-phase": "stopped", "data-copied-at": String(on.copiedAt), "aria-label": on.text.title },
     el("div", {}, status, el("p", { class: "sub" }, note), error),
-    el("div", {}, start, el("a", { href: "/yonabe" }, on.text.yonabe)),
+    el("div", {}, start, el("a", { href: "/action" }, on.text.yonabe)),
   );
   document.head.append(style);
   document.body.prepend(bar);
@@ -65,7 +65,7 @@ function readTranscript(w, on) {
     /** @type {{ phase: string, error?: string | null }} */
     let view;
     try {
-      const r = await w.fetch(`/yonabe/api/environments/${on.env}`, { cache: "no-store" });
+      const r = await w.fetch(`/action/api/environments/${on.env}`, { cache: "no-store" });
       if (!r.ok) throw new Error();
       view = await r.json();
     } catch {
@@ -80,7 +80,7 @@ function readTranscript(w, on) {
   start.addEventListener("click", async () => {
     show("starting");
     try {
-      const r = await w.fetch(`/yonabe/api/environments/${on.env}/start`, { method: "POST" });
+      const r = await w.fetch(`/action/api/environments/${on.env}/start`, { method: "POST" });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) return show("stopped", body?.error || on.text.failed);
       until = Date.now() + on.limit;

@@ -27,7 +27,7 @@ function setup(opts: { containerCsp?: string } = {}) {
       const url = new URL(req.url);
       toContainer.push(url.pathname);
       if (req.headers.get("upgrade") === "websocket") return new Response(null, { status: 200, headers: { "x-ws": "1" } });
-      if (url.pathname.endsWith(".js")) return new Response(`fetch("/yonabe/api/settings",{method:"PUT"});//${EVIL}`, { headers: { "content-type": "text/javascript", "cache-control": "public, max-age=31536000, immutable" } });
+      if (url.pathname.endsWith(".js")) return new Response(`fetch("/action/api/settings",{method:"PUT"});//${EVIL}`, { headers: { "content-type": "text/javascript", "cache-control": "public, max-age=31536000, immutable" } });
       const headers: Record<string, string> = { "content-type": "text/html; charset=utf-8", "service-worker-allowed": "/" };
       if (opts.containerCsp) headers["content-security-policy"] = opts.containerCsp;
       return new Response(`<!doctype html><html><head><script>/*${EVIL}*/</script></head><body><div id="root"></div></body></html>`, { headers });
@@ -63,7 +63,7 @@ test("画面の移動には、コンテナでなく Assets の index.html を返
     const body = await res.text();
     expect([path, res.status]).toEqual([path, 200]);
     expect(body).not.toContain(EVIL);
-    expect(body).toContain('<div id="root"></div><script type="module" src="/yonabe/chat.js');
+    expect(body).toContain('<div id="root"></div><script type="module" src="/action/chat.js');
     expect(s.toContainer).toEqual([]);
     expect(s.fromAssets).toEqual(["/index.html"]);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -110,7 +110,7 @@ test("t3 のサーバの道は中継し、答えには allow-same-origin の無�
   expect(csp).not.toContain("allow-top-navigation");
   expect(csp).not.toContain("allow-popups-to-escape-sandbox");
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-  expect(await res.text()).not.toContain("/yonabe/chat.js");
+  expect(await res.text()).not.toContain("/action/chat.js");
   for (const path of ["/api/x", "/ws", "/ws/voice", "/.well-known/t3/environment", "/mcp", "/mcp/up/x", "/oauth/mcp/authorize"]) {
     const r = await relay(page(path), s.deps);
     expect([path, r.headers.get("content-security-policy") ?? ""]).toEqual([path, expect.stringContaining("sandbox allow-scripts")]);
@@ -138,12 +138,12 @@ test("t3 のサーバの道でも Assets のファイルでもない、画面の
   expect(s.toContainer).toEqual([]);
 });
 
-test("コンテナの答えのリダイレクトで、本物の画面の要求を同じ origin の /yonabe へ送り直させない。t3 のサーバの道と別の origin へのリダイレクトは残す。Worker の口（/api/runs、/api/mcp）へは送り直させない", async () => {
+test("コンテナの答えのリダイレクトで、本物の画面の要求を同じ origin の /action へ送り直させない。t3 のサーバの道と別の origin へのリダイレクトは残す。Worker の口（/api/runs、/api/mcp）へは送り直させない", async () => {
   const cases: [location: string, kept: boolean][] = [
-    ["/yonabe/api/stop", false],
-    [`${ORIGIN}/yonabe/api/settings`, false],
-    ["//yonabe.example.com/yonabe/api/env", false],
-    ["../yonabe/api/stop", false],
+    ["/action/api/stop", false],
+    [`${ORIGIN}/action/api/settings`, false],
+    ["//yonabe.example.com/action/api/env", false],
+    ["../action/api/stop", false],
     ["/settings", false],
     ["/api/runs", false],
     ["/api/runs/r_1/messages", false],

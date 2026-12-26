@@ -224,7 +224,7 @@ test("振り分けを通さない導入（台の対応が main だけ）では�
   expect(rpc).toEqual(["main.relayInfo", "main.relayInfo"]);
 });
 
-test("main が止まっているとき、main の会話を名指しするページには起こす画面を出す。入口のページは今までどおり /yonabe へ移す（#63）", async () => {
+test("main が止まっているとき、main の会話を名指しするページには起こす画面を出す。入口のページは今までどおり /action へ移す（#63）", async () => {
   await stoppedUnit();
   await mainUp();
   const env = envOf("main");
@@ -238,9 +238,9 @@ test("main が止まっているとき、main の会話を名指しするペー�
   expect(body).toContain(env);
   expect((await relay(call("/api/x", { "x-yonabe-env": env }), deps())).status).toBe(503);
   const entry = await relay(page("/"), deps());
-  expect([entry.status, entry.headers.get("location")]).toEqual([302, "/yonabe"]);
+  expect([entry.status, entry.headers.get("location")]).toEqual([302, "/action"]);
   const pinned = await relay(page("/settings", { cookie: `yonabe-env=${env}` }), deps());
-  expect([pinned.status, pinned.headers.get("location")]).toEqual([302, "/yonabe"]);
+  expect([pinned.status, pinned.headers.get("location")]).toEqual([302, "/action"]);
 
   expect(await ledger.startEnvironment(env)).toEqual({ ok: true });
   expect(await (await relay(page(path), deps())).text()).toContain('data-unit-phase="starting"');

@@ -2,6 +2,7 @@
 // 値は Durable Object に seal して置き、コンテナには起動のたびと保存のたびに /tmp へ書く（container/repo-env.mjs）。
 // Claude Code の SessionStart の hook が、そのセッションの repo のファイルを CLAUDE_ENV_FILE から読ませる（docs/03）
 import { parseRepo } from "./github";
+import { LEGACY_RESERVED_PREFIX } from "./legacy-names";
 import { msg, type Msg } from "./messages";
 import type { Run } from "./runs";
 
@@ -33,7 +34,7 @@ export const RESERVED_NAMES = [
   ..."PATH HOME USER LOGNAME SHELL PWD OLDPWD SHLVL IFS PS4 ENV CDPATH TMPDIR TERM UID EUID PPID GROUPS SHELLOPTS".split(" "),
   ..."NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS GITHUB_TOKEN DO_NOT_TRACK SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE REQUESTS_CA_BUNDLE HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY".split(" "),
 ] as const;
-export const RESERVED_PREFIXES = ["GIT_", "GH_", "ANTHROPIC_", "CLAUDE", "T3CODE_", "YONABE_", "AGENT_CLOUD_", "LD_", "BASH"] as const;
+export const RESERVED_PREFIXES = ["GIT_", "GH_", "ANTHROPIC_", "CLAUDE", "T3CODE_", "ACTION_", LEGACY_RESERVED_PREFIX, "AGENT_CLOUD_", "LD_", "BASH"] as const;
 const RESERVED = new Set<string>(RESERVED_NAMES);
 
 export function checkName(name: unknown): Msg | null {

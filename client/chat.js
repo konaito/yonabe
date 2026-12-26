@@ -1,6 +1,6 @@
 // t3 の画面に足すスクリプト。npm の t3 は改変せず、Worker が中継する HTML から読み込む。
 // 行の DOM は t3 の React が持つので、t3 の要素は消したり動かしたりしない。隠すときは id を書いた CSS で隠す。
-// 例外が出たら足したものを全部外す。目印の行は t3 の吹き出しに戻り、開くと /yonabe/links/<id> へのリンクが出る。
+// 例外が出たら足したものを全部外す。目印の行は t3 の吹き出しに戻り、開くと /action/links/<id> へのリンクが出る。
 
 /** @typedef {import("../lib/links").LinkView} LinkView */
 /** @typedef {import("../lib/links").Link} Link */
@@ -34,9 +34,13 @@ const NOT_THREADS = new Set(["draft", "settings", "projects", "linked"]);
 export const DRAFT_KEY = "yonabe-draft";
 const DRAFT_MS = 2 * 60_000;
 
+// 製品の名前が Yonabe だったときに始めた会話には、古い道の目印が残っている（#113、lib/legacy-names.ts）
+const MARKER = /\[Project changed to ([\w.-]+\/[\w.-]+)\]\(\/(?:action|yonabe)\/links\/(l_[\w-]+)\)/;
+const MARKER_LINK = 'a[href^="/action/links/"],a[href^="/yonabe/links/"]';
+
 /** @param {string} text */
 export function markerIn(text) {
-  const m = /\[Project changed to ([\w.-]+\/[\w.-]+)\]\(\/yonabe\/links\/(l_[\w-]+)\)/.exec(text);
+  const m = MARKER.exec(text);
   return m && { repo: m[1], id: m[2] };
 }
 
@@ -320,7 +324,7 @@ export function start(T, lang) {
 
   /** @param {string} path @param {RequestInit} [init] */
   async function call(path, init) {
-    const res = await fetch(`/yonabe/api/links${path}`, { cache: "no-store", signal: AbortSignal.timeout(init ? 120_000 : 15_000), ...init }).catch(() => {
+    const res = await fetch(`/action/api/links${path}`, { cache: "no-store", signal: AbortSignal.timeout(init ? 120_000 : 15_000), ...init }).catch(() => {
       throw new Error(t("unreachable"));
     });
     const body = await res.json().catch(() => null);
@@ -489,7 +493,7 @@ export function start(T, lang) {
     const found = [];
     for (const row of /** @type {NodeListOf<HTMLElement>} */ (scroller()?.querySelectorAll('[data-timeline-row-id][data-message-role="user"]') ?? [])) {
       const bubble = row.querySelector("[data-user-message-bubble]");
-      const link = bubble?.querySelector('a[href^="/yonabe/links/"]');
+      const link = bubble?.querySelector(MARKER_LINK);
       const m = bubble && markerIn(link ? `[${link.textContent}](${link.getAttribute("href")})` : (bubble.textContent ?? ""));
       if (m) found.push({ row, ...m });
     }

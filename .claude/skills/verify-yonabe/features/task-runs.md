@@ -12,7 +12,7 @@
 - `claude` が `true` の task には Claude の目印と `NODE_EXTRA_CA_CERTS` を渡し、命令の中の `claude -p` が Worker の中継を通る
 
 ## How to get to it (user POV)
-画面は無い。API だけで使う。repo の環境変数は `/yonabe` の「repo の環境変数」（`#env-section`）で保存する。
+画面は無い。API だけで使う。repo の環境変数は `/action` の「repo の環境変数」（`#env-section`）で保存する。
 
 ## Driving it
 試験用の private repo の既定のブランチに、次の `.yonabe/tasks.json` を置く（PR を出してマージする）。どれも repo を変えない。外へ出るのは、deps が PyPI から依存を取る分と、claude が Anthropic に送る分だけである。
@@ -63,14 +63,14 @@ AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task
 | 断り方 | 無い名前は 400 `task_not_found`、`task` と `issue` を一緒に送ると 400 `unknown_field`、動いている同じ task は 409 `run_exists` |
 | 時間切れ | slow が約1分で `failed`、`error.kind` が timeout |
 | 中止 | 動いている slow を `cancel` すると `cancelled` で終わる |
-| 足りない環境変数 | `failed`、`error.kind` が needs-env、`output` が null。`/yonabe/api/env` の `need` に名前が出る。保存し直しても `continued` が0で、run は増えない |
+| 足りない環境変数 | `failed`、`error.kind` が needs-env、`output` が null。`/action/api/env` の `need` に名前が出る。保存し直しても `continued` が0で、run は増えない |
 | Claude の目印 | claude が `done` で、`output.tail` が ok |
 
 台本が見ないことは、手で見る。
 
 - コンテナに本物の鍵が無い: claude を流した後、`docker ps` で自分の vite が起こしたコンテナを選び、鍵を標準入力で渡して数だけを数える。`<取り出す命令> | docker exec -i -u root <コンテナ> sh -c 'cat > /tmp/.k; grep -rlF -f /tmp/.k /home /tmp /etc /opt /root --exclude=.k | wc -l; cat /proc/[0-9]*/environ | tr "\0" "\n" | grep -cF -f /tmp/.k; rm -f /tmp/.k'` が `0` と `0`
 - 時間切れの後に命令が残らない: 同じコンテナで `ps -eo args | grep -c "[s]leep 600"` が0、`ls /tmp/agent-cloud/tasks` が空
-- 止めて起こした後のキャッシュ: `POST /yonabe/api/stop` で止めてから deps を流すと、`uv cache: absent` になる
+- 止めて起こした後のキャッシュ: `POST /action/api/stop` で止めてから deps を流すと、`uv cache: absent` になる
 
 コンテナの中の台本だけを見るときは、`scripts/task-run-check.sh <イメージ>`（Docker だけ。GitHub に出ない）。
 

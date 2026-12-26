@@ -334,7 +334,7 @@ test("トークンを復号するのは中継だけで、コンテナに渡す�
   const guard = middleware.indexOf("const from = fromSandbox(c);\n  if (!from) return next();");
   expect(guard).toBeGreaterThan(-1);
   expect(guard).toBeLessThan(middleware.indexOf("return gateway("));
-  expect(read("routes/yonabe/api/mcp.ts")).not.toContain("mcpOpen");
+  expect(read("routes/action/api/mcp.ts")).not.toContain("mcpOpen");
   expect(JSON.parse(read("container/managed-settings.json")).disableClaudeAiConnectors).toBe(true);
 });
 

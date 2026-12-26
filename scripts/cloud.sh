@@ -8,7 +8,7 @@
 #
 #   login                   Access に One-time PIN で入る。PIN は scripts/otp.sh が自分の Gmail から読む
 #   close                   ブラウザを閉じる（ログインは $AC_PROFILE に残る）
-#   open                    画面（/yonabe）を開く。Access のログインが要るときは終了コード3
+#   open                    画面（/action）を開く。Access のログインが要るときは終了コード3
 #   status | metrics        状態、メモリと CPU を JSON で出す
 #   key                     環境変数か、$AC_ENV_FILE のファイルの ANTHROPIC_API_KEY を画面の入力欄から保存する（値は出さない）
 #   key-delete              保存した Claude の認証を画面から消す
@@ -52,10 +52,10 @@ since() { python3 -c "import time; print(round(time.time()-$1, 1))"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 js() { printf '%s' "$1" | ab eval --stdin; }
 # ブラウザの中から API を呼び、本文の JSON を出す
-api() { js "fetch('/yonabe/api/$1',{method:'${2:-GET}',cache:'no-store'}).then(r=>r.text())" | jq -r . ; }
+api() { js "fetch('/action/api/$1',{method:'${2:-GET}',cache:'no-store'}).then(r=>r.text())" | jq -r . ; }
 phase() { api status | jq -r .phase; }
 why() { local e; e=$(ab get text '#error' 2>/dev/null || true); [ -n "$e" ] || e=$(api status 2>/dev/null | jq -r '.lastError // empty' || true); echo "${e:-理由は出ていない}"; }
-on_panel() { local u; u=$(ab get url) || u=""; case "$u" in "$URL"/yonabe*) ;; *) ab open "$URL/yonabe" >/dev/null; ab wait 'main:not([data-phase=loading])' >/dev/null ;; esac; }
+on_panel() { local u; u=$(ab get url) || u=""; case "$u" in "$URL"/action*) ;; *) ab open "$URL/action" >/dev/null; ab wait 'main:not([data-phase=loading])' >/dev/null ;; esac; }
 wait_phase() {
   local i p=""
   for ((i = 0; i < ${2:-180}; i++)); do p=$(phase) || die "状態が読めない"; [ "$p" = "$1" ] && return 0; sleep 1; done
@@ -80,7 +80,7 @@ delivery() { # <いまの入力欄の JSON> <Enter の前の入力欄の JSON>�
 send_message() { # <文>。Enter を押した時刻を T に入れる
   local s before i n u
   u=$(ab get url) || die "URL が読めない"
-  case "$u" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+  case "$u" in "$URL"/action*) die "t3 の画面を開いていない" ;; esac
   if ! ab find role button click --name "Claude Haiku" >/dev/null 2>&1; then
     try 20 role button click --name "Claude Opus" || try 5 role button click --name "Claude Sonnet" || die "モデルの欄が無い"
     try 10 role option click --name "Claude Haiku 5.5" || die "Haiku 5.5 が無い"
@@ -121,7 +121,7 @@ case "$cmd" in
     die "PIN を入れた後に戻らない: $(ab snapshot -i | head -6)" ;;
   close) ab close ;;
   open)
-    ab open "$URL/yonabe" >/dev/null; ab wait 1500 >/dev/null
+    ab open "$URL/action" >/dev/null; ab wait 1500 >/dev/null
     # 終了コード3は「ログインが要る」と読まれる。読めないときに3を返すと、要らないログインに進む
     u=$(ab get url) || die "URL が読めない"
     case "$u" in "$URL"/*) ab wait 'main:not([data-phase=loading])' >/dev/null; echo "ok" ;; *) echo "login required: ${u%%\?*}"; exit 3 ;; esac ;;
@@ -155,7 +155,7 @@ case "$cmd" in
       # start、switch、open-session と同じく、移る途中で読めない回は、まだ移っていないと読んで待ち続ける。
       # ブラウザが閉じていると、get url は起こし直した about:blank を読めた値として返す。Yonabe の外の URL も移ったと読まない
       u=$(ab get url) || u=""
-      case "$u" in "$URL"/yonabe*) ;; "$URL"/*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
+      case "$u" in "$URL"/action*) ;; "$URL"/*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
       e=$(ab get text '#repo-error' 2>/dev/null || true); [ -n "$e" ] && die "$e"; sleep 1
     done; die "開かない" ;;
   key-delete)
@@ -167,7 +167,7 @@ case "$cmd" in
     T=$(now); ab click '#start' >/dev/null; SECONDS=0
     while [ "$SECONDS" -lt "$limit" ]; do
       # t3 の画面が描かれた印: 自分の画面でなく、ボタンが1つ以上ある
-      r=$(js "location.pathname.startsWith('/yonabe') ? document.querySelector('main')?.dataset.phase : (document.querySelectorAll('button').length>0 ? 'open' : 'loading')" 2>/dev/null | jq -r . || true)
+      r=$(js "location.pathname.startsWith('/action') ? document.querySelector('main')?.dataset.phase : (document.querySelectorAll('button').length>0 ? 'open' : 'loading')" 2>/dev/null | jq -r . || true)
       case "$r" in
         open) break ;;
         starting | running | stopping) left=1 ;;
@@ -319,7 +319,7 @@ case "$cmd" in
     body=$(base64 < "$script" | tr -d '\n') || die "台本が読めない: ${script}"
     [ -n "$body" ] || die "台本が空: ${script}"
     u=$(ab get url) || die "URL が読めない"
-    case "$u" in "$URL"/yonabe*) die "t3 の画面を開いていない" ;; esac
+    case "$u" in "$URL"/action*) die "t3 の画面を開いていない" ;; esac
     ab set viewport 1500 900 >/dev/null
     if ! exists "$input"; then
       try 10 role button click --name "Toggle terminal drawer" || die "端末のボタンが無い。スレッドか下書きを開いてから流す"

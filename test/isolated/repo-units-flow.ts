@@ -1,4 +1,4 @@
-// /yonabe の「リポジトリを開く」を、専用の台で進める（#97、docs/08 の「画面から開く」）。台帳と台を別々の Durable Object として動かす
+// /action の「リポジトリを開く」を、専用の台で進める（#97、docs/08 の「画面から開く」）。台帳と台を別々の Durable Object として動かす
 import { beforeEach, expect, test } from "bun:test";
 import type { RepoJob } from "../../lib/repo-job";
 import { monthOf } from "../../lib/limits";

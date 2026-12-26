@@ -180,8 +180,8 @@ test.skipIf(process.getuid?.() === 0)("cloud.sh term は、読めない台本を
 const panel = (p: Partial<Panel>) => ({ FAKE_PANEL: JSON.stringify(p) });
 const failing = (call: string, at = "all") => ({ FAKE_FAIL: call, FAKE_FAIL_AT: at });
 const ignored = { FAKE_SAVE: "ignored" };
-const STATUS = "/yonabe/api/status";
-const MCP = "/yonabe/api/mcp";
+const STATUS = "/action/api/status";
+const MCP = "/action/api/mcp";
 const QUERY = "document.querySelector(";
 
 function expectStopped(r: ReturnType<typeof cloud>) {

@@ -75,9 +75,9 @@ async function check(req: Request, url: URL): Promise<Response> {
   return withEnvironment(req, new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }), main.env);
 }
 
-/** 止まった台の画面が読む口（routes/yonabe/api/environments/）の代わり。「起こす」を押すと、台帳が台を数え始め、見る口は running を返す */
+/** 止まった台の画面が読む口（routes/action/api/environments/）の代わり。「起こす」を押すと、台帳が台を数え始め、見る口は running を返す */
 function unitApi(req: Request, url: URL, envs: Environments): Response {
-  const [env, action = ""] = url.pathname.slice("/yonabe/api/environments/".length).split("/");
+  const [env, action = ""] = url.pathname.slice("/action/api/environments/".length).split("/");
   const name = Object.hasOwn(envs, env) ? stopped.get(env) : undefined;
   const headers = { "cache-control": "no-store" };
   if (!name) return Response.json({ code: "environment_not_found" }, { status: 404, headers });
@@ -158,8 +158,8 @@ function serve(listen: number, envs: Environments, tag: Record<string, string>) 
       // Worker の middleware/01.access.ts と同じ Origin の検査。無いと、sandbox の文書（Origin: null）の要求が、本番と違って通る
       if (crossOrigin(req)) return log({ method: req.method, path: url.pathname, refused: "cross-origin", origin: req.headers.get("origin") }), new Response("cross-origin request refused", { status: 403 });
       if (url.pathname === CHAT_PATH) return new Response(chatScript("en").body, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-      if (url.pathname.startsWith("/yonabe/api/links")) return Response.json({ hidden: [] });
-      if (url.pathname.startsWith("/yonabe/api/environments/")) return unitApi(req, url, envs);
+      if (url.pathname.startsWith("/action/api/links")) return Response.json({ hidden: [] });
+      if (url.pathname.startsWith("/action/api/environments/")) return unitApi(req, url, envs);
 
       if (req.headers.get("sec-fetch-dest") === "document") await Bun.sleep(pageDelay);
       const by = route(req, { has: (env) => Object.hasOwn(envs, env) });

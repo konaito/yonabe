@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # t3 の画面に足すスクリプト（client/chat.js）を、本物の t3 の画面で確かめる。t3 の版を上げたときと、client/chat.js を変えたときに流す。
-# 口（/yonabe/api/links）の応答はブラウザの中で差し替えるので、対応の控えが無くても流せる。会話は本物を2つ使う。
+# 口（/action/api/links）の応答はブラウザの中で差し替えるので、対応の控えが無くても流せる。会話は本物を2つ使う。
 #
 #   AC_URL=… AC_SESSION=… AC_PROFILE=… ./scripts/chat-check.sh <元の会話の道> <対象の会話の道> [画像の置き場]
 #
 #   元の会話: No project の会話。1往復以上あり、ターンが動いていないこと
-#   対象の会話: 最初の文が [Project changed to octo/app](/yonabe/links/l_check) で始まる会話。手元なら `t3 thread start` で起こせる
+#   対象の会話: 最初の文が [Project changed to octo/app](/action/links/l_check) で始まる会話。手元なら `t3 thread start` で起こせる
 #   道は、t3 で開いたときの /<環境>/<会話>
 #   どちらの会話も、モデルの返事は要らない。鍵の無い導入で送り、失敗の表示が出た会話でも流せる
 set -euo pipefail
@@ -30,7 +30,7 @@ link() { # <state> [unit]。lost は、1時間前に起きた対象の会話が�
 }
 PREV='[{"role":"user","text":"続きをやろう <img src=x onerror=document.title=1>"},{"role":"assistant","text":"octo/app と判断しました。**題**が一致しています。\n\n- `bun test` を走らせる\n- [README](https://example.com/) を読む\n\n```sh\nbun test\n```"}]'
 AFTER='{"turns":3,"branch":"yonabe/check","pr":{"number":12,"url":"https://github.com/octo/app/pull/12"},"changes":true}'
-answer() { ab network unroute "**/yonabe/api/links$1" >/dev/null || true; ab network route "**/yonabe/api/links$1" --body "$2" >/dev/null; }
+answer() { ab network unroute "**/action/api/links$1" >/dev/null || true; ab network route "**/action/api/links$1" --body "$2" >/dev/null; }
 source_says() { answer "?thread=$(jq -rn --arg t "$SID" '$t|@uri')" "$(jq -nc --argjson l "$(link "$1")" '{link:$l,role:"source"}')"; }
 target_says() { answer "?thread=$(jq -rn --arg t "$DID" '$t|@uri')" "$(jq -nc --argjson l "$(link "$1" "${2:-}")" --argjson p "$PREV" --argjson a "$AFTER" '{link:$l,role:"target",previous:$p,after:$a}')"; }
 visit() { # 手元の vite では、画面から画面へ開き直すと中継が 502 を返すことがある（差し込みが無くても起きる）ので、3回まで開き直す
@@ -146,14 +146,14 @@ js "window.CSS.escape=()=>{throw new Error('check')};document.querySelector('[da
 see "途中で例外が出たら、足したものを全部外して吹き出しに戻る" "($RAW)&&!document.querySelector('[data-yonabe],.yonabe-link')"
 # スクリプトは長くキャッシュされ、通信を塞いでも動く。fetch で取った HTML には差し込まれないので、それを書き込んで無い状態を作る
 for i in 1 2 3; do
-  ab open "$URL/yonabe" >/dev/null
-  js "(async()=>{const r=await fetch('$DST',{headers:{accept:'text/html'}});const h=await r.text();if(!r.ok||h.includes('/yonabe/chat.js'))return false;history.replaceState(null,'','$DST');document.open();document.write(h);document.close();return true})()" >/dev/null || true
+  ab open "$URL/action" >/dev/null
+  js "(async()=>{const r=await fetch('$DST',{headers:{accept:'text/html'}});const h=await r.text();if(!r.ok||h.includes('/action/chat.js'))return false;history.replaceState(null,'','$DST');document.open();document.write(h);document.close();return true})()" >/dev/null || true
   until_js "document.querySelector('[data-timeline-row-id]')" 60 && break
 done
 ab wait 1000 >/dev/null
 see "スクリプトが無ければ、目印の吹き出しのまま" "($RAW)&&!document.querySelector('[data-yonabe]')"
 js "document.querySelector('[data-message-role=user] button[aria-expanded=false]')?.click();1" >/dev/null; ab wait 500 >/dev/null
-see "吹き出しを開くと、戻る画面へのリンクがある" "document.querySelector('[data-user-message-bubble] a[href^=\"/yonabe/links/\"]')?.getAttribute('href')" /yonabe/links/l_check
-[ -z "$SHOTS" ] || { js "document.querySelector('[data-user-message-bubble] a[href^=\"/yonabe/links/\"]').scrollIntoView({block:'center'});1" >/dev/null; ab wait 700 >/dev/null; ab screenshot "$SHOTS/no-script-1280-light.png" >/dev/null; }
+see "吹き出しを開くと、戻る画面へのリンクがある" "document.querySelector('[data-user-message-bubble] a[href^=\"/action/links/\"]')?.getAttribute('href')" /action/links/l_check
+[ -z "$SHOTS" ] || { js "document.querySelector('[data-user-message-bubble] a[href^=\"/action/links/\"]').scrollIntoView({block:'center'});1" >/dev/null; ab wait 700 >/dev/null; ab screenshot "$SHOTS/no-script-1280-light.png" >/dev/null; }
 [ "$FAILED" = 0 ] && echo "全部通った" || { echo "通らないものがある"; exit 1; }
 finish
