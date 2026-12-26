@@ -140,7 +140,7 @@ test("別の Access アプリの aud と、期限の切れた JWT は断る", as
 test("MCP の Access アプリの JWT は、/api/mcp の外では断る", async () => {
   for (const who of [PERSON, SERVICE]) {
     const t = await jwt(who);
-    for (const p of ["/", "/yonabe", "/yonabe/api/status", "/api/runs", "/api/mcpx", "/api/mcp/../runs", "/mcp", "/ws", "/__void/ready"]) expect((await send({ jwt: t, path: p })).status).toBe(403);
+    for (const p of ["/", "/action", "/action/api/status", "/api/runs", "/api/mcpx", "/api/mcp/../runs", "/mcp", "/ws", "/__void/ready"]) expect((await send({ jwt: t, path: p })).status).toBe(403);
   }
 });
 test("mcpAud を書くまで、/api/mcp は誰にも開かない", async () => {
@@ -162,7 +162,7 @@ test("middleware は、/api/mcp に Origin の無い POST を通し、別のサ�
   expect(await pass("/api/mcp", {})).toBe(true);
   expect(await pass("/api/mcp", { origin: "http://localhost:5291" })).toBe(true);
   expect(await pass("/api/mcp", { origin: "https://evil.example" })).toBe(false);
-  expect(await pass("/yonabe/api/start", {})).toBe(false);
+  expect(await pass("/action/api/start", {})).toBe(false);
 });
 test("/api/mcp の下は t3 へ中継しない", () => {
   for (const p of ["/api/mcp", "/api/mcp/x"]) expect(relayable(p)).toBe(false);

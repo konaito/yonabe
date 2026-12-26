@@ -244,15 +244,15 @@ export async function checkAccess(s: Settings, o: { version?: string } = {}): Pr
   };
   say(`Signed-out requests to ${origin}`);
   // /_t3/index.html は Assets に実際にある。Access より先に Assets が答える設定（run_worker_first）に変わると、ここが 200 になる
-  for (const p of ["/", "/yonabe", "/yonabe/api/status", "/ws", "/api/auth/session", "/guest?share=x", "/api/guest/stream?share=x", "/assets/x.js", "/_t3/index.html", "/__void/ready"]) await refused(`GET ${p}`, origin + p);
-  await refused("POST /yonabe/api/start", `${origin}/yonabe/api/start`, { method: "POST", headers: { origin } });
+  for (const p of ["/", "/action", "/action/api/status", "/ws", "/api/auth/session", "/guest?share=x", "/api/guest/stream?share=x", "/assets/x.js", "/_t3/index.html", "/__void/ready"]) await refused(`GET ${p}`, origin + p);
+  await refused("POST /action/api/start", `${origin}/action/api/start`, { method: "POST", headers: { origin } });
   await refused("POST /api/mcp", `${origin}/api/mcp`, { method: "POST", headers: { "content-type": "application/json" } });
   await refused("WebSocket /ws", `${origin}/ws`, { headers: { origin, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" } });
-  await refused("forged JWT", `${origin}/yonabe/api/status`, { headers: { "cf-access-jwt-assertion": "a.b.c", cookie: "CF_Authorization=a.b.c" } });
+  await refused("forged JWT", `${origin}/action/api/status`, { headers: { "cf-access-jwt-assertion": "a.b.c", cookie: "CF_Authorization=a.b.c" } });
   if (s.workersSubdomain) {
     const dev = `${s.name}.${s.workersSubdomain}.workers.dev`;
-    if (s.domain) await closed("workers.dev is off", `https://${dev}/yonabe/api/status`);
-    if (o.version) await closed("version URL is off", `https://${o.version.slice(0, 8)}-${dev}/yonabe/api/status`);
+    if (s.domain) await closed("workers.dev is off", `https://${dev}/action/api/status`);
+    if (o.version) await closed("version URL is off", `https://${o.version.slice(0, 8)}-${dev}/action/api/status`);
   }
   return good;
 }

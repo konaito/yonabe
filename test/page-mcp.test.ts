@@ -45,8 +45,8 @@ async function open(...servers: ReturnType<typeof server>[]) {
   const sent: Record<string, string>[] = [];
   let reply: { ok: boolean; status: number; body: unknown } = { ok: true, status: 200, body: { authorizeUrl: "https://accounts.example.com/authorize" } };
   const fetch = async (path: string, init?: RequestInit) => {
-    if (path === "/yonabe/api/mcp") return { ok: true, status: 200, json: async () => ({ servers, calls: [] }) };
-    if (path !== "/yonabe/api/mcp/connect") return { ok: false, status: 503, json: async () => ({}) };
+    if (path === "/action/api/mcp") return { ok: true, status: 200, json: async () => ({ servers, calls: [] }) };
+    if (path !== "/action/api/mcp/connect") return { ok: false, status: 503, json: async () => ({}) };
     sent.push(JSON.parse(String(init?.body)));
     return { ok: reply.ok, status: reply.status, json: async () => reply.body };
   };
@@ -62,7 +62,7 @@ async function open(...servers: ReturnType<typeof server>[]) {
       addEventListener: (name: string, f: () => void) => (listeners[name] = f),
     },
     window: { addEventListener() {} },
-    location: { origin: "https://yonabe.example.com", pathname: "/yonabe", hash: "", href: "https://yonabe.example.com/yonabe" },
+    location: { origin: "https://yonabe.example.com", pathname: "/action", hash: "", href: "https://yonabe.example.com/action" },
     navigator: { language: "en-US" },
     fetch,
     setTimeout: () => 0,

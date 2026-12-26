@@ -1,5 +1,5 @@
 // コンテナの設定。画面で選び、Durable Object に置く。デプロイなしで次の見回りから効き、動いているコンテナは止めない。
-// /yonabe/api/ の下なので、人のログインでだけ届く（lib/access.ts）。API トークンと run の Access アプリからは変えられない
+// /action/api/ の下なので、人のログインでだけ届く（lib/access.ts）。API トークンと run の Access アプリからは変えられない
 import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { errorBody, pickLang } from "../../../lib/messages";

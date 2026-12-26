@@ -93,8 +93,8 @@ async function evaluate(code: string) {
   const looksAtPage = code.includes("location.pathname");
   if (clicked && steps.length && looksAtPage) writeFileSync(join(dir, "seen"), String(seen + 1));
   const now = clicked && steps.length && looksAtPage ? steps[Math.min(seen, steps.length - 1)] : world;
-  const path = now.path ?? "/yonabe";
-  const main = path.startsWith("/yonabe") ? { dataset: { phase: now.dom } } : null;
+  const path = now.path ?? "/action";
+  const main = path.startsWith("/action") ? { dataset: { phase: now.dom } } : null;
   if (code.includes("contenteditable") && attempts > 0 && process.env.FAKE_AFTER_SEND === "unreadable") process.exit(1);
   const terminal = process.env.FAKE_TERMINAL ? { focus: () => void (document.activeElement = terminal) } : null;
   const document = {
@@ -123,7 +123,7 @@ async function evaluate(code: string) {
 
 switch (args[0]) {
   case "get":
-    console.log(args[1] === "url" ? (/^[a-z]+:/.test(world.path ?? "") ? world.path : `${process.env.AC_URL}${world.path ?? "/yonabe"}`) : (world.error ?? ""));
+    console.log(args[1] === "url" ? (/^[a-z]+:/.test(world.path ?? "") ? world.path : `${process.env.AC_URL}${world.path ?? "/action"}`) : (world.error ?? ""));
     break;
   case "click":
     writeFileSync(join(dir, "clicked"), args[1]);

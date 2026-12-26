@@ -1,5 +1,5 @@
 // コンテナの Claude Code に渡す外部の MCP の登録（docs/07-mcp-gateway.md）。トークンの値は返さない、ログに出さない、エラーの文にも入れない。
-// /yonabe/api/ の下なので、人のログインでだけ届く（lib/access.ts）
+// /action/api/ の下なので、人のログインでだけ届く（lib/access.ts）
 import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { discoverTools } from "../../../lib/mcp-discover";

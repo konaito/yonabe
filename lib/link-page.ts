@@ -1,4 +1,4 @@
-// /yonabe/links/<id> の画面。t3 の画面に足したスクリプトが動かないときの逃げ道なので、script を使わずフォームだけで戻せる
+// /action/links/<id> の画面。t3 の画面に足したスクリプトが動かないときの逃げ道なので、script を使わずフォームだけで戻せる
 import type { Link } from "./links";
 import { html, linkText, type Lang } from "./messages";
 
@@ -60,7 +60,7 @@ export const connectFailedPage = (code: string, reason: string, lang: Lang) =>
     `<main data-state="failed" data-code="${esc(code)}">
 <h1>${html("mcp_connect_failed", lang)}</h1>
 <p class="error" role="alert">${esc(reason)}</p>
-<p><a class="button primary" href="/yonabe#mcp-section">${html("mcp_connect_back", lang)}</a></p>
+<p><a class="button primary" href="/action#mcp-section">${html("mcp_connect_back", lang)}</a></p>
 </main>
 `,
   );

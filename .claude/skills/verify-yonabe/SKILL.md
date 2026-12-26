@@ -5,7 +5,7 @@ description: Yonabe（T3 Code と Claude Code のコンテナを Void で Cloudf
 
 # Yonabe を画面から確かめる
 
-触る面は Web の画面1つで、2種類ある。`/yonabe` が起動、停止、認証、repo を開く画面、それ以外の経路が t3 の画面。操作は `agent-browser` だけで行い、台本は `scripts/cloud.sh` にある。
+触る面は Web の画面1つで、2種類ある。`/action` が起動、停止、認証、repo を開く画面、それ以外の経路が t3 の画面。操作は `agent-browser` だけで行い、台本は `scripts/cloud.sh` にある。
 
 画面の文は、ブラウザの一番の言語が日本語なら日本語、ほかは英語で出る。この文書の「起動して開く」などの名前は日本語の画面のもの。判定は文でなく id と data 属性で見る。言語を決めて開くときは `--args "--lang=en-US,--accept-lang=en-US"`（日本語は `ja-JP`）を付ける。
 
@@ -26,7 +26,7 @@ scripts/cloud.sh start    # t3 の画面が出たら戻る。{"openSeconds":…}
 ```sh
 printf 'AGENT_CLOUD_SECRET=%s\nDEV_NO_AUTH=1\n' "$(openssl rand -base64 32)" > .env   # 無いときだけ
 bun install && mkdir -p artifacts && (nohup bunx vite --port 5291 --strictPort > artifacts/dev.log 2>&1 & echo $! > artifacts/dev.pid)
-until curl -sf -o /dev/null http://localhost:5291/yonabe/api/status; do sleep 2; done   # 初回はイメージを組むので1分ほど
+until curl -sf -o /dev/null http://localhost:5291/action/api/status; do sleep 2; done   # 初回はイメージを組むので1分ほど
 export AC_URL=http://localhost:5291 AC_SESSION=yonabe-local AC_PROFILE=$(mktemp -d)
 ```
 

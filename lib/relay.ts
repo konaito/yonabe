@@ -50,10 +50,10 @@ export function plan(req: Request, envs: Environments): Plan {
 const wantsPage = (req: Request) => req.method === "GET" && !isWebSocket(req) && (req.headers.get("accept") ?? "").includes("text/html");
 const text = (body: string, status: number) => new Response(body, { status, headers: { "content-type": "text/plain; charset=UTF-8" } });
 
-/** 会話を名指しした画面は、台と同じ待つ画面にする。台の会話から戻る先は main の会話で、/yonabe へ移すと会話を見失う（#63） */
+/** 会話を名指しした画面は、台と同じ待つ画面にする。台の会話から戻る先は main の会話で、/action へ移すと会話を見失う（#63） */
 function mainDown(req: Request, p: Extract<Plan, { to: "main" }>, starting: boolean, lang: Lang) {
   if (p.named && p.pin) return unitDown(req, p.pin, starting ? "starting" : "stopped", lang);
-  if (wantsPage(req)) return new Response(null, { status: 302, headers: { location: "/yonabe" } });
+  if (wantsPage(req)) return new Response(null, { status: 302, headers: { location: "/action" } });
   return text(render(msg("stopped"), lang), 503);
 }
 const unitDown = (req: Request, env: string, phase: "stopped" | "starting", lang: Lang) => (wantsPage(req) ? unitPage(env, phase, lang) : text(render(msg("stopped"), lang), 503));

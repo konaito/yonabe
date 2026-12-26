@@ -86,7 +86,7 @@ is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag �
 echo "== 振り分けない導入（台帳の environments に main しか無い）"
 served() { # <中継の port> の <道> の画面の status と、足したもの
   local s; s=$(curl -s -o "$W/page" -D "$W/head" -w '%{http_code}' -H 'accept: text/html' -H 'sec-fetch-dest: document' "http://127.0.0.1:$1$2")
-  echo "$s pin=$(grep -q pinEnvironment "$W/page" && echo yes || echo no) cookie=$(grep -qi '^set-cookie: *yonabe-env=' "$W/head" && echo yes || echo no) chat=$(grep -q '/yonabe/chat.js' "$W/page" && echo yes || echo no)"
+  echo "$s pin=$(grep -q pinEnvironment "$W/page" && echo yes || echo no) cookie=$(grep -qi '^set-cookie: *yonabe-env=' "$W/head" && echo yes || echo no) chat=$(grep -q '/action/chat.js' "$W/page" && echo yes || echo no)"
 }
 for p in / "$TA"; do
   [ "$p" = / ] && where=/ || where="A の会話"

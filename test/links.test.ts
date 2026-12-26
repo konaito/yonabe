@@ -143,9 +143,9 @@ const text = (p: Partial<StoredLink> = {}, prev = utterances(items, 4)) =>
 test("最初の文の1行目は、確認画面へのリンク。元の依頼と、その repo の過去のセッションが続く", () => {
   const l = ready();
   const t = text({ id: l.id });
-  expect(t.split("\n")[0]).toBe(`[Project changed to octo/app](/yonabe/links/${l.id})`);
+  expect(t.split("\n")[0]).toBe(`[Project changed to octo/app](/action/links/${l.id})`);
   expect(t.split("\n")[0]).toBe(markerLine(l));
-  expect(linkPath(l.id)).toBe(`/yonabe/links/${l.id}`);
+  expect(linkPath(l.id)).toBe(`/action/links/${l.id}`);
   expect(t).toContain("<user>\nLet's continue the app\n</user>\n<assistant>\nContinuing in octo/app.\n</assistant>");
   expect(t).not.toContain("Later message");
   expect(t).toContain("\n- 2026-12-16 | Fix the &lt;user> list | branch yonabe/x | PR #34\n- 2026-12-16 | Unit work\n</past-sessions>");
@@ -297,7 +297,7 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   const using = (re: RegExp) => files.filter((f) => re.test(read(f)));
   expect(using(/orchestrationProtocol=|orchestration\.dispatchCommand/)).toEqual(["lib/container.ts"]);
   expect(using(/\barchiveThread\b/).sort()).toEqual(["durable-objects/workspace.ts", "lib/container.ts"]);
-  expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "routes/yonabe/api/links/revert.ts", "routes/yonabe/links/[id].ts"]);
+  expect(using(/\brevertLink\b/).sort()).toEqual(["durable-objects/workspace.ts", "routes/action/api/links/revert.ts", "routes/action/links/[id].ts"]);
   const box = read("lib/container.ts");
   const fn = box.slice(box.indexOf("async function archiveThread("));
   expect(fn.slice(0, fn.indexOf(")"))).toBe("async function archiveThread(bearer: string, threadId: string, commandId: string");
@@ -310,7 +310,7 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   expect(dobj).toContain("const threadId = l.target.threadId;");
 });
 test("別のサイトからの「戻す」は断る", () => {
-  for (const path of ["/yonabe/api/links/revert", "/yonabe/links/l_abcdefghij"]) {
+  for (const path of ["/action/api/links/revert", "/action/links/l_abcdefghij"]) {
     const post = (headers: Record<string, string>) => crossOrigin(new Request(`https://y.example${path}`, { method: "POST", headers }));
     expect(post({ origin: "https://evil.example" })).toBe(true);
     expect(post({ origin: "null" })).toBe(true);
@@ -712,7 +712,7 @@ test("渡す文には、台から読めない元の会話と main のファイ�
   const t = text();
   for (const x of ["t3_thread_read", "/home/node/.t3/scratch", "mcp:old", "mcp:unit"]) expect(t).not.toContain(x);
   expect(t).toContain("with git and gh");
-  expect(t).toContain("open the Yonabe page at /yonabe and press Open");
+  expect(t).toContain("open the Yonabe page at /action and press Open");
 });
 test("台に渡した最初の文から、前のやり取りを元の文のまま取り出す", () => {
   const said = [

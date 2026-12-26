@@ -47,29 +47,29 @@ test("Access の値が無いか、形がおかしければ、正しい JWT で�
 test("サービストークンは /__void/ にだけ通す", async () => {
   const t = await sign({ common_name: "id.access" });
   expect(await status(req(t, "/__void/ready"))).toBe(200);
-  for (const p of ["/", "/yonabe", "/yonabe/api/start", "/ws", "/__voidx"]) expect(await status(req(t, p))).toBe(403);
+  for (const p of ["/", "/action", "/action/api/start", "/ws", "/__voidx"]) expect(await status(req(t, p))).toBe(403);
 });
 const RUNS_AUD = "2".repeat(64);
 const runsEnv: AccessEnv = { ...env, CF_ACCESS_RUNS_AUD: RUNS_AUD };
 test("/api/runs の Access アプリのサービストークンは /api/runs にだけ通す", async () => {
   const t = await sign({ common_name: "runs.access" }, { aud: RUNS_AUD });
   for (const p of ["/api/runs", "/api/runs/r_1", "/api/runs/r_1/cancel"]) expect(await status(req(t, p), runsEnv)).toBe(200);
-  for (const p of ["/", "/yonabe", "/yonabe/api/status", "/api/runsx", "/api/runs/../yonabe", "/__void/ready", "/ws", "/api/projects"]) expect(await status(req(t, p), runsEnv)).toBe(403);
+  for (const p of ["/", "/action", "/action/api/status", "/api/runsx", "/api/runs/../action", "/__void/ready", "/ws", "/api/projects"]) expect(await status(req(t, p), runsEnv)).toBe(403);
   // runsAud を設定していなければ、その AUD の JWT はどこにも通らない
   expect(await status(req(t, "/api/runs"))).toBe(403);
 });
 test("/api/runs の Access アプリの JWT は、email があっても /api/runs の外に通さない", async () => {
   const t = await sign({ email: "me@example.com" }, { aud: RUNS_AUD });
   expect(await status(req(t, "/api/runs"), runsEnv)).toBe(200);
-  expect(await status(req(t, "/yonabe"), runsEnv)).toBe(403);
+  expect(await status(req(t, "/action"), runsEnv)).toBe(403);
 });
 test("画面の Access アプリのサービストークンは /api/runs にも通さない", async () => {
   const t = await sign({ common_name: "id.access" });
   expect(await status(req(t, "/api/runs"), runsEnv)).toBe(403);
   expect(await status(req(await sign(), "/api/runs"), runsEnv)).toBe(200);
 });
-test("コンテナの設定（/yonabe/api/settings）は、画面に人がログインしたときだけ届く", async () => {
-  const path = "/yonabe/api/settings";
+test("コンテナの設定（/action/api/settings）は、画面に人がログインしたときだけ届く", async () => {
+  const path = "/action/api/settings";
   expect(await status(req(await sign(), path), runsEnv)).toBe(200);
   // 画面の Access アプリのサービストークン、/api/runs の Access アプリの JWT（人もサービストークンも）
   expect(await status(req(await sign({ common_name: "id.access" }), path), runsEnv)).toBe(403);
@@ -87,7 +87,7 @@ test("コンテナの設定（/yonabe/api/settings）は、画面に人がログ
 test("外部の MCP のログインを始める道と戻り先は、画面に人がログインしたときだけ届く", async () => {
   const MCP_AUD = "3".repeat(64);
   const mcpEnv: AccessEnv = { ...runsEnv, CF_ACCESS_MCP_AUD: MCP_AUD };
-  for (const path of ["/yonabe/api/mcp/connect", "/yonabe/oauth/callback?code=c&state=s"]) {
+  for (const path of ["/action/api/mcp/connect", "/action/oauth/callback?code=c&state=s"]) {
     expect(await status(req(await sign(), path), mcpEnv)).toBe(200);
     expect(await status(req(undefined, path), mcpEnv)).toBe(401);
     for (const t of [
@@ -100,15 +100,15 @@ test("外部の MCP のログインを始める道と戻り先は、画面に人
   }
 });
 test("サービスの画面から戻る移動は受け、別のサイトからログインを始める要求は断る", () => {
-  const back = new Request("https://yonabe.example.com/yonabe/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
+  const back = new Request("https://yonabe.example.com/action/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
   expect(crossOrigin(back)).toBe(false);
-  const start = (headers: Record<string, string>) => crossOrigin(new Request("https://yonabe.example.com/yonabe/api/mcp/connect", { method: "POST", headers }));
+  const start = (headers: Record<string, string>) => crossOrigin(new Request("https://yonabe.example.com/action/api/mcp/connect", { method: "POST", headers }));
   expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });
 test("会話のコンテナを起こす道と状態を読む道は、画面に人がログインしたときだけ届き、別のサイトからの POST は断る", async () => {
   const id = [8, 4, 4, 4, 12].map((n) => "a".repeat(n)).join("-");
-  const paths = [`/yonabe/api/environments/${id}`, `/yonabe/api/environments/${id}/start`];
+  const paths = [`/action/api/environments/${id}`, `/action/api/environments/${id}/start`];
   for (const path of paths) {
     expect([isRunsPath(path), isMcpPath(path)]).toEqual([false, false]);
     expect(await status(req(await sign(), path), runsEnv)).toBe(200);
@@ -141,9 +141,9 @@ test("断るときは、後ろの処理（中継、起動、画面）を1度も�
   };
   const ws = { upgrade: "websocket", origin: "https://yonabe.example.com" };
   for (const e of [{}, env]) {
-    for (const p of ["/", "/yonabe", "/yonabe/api/status", "/ws", "/guest?share=x", "/api/guest/stream?share=x", "/__void/ready"]) expect([401, 403]).toContain(await run(req(undefined, p), e));
+    for (const p of ["/", "/action", "/action/api/status", "/ws", "/guest?share=x", "/api/guest/stream?share=x", "/__void/ready"]) expect([401, 403]).toContain(await run(req(undefined, p), e));
     expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/ws", { headers: ws }), e));
-    expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/yonabe/api/start", { method: "POST", headers: { origin: ws.origin } }), e));
+    expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/action/api/start", { method: "POST", headers: { origin: ws.origin } }), e));
   }
   expect(await run(req("a.b.c"), env).catch(() => 403)).toBe(403);
   expect(passed).toBe(0);

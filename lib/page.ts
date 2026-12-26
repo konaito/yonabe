@@ -311,7 +311,7 @@ const T = ${embed(scriptText(lang))};
 const t = (key, args) => T[key].replace(/{([a-z]+)}/g, (all, k) => String(args[k]));
 const STATES = ["running", "waiting", "failed", "open", "merged", "closed", "idle"];
 const $ = (id) => document.getElementById(id);
-const api = (path, init) => fetch("/yonabe/api/" + path, init);
+const api = (path, init) => fetch("/action/api/" + path, init);
 const show = (id, on) => { $(id).hidden = !on; };
 const fail = (id, text) => { $(id).textContent = text || ""; show(id, Boolean(text)); };
 // English dates follow the browser's own region when it is an English one

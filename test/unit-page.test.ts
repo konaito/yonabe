@@ -1,4 +1,4 @@
-// 止まった台の画面（lib/unit-page.ts、client/unit.js）と、/yonabe から t3 を開く操作を、偽の DOM で動かす。
+// 止まった台の画面（lib/unit-page.ts、client/unit.js）と、/action から t3 を開く操作を、偽の DOM で動かす。
 // 本物のブラウザでは scripts/routing-check.sh が見る
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { page } from "../lib/page";
@@ -99,7 +99,7 @@ test("止まった台の画面は、開いただけでは台を起こさず、�
   await t.load("stopped");
   expect([t.phase(), t.$("start").hidden, t.calls, t.waiting()]).toEqual(["stopped", false, [], 0]);
   await t.press("start");
-  expect(t.calls).toEqual([`POST /yonabe/api/environments/${ENV}/start`]);
+  expect(t.calls).toEqual([`POST /action/api/environments/${ENV}/start`]);
   expect([t.phase(), t.$("start").hidden]).toEqual(["starting", true]);
   await t.tick();
   expect(t.reloads).toHaveLength(0);
@@ -180,12 +180,12 @@ test("見つからない会話の画面は、スクリプトを持たず、履�
   expect(unitPage(ENV, "stopped", "en").headers.get("content-security-policy")).toMatch(/script-src 'nonce-[0-9a-f]{32}'/);
 });
 
-test("/yonabe から t3 を開くときは、タブの控えと Cookie を消して入口（main）を開く", async () => {
+test("/action から t3 を開くときは、タブの控えと Cookie を消して入口（main）を開く", async () => {
   const markup = page("en");
   const els = new Map([...markup.matchAll(/<[a-z]+[^>]* id="([^"]+)"[^>]*>/g)].map((m) => [m[1], new El(/ hidden>/.test(m[0]))]));
   const storage = new Map([["yonabe-env", ENV], ["yonabe-env-reloaded", "1"], ["other", "x"]]);
   const cookies: string[] = [];
-  const location = { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/yonabe", hash: "", href: "https://yonabe.example.com/yonabe" };
+  const location = { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/action", hash: "", href: "https://yonabe.example.com/action" };
   const env = {
     document: {
       documentElement: { lang: "en" },

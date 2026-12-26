@@ -8,7 +8,7 @@
 - 断る名前（`GIT_*`、`GH_*`、`GITHUB_TOKEN`、`ANTHROPIC_*`、`YONABE_*`、`PATH`、`UID` など、一覧は `lib/repo-env.ts`）は 400
 
 ## How to get to it (user POV)
-`/yonabe` の「repo の環境変数」（`#env-section`）。repo、名前、値を入れて「保存」。足りない名前の行は「値を入れる」を押すと、repo と名前が欄に入る。
+`/action` の「repo の環境変数」（`#env-section`）。repo、名前、値を入れて「保存」。足りない名前の行は「値を入れる」を押すと、repo と名前が欄に入る。
 
 ## Driving it
 - 一覧: `scripts/cloud.sh env`。判定は `#env-section` の `data-count`（保存した数）と `data-need`（足りない数）、`#env-list li` の `data-state`（`set` か `need`）、`data-repo`、`data-name` で見る

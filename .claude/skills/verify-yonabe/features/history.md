@@ -20,7 +20,7 @@ gh pr view <番号> -R <owner/repo> --json commits               # コミット�
 | 確かめること | 命令 | 終わったと言える状態 |
 | --- | --- | --- |
 | 止まっていても一覧が開く | `cloud.sh stop` の後に `cloud.sh history` | `phase` が stopped のまま、run のスレッドが出る |
-| 止まっている会話を起こさずに読む | 会話を1つ作って `cloud.sh stop`。`/yonabe` の履歴の行の「起こさずに読む」（`#history-list li a.read`）を押す | `/guest` に移り、`#yonabe-read` の `data-phase` が stopped。会話と、開いた行の diff と出力が読める。`cloud.sh phase` は stopped のまま |
+| 止まっている会話を起こさずに読む | 会話を1つ作って `cloud.sh stop`。`/action` の履歴の行の「起こさずに読む」（`#history-list li a.read`）を押す | `/guest` に移り、`#yonabe-read` の `data-phase` が stopped。会話と、開いた行の diff と出力が読める。`cloud.sh phase` は stopped のまま |
 | 読んでから続ける | 上の画面の「起こして続ける」（`#yonabe-read button`） | 同じ会話の普通の画面へ移り、送った文に返事が来る |
 | 画面から開いて続ける | 上の手順 | 同じ PR にコミットが増え、返事に最初の issue の番号が出る |
 | run に続きを頼む | `runs.sh raw POST /api/runs/<id>/messages '{"text":"…"}'`、`runs.sh wait` | 新しい run が `kind: follow-up` で done、同じ PR にコミットが増える |
@@ -32,7 +32,7 @@ gh pr view <番号> -R <owner/repo> --json commits               # コミット�
 | 断り方 | セッションの無い PR、無い PR、直すことの無い PR に `text` なし、`issue` に PR の番号、無い run、空の text | 404、404、409、422、404、400 |
 | 画面から始めたセッション | `cloud.sh new` などで t3 から PR を出させ、1分待って `cloud.sh history` | `source: "ui"` で出る。止めた後に `open-session` で続けられる |
 | worktree の片付け | PR を閉じ、5分待つ | 控えの `worktreeRemoved` が true、コンテナの `~/.t3/worktrees/` から消え、ローカルのブランチは残る |
-| 幅390px | `agent-browser set viewport 390 844` で `/yonabe` を撮る | `document.documentElement.scrollWidth` が 390。撮った画面を目で見る |
+| 幅390px | `agent-browser set viewport 390 844` で `/action` を撮る | `document.documentElement.scrollWidth` が 390。撮った画面を目で見る |
 
 ## 片付け
 

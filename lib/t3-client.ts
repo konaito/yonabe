@@ -1,6 +1,6 @@
 // t3 の画面のファイルを、コンテナからでなく Worker の Assets から返すための一覧と headers（GHSA-78gf）。
 // コンテナの中の node は、t3 の画面のファイルを書き換えられ、3780番に別のサーバも立てられる。画面をコンテナから返すと、
-// その script が /yonabe と同じ origin で動く。一覧は container/t3-client.json（scripts/t3-client.ts が作る）
+// その script が /action と同じ origin で動く。一覧は container/t3-client.json（scripts/t3-client.ts が作る）
 import lock from "../container/t3-client.json" with { type: "json" };
 
 export type T3ClientLock = { version: string; archive: string; sha256: string; files: [path: string, sha256: string, immutable: 0 | 1][] };
@@ -27,14 +27,14 @@ const SERVER = /^\/(?:api\/|ws(?:\/|$)|\.well-known\/|mcp(?:\/|$)|oauth\/)/;
 export const isServerPath = (pathname: string) => SERVER.test(pathname);
 
 /**
- * コンテナの答えに足す CSP。allow-same-origin を付けないので、文書の origin は null になり、/yonabe/api への書き込みは
+ * コンテナの答えに足す CSP。allow-same-origin を付けないので、文書の origin は null になり、/action/api への書き込みは
  * middleware の crossOrigin が断る。語は t3 が自分の HTML の添付に付けるものと同じで、t3 の方針より緩めない
  */
 export const CONTAINER_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
 /**
  * コンテナの答えのリダイレクトの行き先として残すか。307 と 308 は、ブラウザが同じ method と本文で、同じ origin のまま送り直す。
- * 行き先が /yonabe/api/ なら、本物の画面の fetch が crossOrigin を通って書き込む。/api/runs と /api/mcp は t3 でなく Worker の口なので、同じく外す。
+ * 行き先が /action/api/ なら、本物の画面の fetch が crossOrigin を通って書き込む。/api/runs と /api/mcp は t3 でなく Worker の口なので、同じく外す。
  * 別の origin を経た送り直しは Origin が null になるので残す
  */
 export function keptLocation(location: string, requestUrl: string, workerRoute: (pathname: string) => boolean): boolean {
