@@ -144,13 +144,18 @@ see "控えと合わなければ、目印の吹き出しのまま" "($RAW)&&!doc
 target_says ready; visit "$DST"; is "例外の前は地の文がある" "$(js "document.querySelectorAll('[data-action-part=changed]').length")" 1
 js "window.CSS.escape=()=>{throw new Error('check')};document.querySelector('[data-action-part=changed]').closest('.action-link').remove();document.querySelector('[data-timeline-row-id][data-message-role=user]').dataset.timelineRowId+='x';1" >/dev/null; ab wait 500 >/dev/null
 see "途中で例外が出たら、足したものを全部外して吹き出しに戻る" "($RAW)&&!document.querySelector('[data-action-part],.action-link')"
-# スクリプトは長くキャッシュされ、通信を塞いでも動く。fetch で取った HTML には差し込まれないので、それを書き込んで無い状態を作る
+# スクリプトは長くキャッシュされ、通信を塞いでも動く。画面の移動には必ず差し込まれ、画面の fetch には HTML が返らない（lib/relay.ts）。
+# 対象の会話を開いたときの答えから、差し込んだタグだけを抜いて書き込み、スクリプトの無い状態を作る
+ab network requests --clear >/dev/null; visit "$DST"
+OPENED=$(ab network requests --type document --json | jq -r '.data.requests|last|.requestId')
+BARE=$(ab network request "$OPENED" --json | jq -c '.data.responseBody|[splits("<script type=\"module\" src=\"/action/chat\\.js[^\"]*\"></script>")]|if length==2 then add else error("差し込んだタグが1つでない") end') || { echo "NG   対象の会話の HTML から、差し込んだタグを抜けない"; exit 1; }
 for i in 1 2 3; do
   ab open "$URL/action" >/dev/null
-  js "(async()=>{const r=await fetch('$DST',{headers:{accept:'text/html'}});const h=await r.text();if(!r.ok||h.includes('/action/chat.js'))return false;history.replaceState(null,'','$DST');document.open();document.write(h);document.close();return true})()" >/dev/null || true
+  js "history.replaceState(null,'','$DST');document.open();document.write($BARE);document.close();1" >/dev/null || true
   until_js "document.querySelector('[data-timeline-row-id]')" 60 && break
 done
 ab wait 1000 >/dev/null
+see "スクリプトの無い画面で、会話の行が出ている" "!!document.querySelector('[data-timeline-row-id]')&&![...document.scripts].some(s=>s.src.includes('/action/chat.js'))"
 see "スクリプトが無ければ、目印の吹き出しのまま" "($RAW)&&!document.querySelector('[data-action-part]')"
 js "document.querySelector('[data-message-role=user] button[aria-expanded=false]')?.click();1" >/dev/null; ab wait 500 >/dev/null
 see "吹き出しを開くと、戻る画面へのリンクがある" "document.querySelector('[data-user-message-bubble] a[href^=\"/action/links/\"]')?.getAttribute('href')" /action/links/l_check
