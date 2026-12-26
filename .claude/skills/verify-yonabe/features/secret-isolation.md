@@ -25,7 +25,7 @@
   1. `repo <owner/repo>` の後、`AC_PROJECT=<owner/repo> new` で下書きを開き、`term "$ROOT/scripts/exec-caps-inside.sh" <png> self` と `term … watch 300` を流す。`$ROOT` は SKILL.md の `term` の行にある
   2. `env-set <owner/repo> EXEC_CAPS_CHECK`（値は試しのもの）、`repo <owner/repo>`、`AC_PROJECT=<owner/repo> new`、`term … show` の順に流す。`env-set` は画面を `/action` に戻すので、`repo` で t3 に移ってから `new` する
   3. `show` に出るのは `github.mjs open`、`repo-env.mjs put`、`state.mjs turns` の3つ。本番では `repo-env.mjs put` が `CapPrm=0000000000000400`（`net_bind_service`）と `environ=denied`、ほかは `CapPrm=0000000000000000`。どれも `NoNewPrivs=1`。`self` は `CapPrm` が0で、3つのファイルが `not writable`
-  4. sandbox-shim と `t3 auth session issue` は起動の途中で流れるので、この手順では出ない。手元の本番の形（`scripts/exec-caps-check.ts`）で見る。手元の Docker の exec は初めから capability が無いので、手元の vite で流すと全部0になる
+  4. sandbox-shim と `t3 auth session issue` は起動の途中で流れるので、この手順では出ない。手元の本番の形（`scripts/exec-caps-check.ts`）で見る。手元の Docker の exec は初めから capability が無いので、手元の vite で流すと全部0になる。この台本は、値が見えたときなど確かめた期待が外れると `FAIL` と書いて1で終わり、確かめを終えられなかっただけなら `UNVERIFIED` と書いて3で終わる。3の回は通過に数えず、流し直す。`UNVERIFIED` の下に出る監視役の様子（生死、状態、load average）は、原因を調べる手がかりとして証拠に残す
   5. 終わったら `env-delete <owner/repo> EXEC_CAPS_CHECK`
 
 ## Gotchas
