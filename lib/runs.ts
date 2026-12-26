@@ -159,7 +159,7 @@ export function parseRunRequest(body: unknown, defaultRepo: string | null): RunR
 // repo の既定のブランチの .yonabe/tasks.json に書いた命令だけを走らせる。命令は要求の本文では受けない。
 // t3 のスレッドを作らず、PR を探さず、issue に書かない。成否は命令の終了コードで決まる
 
-export const TASKS_FILE = ".yonabe/tasks.json";
+export const TASKS_FILE = ".action/tasks.json";
 const TASK_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const TASK_ENV = /^[A-Z_][A-Z0-9_]*$/;
 const TASK_KEYS = ["command", "cwd", "timeoutMinutes", "env", "claude"];
@@ -176,7 +176,7 @@ function parseTaskRequest(b: Record<string, unknown>, defaultRepo: string | null
   for (const k of Object.keys(b)) if (!["repo", "task", "source"].includes(k)) return { error: msg("unknown_field", { name: k }) };
   const repo = b.repo === undefined ? defaultRepo : parseRepo(b.repo);
   if (!repo) return { error: msg(b.repo === undefined ? "repo_required" : "repo_invalid") };
-  if (typeof b.task !== "string" || !TASK_NAME.test(b.task)) return { error: msg("task_not_found", { repo, task: String(b.task).slice(0, 40) }) };
+  if (typeof b.task !== "string" || !TASK_NAME.test(b.task)) return { error: msg("task_not_found", { repo, file: TASKS_FILE, task: String(b.task).slice(0, 40) }) };
   if (b.source !== undefined && (typeof b.source !== "string" || !SOURCE.test(b.source))) return { error: msg("source_invalid") };
   return { repo, task: b.task, source: (b.source as string | undefined) ?? null, model: null };
 }

@@ -589,7 +589,7 @@ function askClient(p, suggested) {
   chooseClient(from.length && !reconnects ? from[0].name : "");
   $("mcp-client-scope").textContent = p.scope ? t("mcp_client_scope", { scope: p.scope.split("/").pop() }) : "";
   show("mcp-client-scope", Boolean(p.scope));
-  $("mcp-redirect").textContent = location.origin + "/yonabe/oauth/callback";
+  $("mcp-redirect").textContent = location.origin + "/action/oauth/callback";
   $("mcp-client-id").value = ""; $("mcp-client-secret").value = "";
   show("mcp-client", true);
   $("mcp-client").scrollIntoView({ block: "nearest" });

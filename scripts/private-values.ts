@@ -29,17 +29,19 @@ export const ownValues = (root: string): string[] =>
  */
 export const KEPT: [file: string, line: string][] = [
   ["LICENSE", "Copyright (c) 2026 {name}"],
-  ["README.md", "git clone https://github.com/{name}/yonabe.git"],
-  ["README.ja.md", "git clone https://github.com/{name}/yonabe.git"],
+  ["README.md", "git clone https://github.com/{name}/{repo}.git"],
+  ["README.ja.md", "git clone https://github.com/{name}/{repo}.git"],
 ];
+// repo の名前は、製品の名前を変えた後も、repo を改名するまで前のままである（#113、lib/legacy-names.ts）
+const REPO = "(?:action|yonabe)";
 
 const keptPattern = (line: string) =>
-  new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{name\\}", "[A-Za-z0-9-]+")}$`);
+  new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{name\\}", "[A-Za-z0-9-]+").replace("\\{repo\\}", REPO)}$`);
 
 /** 見つけた値そのものは返さない（CI のログに出さないため） */
 export function scan(root: string, files: string[], own: string[], kept = KEPT): string[] {
   const found: string[] = [];
-  const patterns = kept.map(([file, line]) => ({ file, rest: line.replace("{name}", ""), re: keptPattern(line) }));
+  const patterns = kept.map(([file, line]) => ({ file, rest: line.replace("{name}", "").replace("{repo}", ""), re: keptPattern(line) }));
   const seen = new Set<number>();
   for (const f of files) {
     readFileSync(join(root, f), "utf8").split("\n").forEach((line, i) => {

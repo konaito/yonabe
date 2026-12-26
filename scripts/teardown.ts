@@ -2,8 +2,9 @@
 //   --name <名前>   yonabe.config.json が無いとき（clone し直したときなど）に使う
 //   --plan          何を消すかを出すだけ
 //   --yes           名前を打つ確認を飛ばす
-import { existsSync, rmSync } from "node:fs";
-import { ask, Cf, CONFIG, dropLocalImage, flags, IMAGE_REPO, LOCK, main, readSettings, say, stateDir, step, Stop, Store, type State } from "./install-lib";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { basename } from "node:path";
+import { ask, Cf, CONFIG, configCopy, dropLocalImage, flags, IMAGE_REPO, LOCK, main, readSettings, say, stateDir, step, Stop, Store, type State } from "./install-lib";
 import { namesOf, parseSettings } from "../lib/settings";
 
 await main(async () => {
@@ -18,8 +19,8 @@ await main(async () => {
   const st = () => store.state;
   // デプロイの途中で切られると、コンテナの ID だけ記録に無い。Worker を作った後に同じ名前でできたものは setup のもの（先にあれば setup が断っている）
   if (st().workerId && !st().containerAppId) {
-    const copy = store.read("yonabe.config.json");
-    const app = await cf.containerApp(namesOf(copy ? parseSettings(JSON.parse(copy)) : { name }).container);
+    const copy = configCopy(store.dir);
+    const app = await cf.containerApp(namesOf(existsSync(copy) ? parseSettings(JSON.parse(readFileSync(copy, "utf8"))) : { name }).container);
     if (app) store.save({ containerAppId: app.id });
   }
 
@@ -30,7 +31,7 @@ await main(async () => {
   if (st().bucket) say(`  R2 bucket "${st().bucket}" and every backup in it`);
   for (const a of st().accessApps ?? []) say(`  Access application for ${a.host} (${a.id})`);
   if (st().serviceTokenId) say(`  Access service token ${st().serviceTokenId}`);
-  say(`  files: ${store.dir}, yonabe.config.json, void.lock.json`);
+  say(`  files: ${store.dir}, ${basename(CONFIG)}, void.lock.json`);
   say("\n  The workspace cannot be recovered afterwards. Push any work you want to keep to a Git remote first.");
   if (bool.has("--plan")) return say("\nNothing was deleted (--plan).");
   if (!bool.has("--yes") && (await ask(`\nType "${name}" to delete all of this`)) !== name) throw new Stop("Nothing was deleted.");

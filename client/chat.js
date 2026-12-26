@@ -34,9 +34,13 @@ const NOT_THREADS = new Set(["draft", "settings", "projects", "linked"]);
 export const DRAFT_KEY = "yonabe-draft";
 const DRAFT_MS = 2 * 60_000;
 
+// 製品の名前が Yonabe だったときに始めた会話には、古い道の目印が残っている（#113、lib/legacy-names.ts）
+const MARKER = /\[Project changed to ([\w.-]+\/[\w.-]+)\]\(\/(?:action|yonabe)\/links\/(l_[\w-]+)\)/;
+const MARKER_LINK = 'a[href^="/action/links/"],a[href^="/yonabe/links/"]';
+
 /** @param {string} text */
 export function markerIn(text) {
-  const m = /\[Project changed to ([\w.-]+\/[\w.-]+)\]\(\/yonabe\/links\/(l_[\w-]+)\)/.exec(text);
+  const m = MARKER.exec(text);
   return m && { repo: m[1], id: m[2] };
 }
 
@@ -489,7 +493,7 @@ export function start(T, lang) {
     const found = [];
     for (const row of /** @type {NodeListOf<HTMLElement>} */ (scroller()?.querySelectorAll('[data-timeline-row-id][data-message-role="user"]') ?? [])) {
       const bubble = row.querySelector("[data-user-message-bubble]");
-      const link = bubble?.querySelector('a[href^="/yonabe/links/"]');
+      const link = bubble?.querySelector(MARKER_LINK);
       const m = bubble && markerIn(link ? `[${link.textContent}](${link.getAttribute("href")})` : (bubble.textContent ?? ""));
       if (m) found.push({ row, ...m });
     }
