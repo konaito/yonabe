@@ -60,14 +60,11 @@ docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.code
   for s in $PLUGIN_STAGING; do mkdir -p ~/.codex/plugins/\$s/roundtrip && echo partial > ~/.codex/plugins/\$s/roundtrip/plugin.json; done
   echo plugin-data > ~/.codex/plugins/data/roundtrip-roundtrip-market/state"
 # Codex の DB は、書き手が開いたまま WAL に行を残した状態で保存する。t3 が起こす Codex も同じ DB に WAL を作るので、WAL があることでは書き手を待てない（#89）
-DB_FILE=/home/node/.codex/state_5.sqlite; ROW_AT=/tmp/codex-row.at
-docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); require("fs").writeFileSync(process.argv[2], String(Date.now())); setInterval(() => {}, 1e9)' "$DB_FILE" "$ROW_AT"
-docker exec "$A" sh -c 'i=0; until [ -s "$1" ]; do i=$((i+1)); [ $i -gt 150 ] && exit 1; sleep 0.2; done; [ -s "$2-wal" ]' sh "$ROW_AT" "$DB_FILE" || fail "Codex の DB の試しの書き手が、行を WAL に書き終えない"
+DB_FILE=/home/node/.codex/state_5.sqlite; ROW_DONE=/tmp/codex-row.done
+docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); require("fs").writeFileSync(process.argv[2], "done"); setInterval(() => {}, 1e9)' "$DB_FILE" "$ROW_DONE"
+docker exec "$A" sh -c 'i=0; until [ -s "$1" ]; do i=$((i+1)); [ $i -gt 150 ] && exit 1; sleep 0.2; done; [ -s "$2-wal" ]' sh "$ROW_DONE" "$DB_FILE" || fail "Codex の DB の試しの書き手が、行を WAL に書き終えない"
 # 1) t3 を動かしたままの保存（途中の保存）と、2) t3 を止めてからの保存の両方を、別の空のコンテナに戻す
 SAVED=$(st "$A" "$KEY" save --live); echo "$SAVED"
-# 負なら、書き手が行を書き終える前に保存を始めている
-MARGIN=$(docker exec "$A" node -e 'const fs = require("fs"); console.log(Math.round(fs.statSync("/tmp/agent-cloud/save.bin").mtimeMs - JSON.parse(process.argv[1]).ms - Number(fs.readFileSync(process.argv[2], "utf8"))))' "$SAVED" "$ROW_AT" 2>&1) || true
-echo "live: 書き手が行を書き終えてから保存を始めるまで ${MARGIN}ms"
 locked() { docker exec -u root "$1" stat -c '%a' /home/node/work/demo/locked /home/node/work/demo/locked/in /home/node/work/demo/locked/in/f | tr '\n' ' '; }
 [ "$(locked "$A")" = "311 0 0 " ] || fail "保存で、会話のファイルの権限が変わった: $(locked "$A")"
 docker cp -q "$A:/tmp/agent-cloud/save.bin" "$TMP/live.bin"
@@ -83,12 +80,11 @@ INSPECT='const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], {
 db_files() { docker exec "$1" sh -c 'stat -c "%n=%s" ~/.codex/state_5.sqlite*' 2>&1 | tr '\n' ' '; }
 note() { local name=$1 out code=0; shift; out=$("$@" 2>&1) || code=$?; echo "  $name: [$out] exit=$code" >&2; }
 again() { up "$C"; put "$C" "$TMP/$1.bin"; st "$C" "$KEY" restore >/dev/null; db_files "$C"; docker exec "$C" node -e "$INSPECT" "$DB_FILE"; }
-# 戻した Codex の DB から行を読む。読めなければ、保存、戻し、読みのどこで欠けたかを分けるものを出してから止める（#89）
-codex_db() {
+# 時々しか落ちないので、落ちた1回の出力で、保存、戻し、読みのどれで行が欠けたかを分けられるようにする（#89）
+read_codex_row() {
   local kind=$1 before got code=0
   before=$(db_files "$B") || true
   got=$(docker exec "$B" node -e "$READ_ROW" "$DB_FILE" 2>"$TMP/db.err") || code=$?
-  echo "$kind: 戻した Codex の DB のファイル [$before]"
   if [ "$got" = codex-row ] && [ "$code" = 0 ] && [ ! -s "$TMP/db.err" ]; then return 0; fi
   echo "--- $kind: 戻した Codex の DB から行を読めない" >&2
   echo "  読んだ値: [$got] exit=$code stderr: [$(cat "$TMP/db.err")]" >&2
@@ -97,7 +93,6 @@ codex_db() {
   note "同じコンテナでもう一度読む" docker exec "$B" node -e "$READ_ROW" "$DB_FILE"
   note "戻した DB の中身" docker exec "$B" node -e "$INSPECT" "$DB_FILE"
   note "live の保存の出力" echo "$SAVED"
-  note "書き手が行を書き終えてから live の保存を始めるまで（ms）" echo "$MARGIN"
   note "元のコンテナの書き手" docker exec "$A" pgrep -af state_5.sqlite
   note "元のコンテナのファイル" db_files "$A"
   note "元のコンテナの DB の中身" docker exec "$A" node -e "$INSPECT" "$DB_FILE"
@@ -116,7 +111,7 @@ for kind in live stopped; do
   docker exec "$B" test ! -e /home/node/.claude/.credentials.json || fail "$kind: ログインの記録が退避に入っていた"
   [ "$(docker exec "$B" stat -c '%a %s' /home/node/.codex/auth.json 2>&1)" = "600 68" ] || fail "$kind: Codex のログインが戻らない"
   [ "$(docker exec "$B" cat /home/node/.codex/sessions/2026/12/16/rollout-roundtrip.jsonl 2>&1)" = codex-session ] || fail "$kind: Codex の会話が戻らない"
-  codex_db "$kind"
+  read_codex_row "$kind"
   [ "$(docker exec "$B" stat -c '%a' "$AGY/roundtrip-token" 2>&1)" = 600 ] || fail "$kind: agy のログインが戻らない"
   docker exec "$B" sh -c 'test ! -e ~/.codex/packages && test ! -e ~/.codex/.tmp && test ! -e ~/.codex/logs_2.sqlite' || fail "$kind: Codex のバイナリか取り直せるものが退避に入っていた"
   for m in $REMOTE_PLUGINS; do docker exec "$B" test ! -e "/home/node/.codex/plugins/cache/$m" || fail "$kind: アカウントから取り直す plugin（${m}）が退避に入っていた"; done
