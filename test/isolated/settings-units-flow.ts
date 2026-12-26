@@ -18,7 +18,12 @@ const ledger = node("main") as unknown as Backend & {
   openSession(thread: string): Promise<{ ok: boolean; unit?: true }>;
   egressSecrets(from: { container: string | null }): Promise<{ github: unknown[]; claude: unknown }>;
   setLimits(input: Record<string, number>): Promise<{ ok: boolean }>;
-  listMcp(): Promise<{ calls: unknown[] }>;
+  listMcp(): Promise<{ calls: unknown[]; servers: { name: string; runs: boolean; tools: { name: string; allowed: boolean }[] }[] }>;
+  settings(): Promise<{ values: Record<string, number>; saved: string[] }>;
+  defaultModel(): Promise<string | null>;
+  settingsChange(id: string): Promise<{ state: string } | null>;
+  settingsChanges(): Promise<{ id: string; kind: string }[]>;
+  decideSettingsChange(id: string, approve: boolean): Promise<{ state: string; error: unknown } | null>;
 };
 const UNIT = `container:${SETTINGS_UNIT}`;
 const TOKEN = "upstream-" + "t".repeat(24);
@@ -35,11 +40,11 @@ async function mainUp() {
   expect((await api.start()).ok).toBe(true);
   await until("main running", () => phaseOf("main") === "running");
 }
-async function ask(container: string | undefined, name: string) {
+async function ask(container: string | undefined, name: string, args: Record<string, unknown> = {}) {
   const req = new Request(`https://mcp-gateway.internal${SETTINGS_MCP_PATH}`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   const res = await settingsMcp(req, egressFrom(egressProps(container))!, ledger);
   const text = await res.text();
@@ -149,6 +154,66 @@ test("道具は、保存した鍵とトークンの値を返さない。画面�
   expect(all[1].value.servers.map((s: { name: string }) => s.name)).toEqual(["notes"]);
   expect(all[2].value).toMatchObject({ claude: { kind: "api-key" }, github: [{ owner: null, isDefault: true }] });
   expect(all[3].value).toMatchObject({ container: { phase: "stopped" }, usage: { usedMs: 0 }, defaultModel: "claude-opus-5-5" });
+});
+
+test("設定の台の会話が案を作っても、設定は変わらない。画面の決める口を通ると変わる。main と run の台からは案を作れない", async () => {
+  await mainUp();
+  await opened();
+  const made = (await ask(SETTINGS_UNIT, "propose_limits", { idleMinutes: 20 })).value;
+  expect(made).toMatchObject({ state: "pending", approveAt: `/action/changes/${made.id}` });
+  expect((await ledger.settings()).values.idleMinutes).toBe(15);
+  expect((await ledger.settingsChanges()).map((c) => c.id)).toEqual([made.id]);
+
+  for (const c of ["main", "run-abc123", "chat-abc123", undefined]) expect([c, (await ask(c, "propose_limits", { idleMinutes: 21 })).refused]).toEqual([c, NOT_THE_SETTINGS_CHAT]);
+  for (const c of ["main", undefined]) expect([c, (await ask(c, "get_change", { id: made.id })).refused]).toEqual([c, NOT_THE_SETTINGS_CHAT]);
+  expect((await ledger.settingsChanges()).length).toBe(1);
+  expect((await ledger.settings()).values.idleMinutes).toBe(15);
+
+  expect(await ledger.decideSettingsChange(made.id, true)).toMatchObject({ state: "applied", error: null });
+  expect(await ledger.settings()).toMatchObject({ values: { idleMinutes: 20 }, saved: ["idleMinutes"] });
+  expect((await ask(SETTINGS_UNIT, "get_change", { id: made.id })).value).toMatchObject({ state: "applied" });
+  expect((await ask(SETTINGS_UNIT, "get_settings")).value.limits.idleMinutes).toMatchObject({ value: 20, setOnPage: true, chatCanRaiseTo: 30 });
+  expect(await ledger.settingsChanges()).toEqual([]);
+});
+
+test("やめた案と、2倍を超える案では、設定は変わらない。2倍まで上げた後に頼み直しても、その上へは上げられない", async () => {
+  await opened();
+  const a = (await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 80 })).value;
+  expect(await ledger.decideSettingsChange(a.id, false)).toMatchObject({ state: "rejected" });
+  expect((await ledger.settings()).values.monthlyHours).toBe(40);
+
+  const high = await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 81 });
+  expect(high.text).toContain("can raise monthlyHours to 80 at most");
+  const b = (await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 80 })).value;
+  expect(await ledger.decideSettingsChange(b.id, true)).toMatchObject({ state: "applied" });
+  expect((await ledger.settings()).values.monthlyHours).toBe(80);
+  expect((await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 160 })).text).toContain("can raise monthlyHours to 80 at most");
+  expect((await ledger.settings()).values.monthlyHours).toBe(80);
+  expect(await ledger.settingsChanges()).toEqual([]);
+});
+
+test("既定のモデルと、外部の MCP の道具の許可も、案と承認で変える", async () => {
+  await registered();
+  await opened();
+  const model = (await ask(SETTINGS_UNIT, "propose_default_model", { model: "claude-sonnet-5-5" })).value;
+  expect(await ledger.defaultModel()).toBeNull();
+  expect(await ledger.decideSettingsChange(model.id, true)).toMatchObject({ state: "applied" });
+  expect(await ledger.defaultModel()).toBe("claude-sonnet-5-5");
+
+  const tools = (await ask(SETTINGS_UNIT, "propose_mcp_tools", { server: "notes", disallow: ["search"], runs: true })).value;
+  expect(tools.changes).toEqual([
+    { item: "tool", key: "search", before: true, after: false },
+    { item: "runs", key: "notes", before: false, after: true },
+  ]);
+  expect((await ledger.listMcp()).servers[0]).toMatchObject({ runs: false, tools: [{ name: "search", allowed: true }] });
+  expect(await ledger.decideSettingsChange(tools.id, true)).toMatchObject({ state: "applied" });
+  expect((await ledger.listMcp()).servers[0]).toMatchObject({ runs: true, tools: [{ name: "search", allowed: false }] });
+
+  const stale = (await ask(SETTINGS_UNIT, "propose_mcp_tools", { server: "notes", allow: ["search"] })).value;
+  await pass(1000);
+  await registered();
+  expect(await ledger.decideSettingsChange(stale.id, true)).toMatchObject({ state: "failed", error: { code: "change_stale" } });
+  expect((await ledger.listMcp()).servers[0].tools[0]).toMatchObject({ name: "search", allowed: false });
 });
 
 test("設定の台も、同時の台数と月の時間に数える。上限に当たれば起こさず、理由を返す", async () => {

@@ -99,6 +99,7 @@ docker exec -u root "$C" sh -c "umask 022; mkdir -p ${MCP_FILE%/*} && echo '{\"m
 out=$(unit "$S" t-1 "$HOOK")
 has "設定の台の No project の会話では、設定のチャットの文を伝える" "this is the settings chat" "$out"
 has "設定の台では、鍵とトークンを受けないよう伝える" "never accept one" "$out"
+has "設定の台では、設定を変えるのは本人の承認だけだと伝える" "Only the user can approve" "$out"
 lacks "設定の台では、repo の選び方を伝えない" "yonabe-project" "$out"
 is "設定の台では、発言のときに何も出さない" "$(unit "$S" t-2 "$PROMPT; echo end=\$?")" "end=0"
 has "設定の台からは repo を頼めない。終了コード2で終える" "exit=2" "$(unit "$S" t-1 "$START; echo exit=\$?")"

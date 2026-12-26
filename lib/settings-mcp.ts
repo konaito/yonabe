@@ -5,15 +5,22 @@ import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextp
 import { z } from "zod";
 import type { EgressFrom } from "./egress";
 import { readText } from "./mcp-gateway";
+import { LIMIT_KEYS } from "./limits";
+import { MAX_TOOLS } from "./mcp-servers";
+import { MODEL_CHOICES } from "./runs";
+import type { ProposeTool } from "./settings-change";
 import { fromSettingsUnit, NOT_THE_SETTINGS_CHAT, SETTINGS_MCP_NAME, type ReadTool, type ToolResult } from "./settings-chat";
 
 export type SettingsBackend = { settingsTool(from: EgressFrom, tool: string, args: unknown): Promise<ToolResult> };
 
 const MAX_BODY = 64 * 1024;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
+const PROPOSES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
 const INSTRUCTIONS =
-  "Tools to read the settings of this Yonabe: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
-  "They never return the value of a key or a token, and never take one. When the user wants to enter, replace or delete a key or a token, send them to the Yonabe page (/action). Never ask the user to paste a secret into this chat.";
+  "Tools to read the settings of this Yonabe and to propose changes to them: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
+  "The propose_ tools change nothing. Each one creates a proposal that only the user can approve, on a page of the Yonabe site. Tell the user the path it returns, and never say a setting changed before get_change says applied. " +
+  "No tool returns the value of a key or a token, and none takes one. When the user wants to enter, replace or delete a key or a token, or add or remove an MCP server, send them to the Yonabe page (/action). Never ask the user to paste a secret into this chat.";
+const PROPOSAL = " This changes nothing by itself: it returns approveAt, a page where the user approves or dismisses the change. A proposal expires after 10 minutes.";
 
 function server(backend: SettingsBackend, from: EgressFrom) {
   const s = new McpServer({ name: SETTINGS_MCP_NAME, version: "1.0.0" }, { instructions: INSTRUCTIONS });
@@ -21,7 +28,7 @@ function server(backend: SettingsBackend, from: EgressFrom) {
     const r = await backend.settingsTool(from, tool, args);
     return r.ok ? { content: [{ type: "text", text: JSON.stringify(r.value) }], structuredContent: r.value } : { content: [{ type: "text", text: JSON.stringify({ error: r.error }) }], isError: true };
   };
-  const read = (name: ReadTool, title: string, description: string) => s.registerTool(name, { title, description, inputSchema: z.object({}), annotations: READ_ONLY }, () => call(name));
+  const read = (name: Exclude<ReadTool, "get_change">, title: string, description: string) => s.registerTool(name, { title, description, inputSchema: z.object({}), annotations: READ_ONLY }, () => call(name));
   read(
     "get_settings",
     "Get the settings",
@@ -33,6 +40,26 @@ function server(backend: SettingsBackend, from: EgressFrom) {
     "get_status",
     "Get container and limit status",
     "Read whether the entry container is running and when it stops next, this month's container time, runs running and queued, how many separate containers are running, and until when Claude's usage limit holds runs back. Times are Unix ms.",
+  );
+  const propose = (name: ProposeTool, title: string, description: string, inputSchema: z.ZodObject) => s.registerTool(name, { title, description: description + PROPOSAL, inputSchema, annotations: PROPOSES }, (args: unknown) => call(name, args));
+  const limit = z.number().nullable().optional();
+  propose(
+    "propose_limits",
+    "Propose new limits",
+    "Propose new values for the limits that stop containers. Pass only the limits to change; null puts a limit back to the config file value. A value can be lowered down to its min. It can be raised up to chatCanRaiseTo from get_settings (twice the config file value); the user sets anything higher on the Yonabe page. The number of containers and the disabled switch cannot be changed here.",
+    z.strictObject(Object.fromEntries(LIMIT_KEYS.map((k) => [k, limit]))),
+  );
+  propose("propose_default_model", "Propose the default model", "Propose the default model for new conversations and API runs. Pass one of the choices from get_settings, or null for the built-in default.", z.strictObject({ model: z.enum(MODEL_CHOICES).nullable() }));
+  propose(
+    "propose_mcp_tools",
+    "Propose which MCP tools are allowed",
+    "Propose which tools of one registered external MCP server Claude Code may call, and whether API runs may use that server. Pass the server name from list_mcp_servers, tool names to allow, tool names to disallow, or runs. Tools not named keep their setting.",
+    z.strictObject({ server: z.string().max(64), allow: z.array(z.string().max(128)).max(MAX_TOOLS).optional(), disallow: z.array(z.string().max(128)).max(MAX_TOOLS).optional(), runs: z.boolean().optional() }),
+  );
+  s.registerTool(
+    "get_change",
+    { title: "Get the state of a proposed change", description: "Read whether a proposed change is pending, applied, rejected, expired or failed, with the values it changes. Pass the id that a propose_ tool returned.", inputSchema: z.strictObject({ id: z.string().max(64) }), annotations: READ_ONLY },
+    (args: unknown) => call("get_change", args),
   );
   return s;
 }

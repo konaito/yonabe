@@ -173,6 +173,7 @@ import {
   resumable,
   type RepoEnv,
 } from "../lib/repo-env";
+import { Changes, type ChangeView, type Proposal } from "../lib/settings-change";
 import { isSettingsUnit, SETTINGS_UNIT, SettingsDesk, settingsPayload } from "../lib/settings-chat";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
 import { unitContainer } from "../lib/units";
@@ -747,29 +748,61 @@ class WorkspaceObject extends DurableObject<Env> {
 
   // ---- 設定のチャット（lib/settings-chat.ts、docs/11-settings-chat.md）
 
-  private readonly desk = new SettingsDesk({
-    limits: async () => {
-      const o = await this.overrides();
-      return { values: effectiveLimits(this.env, o), file: fileLimits(this.env), saved: Object.keys(o), range: LIMIT_RANGE, disabled: this.env.AGENT_CLOUD_DISABLED === "1" };
+  /** 待っている案の期限は、読むときに時刻と比べる。alarm は予約しない */
+  private readonly changes = new Changes(
+    { get: async () => (await this.kv.get<Proposal[]>("settingsChanges")) ?? [], put: (list) => this.kv.put("settingsChanges", list) },
+    {
+      limits: async () => {
+        const overrides = await this.overrides();
+        return { values: effectiveLimits(this.env, overrides), file: fileLimits(this.env), overrides };
+      },
+      model: () => this.defaultModel(),
+      server: async (name) => (await this.mcp.view()).servers.find((s) => s.name === name) ?? null,
+      setLimits: (o) => this.setLimits(o),
+      setModel: (model) => this.setDefaultModel(model),
+      updateMcp: (name, p) => this.updateMcp(name, p),
     },
-    containers: containerLimit(this.env),
-    model: () => this.defaultModel(),
-    servers: async () => (await this.mcp.view()).servers,
-    credentials: async () => {
-      const [key, tokens, chosen] = await Promise.all([this.kv.get<StoredKey>("apiKey"), this.tokens(), this.kv.get<Chosen>("githubDefault")]);
-      const main = defaultOf(tokens, chosen);
-      return {
-        claude: key ? { kind: key.kind ?? "api-key", savedAt: key.savedAt } : null,
-        github: tokens.map((t) => ({ owner: t.owner, kind: t.kind, savedAt: t.savedAt, isDefault: t === main })),
-      };
+    (event, data) => this.note(event, data),
+  );
+  private readonly desk = new SettingsDesk(
+    {
+      limits: async () => {
+        const o = await this.overrides();
+        return { values: effectiveLimits(this.env, o), file: fileLimits(this.env), saved: Object.keys(o), range: LIMIT_RANGE, disabled: this.env.AGENT_CLOUD_DISABLED === "1" };
+      },
+      containers: containerLimit(this.env),
+      model: () => this.defaultModel(),
+      servers: async () => (await this.mcp.view()).servers,
+      credentials: async () => {
+        const [key, tokens, chosen] = await Promise.all([this.kv.get<StoredKey>("apiKey"), this.tokens(), this.kv.get<Chosen>("githubDefault")]);
+        const main = defaultOf(tokens, chosen);
+        return {
+          claude: key ? { kind: key.kind ?? "api-key", savedAt: key.savedAt } : null,
+          github: tokens.map((t) => ({ owner: t.owner, kind: t.kind, savedAt: t.savedAt, isDefault: t === main })),
+        };
+      },
+      status: () => this.status(),
     },
-    status: () => this.status(),
-  });
+    this.changes,
+  );
 
   /** コンテナの外向きの通信を受ける入口（lib/settings-mcp.ts）だけが呼ぶ */
   async settingsTool(from: EgressFrom, tool: string, args: unknown) {
     await this.ledgerOnly();
     return this.desk.call(from, tool, args);
+  }
+  /** 画面（/action/changes/<id> と /action）だけが呼ぶ。設定を変えるのは decideSettingsChange だけで、コンテナからの口は無い */
+  async settingsChange(id: string): Promise<ChangeView | null> {
+    await this.ledgerOnly();
+    return this.changes.view(id);
+  }
+  async settingsChanges(): Promise<ChangeView[]> {
+    await this.ledgerOnly();
+    return this.changes.pending();
+  }
+  async decideSettingsChange(id: string, approve: boolean): Promise<ChangeView | null> {
+    await this.ledgerOnly();
+    return this.changes.decide(id, approve);
   }
   /** 画面の「設定のチャットを開く」。設定の台を起こすだけで、会話は起こさない */
   async openSettingsChat(): Promise<Result> {

@@ -4,7 +4,7 @@ import { html, linkText, type Lang } from "./messages";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export const document = (lang: Lang, title: string, main: string) => `<!doctype html>
+export const document = (lang: Lang, title: string, main: string, css = "") => `<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
@@ -24,7 +24,7 @@ form { display: flex; gap: 8px; flex-wrap: wrap; margin: 24px 0 0; }
 button, a.button { font: inherit; font-size: 14px; line-height: 20px; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); color: var(--foreground); cursor: pointer; text-decoration: none; }
 button.primary, a.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-</style>
+${css}</style>
 </head>
 <body>
 ${main}</body>

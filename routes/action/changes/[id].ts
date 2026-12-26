@@ -1,0 +1,30 @@
+// 設定のチャットが出した変更の案を、本人が決める画面（docs/11-settings-chat.md）。設定を変えるのは POST だけで、GET では何も変えない。
+// /action の下なので、人のログインでだけ届く（lib/access.ts）。コンテナには Access の値を渡さないので、会話からは押せない
+import { defineHandler } from "void";
+import { workspace } from "../../../durable-objects/workspace";
+import { changePage } from "../../../lib/change-page";
+import { msg, pickLang, render } from "../../../lib/messages";
+import { changePath, isChangeId } from "../../../lib/settings-change";
+
+export const GET = defineHandler(async (c) => {
+  const lang = pickLang(c.req.header("accept-language"));
+  const id = c.req.param("id");
+  const v = isChangeId(id) ? await workspace().settingsChange(id) : null;
+  c.header("cache-control", "no-store");
+  c.header("vary", "accept-language");
+  if (!v) return c.text(render(msg("change_not_found"), lang), 404);
+  c.header("x-frame-options", "DENY");
+  c.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  // no-referrer だと、フォームの POST の Origin が null になり、別のサイトからの要求として断られる
+  c.header("referrer-policy", "same-origin");
+  return c.html(changePage(v, lang));
+});
+
+export const POST = defineHandler(async (c) => {
+  const lang = pickLang(c.req.header("accept-language"));
+  const id = c.req.param("id");
+  const decision = (await c.req.parseBody().catch(() => null))?.decision;
+  if (decision !== "approve" && decision !== "reject") return c.text(render(msg("invalid_body"), lang), 400);
+  const v = isChangeId(id) ? await workspace().decideSettingsChange(id, decision === "approve") : null;
+  return v ? c.redirect(changePath(v.id), 303) : c.text(render(msg("change_not_found"), lang), 404);
+});

@@ -163,6 +163,22 @@ const ERRORS = {
     "Up to {max} containers can run at once, and {running} are running: {main} for conversations without a project, {runs} for API runs and {chats} for repository conversations. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
     "同時に動かせるコンテナは{max}台までで、いまはプロジェクトの無い会話の台{main}台と、API の run の台{runs}台と、repo の会話の台{chats}台の、合わせて{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
   ],
+  change_arguments_invalid: ["The arguments are not valid for this tool. Pass only the documented fields", "この道具に渡した引数が正しくありません。決められた項目だけを渡してください"],
+  change_empty: ["Nothing would change. The settings already have these values", "変わる項目がありません。設定はもうこの値です"],
+  change_model_invalid: ["Choose one of the models that get_settings lists, or null for the default", "get_settings が返すモデルのどれかを選んでください。null なら最初の値に戻します"],
+  change_not_found: ["There is no such settings change", "その設定の変更の案がありません"],
+  change_raise_too_high: [
+    "The settings chat can raise {name} to {max} at most, twice the value in the config file. To go higher, enter it on the Yonabe page",
+    "設定のチャットから上げられる {name} は {max} までです（設定ファイルの値の2倍）。それより上げるときは、Yonabe の画面で入れてください",
+  ],
+  change_stale: [
+    "The settings changed after this was proposed, so nothing was changed. Ask the settings chat to propose it again",
+    "案を出した後に設定が変わったので、何も変えていません。設定のチャットで、もう一度頼んでください",
+  ],
+  change_too_many: [
+    "{max} changes are already waiting for approval. Approve or dismiss them on the Yonabe page first",
+    "承認を待つ変更が、もう{max}件あります。先に Yonabe の画面で承認するか、やめてください",
+  ],
   settings_chat_container_limit: [
     "Up to {max} containers can run at once, and {running} are running. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
     "同時に動かせるコンテナは{max}台までで、いまは{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
@@ -338,10 +354,11 @@ const HTML = {
   stop: ["Save and stop", "保存して止める"],
   chat_title: ["Settings chat", "設定のチャット"],
   chat_note: [
-    "Ask about the settings of this Yonabe in a conversation: the limits, the default model, the MCP servers, and which keys and tokens are saved. It runs in its own container, which counts toward the container limit and this month's hours and stops after a while without a turn. Do not paste keys or tokens into the chat. Enter them on this page.",
-    "この Yonabe の設定を、会話でたずねられます。上限、既定のモデル、MCP のサーバ、保存してある鍵とトークンの種類が分かります。専用のコンテナで動き、同時に動かせる台数と今月の時間に数えます。ターンが無ければ、しばらくして止まります。鍵とトークンはチャットに貼らず、この画面の欄に入れてください。",
+    "Ask about the settings of this Yonabe in a conversation: the limits, the default model, the MCP servers, and which keys and tokens are saved. You can also ask it to change the limits, the default model, and which MCP tools are allowed. The chat only proposes a change, and nothing changes until you approve it on a page of this site. It runs in its own container, which counts toward the container limit and this month's hours and stops after a while without a turn. Do not paste keys or tokens into the chat. Enter them on this page.",
+    "この Yonabe の設定を、会話でたずねられます。上限、既定のモデル、MCP のサーバ、保存してある鍵とトークンの種類が分かります。上限、既定のモデル、MCP の道具の許可は、変更も頼めます。チャットは変更の案を作るだけで、この画面から承認するまで設定は変わりません。専用のコンテナで動き、同時に動かせる台数と今月の時間に数えます。ターンが無ければ、しばらくして止まります。鍵とトークンはチャットに貼らず、この画面の欄に入れてください。",
   ],
   chat_open: ["Open the settings chat", "設定のチャットを開く"],
+  chat_changes: ["Changes waiting for your approval", "承認を待つ変更"],
   history: ["History", "履歴"],
   history_note: [
     "You can see the list while Yonabe is stopped. Press a session to open it. Yonabe starts first if needed.",
@@ -622,6 +639,9 @@ const SCRIPT = {
   chat_starting: ["Starting the container for the settings chat. The chat opens when it is ready", "設定のチャットのコンテナを起こしています。起きたら開きます"],
   chat_stopped: ["The container for the settings chat stopped before it was ready. Press the button again in a few minutes", "設定のチャットのコンテナが、起きる前に止まりました。数分待ってから、もう一度押してください"],
   chat_slow: ["It is taking a long time. Reload this page and press the button again", "時間がかかっています。このページを読み込み直して、もう一度押してください"],
+  change_limits: ["Container limits", "コンテナの上限"],
+  change_model: ["Default model", "既定のモデル"],
+  change_mcp_tools: ["Allowed tools of an MCP server", "MCP のサーバの道具の許可"],
   starting_for: ["{sec}s elapsed", "{sec}秒経ちました"],
   turn_active: ["A turn is running", "ターンが動いています"],
   stops_at: ["Stops at {time} unless a turn starts", "{time} までにターンが始まらなければ止まります"],
@@ -787,7 +807,30 @@ const CHAT = {
   unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
-export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT, READ };
+/** 設定のチャットが出した変更の案を、本人が承認する画面（lib/change-page.ts） */
+const CHANGE = {
+  title: ["Change to the Yonabe settings", "Yonabe の設定の変更"],
+  note: [
+    "The settings chat asked for this change. Nothing changes until you approve it here. The values below come from Yonabe, not from the text of the chat.",
+    "設定のチャットが出した変更の案です。ここで承認するまで、設定は変わりません。下の値は Yonabe が今の設定から作ったもので、チャットの文ではありません。",
+  ],
+  item: ["Setting", "項目"],
+  before: ["Now", "今"],
+  after: ["After", "変更後"],
+  approve: ["Approve and change", "承認して変える"],
+  reject: ["Dismiss", "やめる"],
+  applied: ["Changed", "変更しました"],
+  rejected: ["Dismissed. Nothing was changed", "やめました。設定は変えていません"],
+  expired: ["This change expired 10 minutes after it was proposed. Nothing was changed", "案を出してから10分が過ぎたので、無効になりました。設定は変えていません"],
+  failed: ["Not changed", "変更できませんでした"],
+  back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
+  tool: ["Tool {tool} of the MCP server {server}", "MCP のサーバ {server} の道具 {tool}"],
+  runs: ["API runs may use the MCP server {server}", "API の run が MCP のサーバ {server} を使う"],
+  allowed: ["Allowed", "許す"],
+  not_allowed: ["Not allowed", "許さない"],
+} as const;
+
+export const TABLES = { ERRORS, HTML, LINK, SCRIPT, CHAT, UNIT, READ, CHANGE };
 
 export type Code = keyof typeof ERRORS;
 type Vars<S> = S extends `${string}{${infer P}}${infer R}` ? P | Vars<R> : never;
@@ -851,6 +894,7 @@ export const textOf = (e: unknown): Text => (e instanceof AppError ? e.msg : red
 
 export const html = (key: keyof typeof HTML, lang: Lang): string => HTML[key][at(lang)];
 export const linkText = (key: keyof typeof LINK, lang: Lang, repo: string): string => LINK[key][at(lang)].replaceAll("{repo}", () => repo);
+export const changeText = (lang: Lang) => Object.fromEntries(Object.entries(CHANGE).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof CHANGE, string>;
 export const chatText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(CHAT).map(([k, v]) => [k, v[at(lang)]]));
 export const scriptText = (lang: Lang): Record<string, string> => Object.fromEntries(Object.entries(SCRIPT).map(([k, v]) => [k, v[at(lang)]]));
 export const unitText = (lang: Lang) => Object.fromEntries(Object.entries(UNIT).map(([k, v]) => [k, v[at(lang)]])) as Record<keyof typeof UNIT, string>;
