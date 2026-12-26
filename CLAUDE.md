@@ -39,7 +39,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 
 - `getSandbox`を呼ぶのは`lib/container.ts`だけにする。省いた設定が既定値で上書きされるため
 - 本番では、`node`のexecもrootと同じcapabilityを持って始まる。t3とその子からは`container/start-t3.sh`が、Workerのコマンドからは`lib/container.ts`の`run()`が外す（docs/03）。手元のDockerはどのexecにも持たせないので、権限が関わる変更は、`scripts/prod-shape.sh`で本番の形を作って試す
-- コンテナのコマンドは`run()`だけから流す。`user: "root"`か`hide: "values"`を足すときは、会話が書き換えられるコードを動かさないことを確かめ、docs/03の表と`test/container.test.ts`を直す。repoの中でgitを流すときは`container/repo-git.mjs`を使う。この3つと`container/sandbox-shim.sh`を変えたときは`bun scripts/exec-caps-check.ts <イメージ>`を流す
+- コンテナのコマンドは`run()`だけから流す。`user: "root"`か`hide: "values"`を足すときは、会話が書き換えられるコードを動かさないことを確かめ、docs/03の表と`test/container.test.ts`を直す。repoの中でgitを流すときは`container/repo-git.mjs`を使う。この3つと`container/sandbox-shim.sh`を変えたときは`bun scripts/exec-caps-check.ts <イメージ>`を流す。3で終わった回（`UNVERIFIED`）は、確かめを終えられなかった回なので、通過に数えず流し直す
 - repoを開くのはDurable Objectだけで、APIのrunはalarmの中の`lib/run-driver.ts`、画面の「リポジトリを開く」（`openRepo`、`lib/repo-job.ts`）とNo projectの会話は、専用の台のalarmの中の`lib/box.ts`の`linkTick`が開く。`main`でcloneするのは、`main`に置いてあるrunだけである。1台の中ではalarmの中で順に動き、同時にcloneしない
 - APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておくので、`limits.containers`の最小は2である。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。人が台を起こすのは、同じファイルの`openUnit`だけにする（止まった台の画面の「起こす」と、履歴の「開く」。#58。画面の「リポジトリを開く」。#97。No projectの会話から始めるrepoの会話。#63。画面の「設定のチャットを開く」。#8）。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。`main`で動くrunは、`main`にある会話への続きと、前の版が`main`に並べたものだけである（#96）
 - 止める条件（15分、6時間、月40時間、2台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す

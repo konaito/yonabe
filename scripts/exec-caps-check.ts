@@ -2,6 +2,8 @@
 // lib/container.ts の本物の関数を、本番と同じ capability の形のコンテナ（scripts/prod-shape.sh と同じ）に向けて流す。
 // 公開の repo（octocat/Hello-World）を GitHub から clone する。トークンは使わず、Anthropic と Cloudflare には触らない。
 //   bun scripts/exec-caps-check.ts [イメージ]
+// 終了コードは、全部通れば0、確かめた期待が1つでも外れれば1（FAIL）、外れた期待は無いが確かめを終えられなかった項目があれば3（UNVERIFIED）。
+// 3は、Docker が命令を始められなかったときや、監視役の記録が取れなかったときに出る。通過に数えず、流し直す（#111）
 //
 // 会話の側の仕込みは、t3 の会話と同じ権限（capability なし、no-new-privs）で置く。
 //   1. Worker の命令が読む設定と命令に、外の命令を仕込む。root の持ち物が変わらないことと、git からは仕込みが1度も動かないことを見る
@@ -9,6 +11,7 @@
 //   3. Worker が値を渡す間、/proc の environ、cmdline、mem を読み続ける。値が見つからないことを見る
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dockerOf, EXIT, exitCodeOf, ScriptFailed, Unverified } from "./exec-caps-docker";
 
 const IMAGE = process.argv[2] ?? "action:dev";
 const C = `action-exec-caps-${process.pid}`;
@@ -16,33 +19,33 @@ const shape = readFileSync(new URL("prod-shape.sh", import.meta.url), "utf8");
 const caps = shape.match(/^PROD_CAPS=(.+)$/m)![1].split(",");
 const plus = caps.map((c) => `+${c}`).join(",");
 
-const docker = (args: string[], stdin?: string) => {
-  const r = Bun.spawnSync(["docker", ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "pipe" });
-  return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
-};
-const must = (r: ReturnType<typeof docker>) => {
-  if (r.code !== 0) throw new Error(`docker (exit ${r.code}): ${r.err.slice(-600)}`);
-  return r.out;
-};
+const d = dockerOf();
+/** Worker の命令のうち、docker exec がコンテナの中で始められなかったもの */
+const lost: string[] = [];
 
 // ---- Cloudflare の exec と同じ形: 20個の capability を持った node（user が root なら root）。継ぐ環境変数は PATH だけ
 type ExecOptions = { cwd?: string; env?: Record<string, string>; user?: string; signal?: AbortSignal; stdin?: string };
 async function exec(argv: string[], o: ExecOptions = {}) {
   const asNode = o.user === "root" ? [] : ["setpriv", "--reuid=node", "--regid=node", "--init-groups", `--inh-caps=${plus}`, `--ambient-caps=${plus}`];
   const env = Object.entries(o.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-  const p = Bun.spawn(["docker", "exec", "-i", "-u", "root", "-w", o.cwd ?? "/", ...env, C, ...asNode, "env", "-u", "HOME", "-u", "NODE_VERSION", "-u", "YARN_VERSION", ...argv], {
+  const begin = ["sh", "-c", `echo ${d.startLine} >&2; exec "$@"`, "sh"];
+  const p = Bun.spawn([d.bin, "exec", "-i", "-u", "root", "-w", o.cwd ?? "/", ...env, C, ...begin, ...asNode, "env", "-u", "HOME", "-u", "NODE_VERSION", "-u", "YARN_VERSION", ...argv], {
     stdin: o.stdin === "pipe" ? "pipe" : "ignore",
     stdout: "pipe",
     stderr: "pipe",
     signal: o.signal,
   });
+  const err = d.splitStart(p.stderr);
   const sink = p.stdin as import("bun").FileSink | undefined;
   return {
     pid: p.pid,
     stdin: sink ? new WritableStream<Uint8Array>({ write: async (b) => void (sink.write(b), await sink.flush()), close: async () => void (await sink.end()) }) : null,
     stdout: p.stdout,
-    stderr: p.stderr,
-    exitCode: p.exited,
+    stderr: err.rest,
+    exitCode: Promise.all([p.exited, err.started]).then(([code, started]) => {
+      if (!started) lost.push(`${argv.slice(-3).join(" ")}（docker の終了コード ${code}）`);
+      return code;
+    }),
     kill: (s?: number) => p.kill(s),
   };
 }
@@ -73,20 +76,31 @@ const { containerOf } = await import("../lib/container");
 const w = containerOf("main");
 
 // ---- 会話の側
-const talk = (script: string) => must(docker(["exec", "-i", C, "setpriv", "--no-new-privs", "sh", "-eu"], script));
-const root = (script: string) => must(docker(["exec", "-i", "-u", "root", C, "sh", "-eu"], script));
+const talk = (script: string) => d.sh([], C, ["setpriv", "--no-new-privs"], script);
+const root = (script: string) => d.sh(["-u", "root"], C, [], script);
 /** root の持ち物の中身、持ち主、権限。/opt、/etc、/usr/local にあるもの */
 const rootFiles = () =>
   root(`find /opt /etc /usr/local -xdev \\( -name node_modules -prune \\) -o -printf '%p %U %m %l\\n' | sort > /root/list
 find /opt /etc /usr/local -xdev \\( -name node_modules -prune \\) -o -type f -size -1024k -print0 | sort -z | xargs -0 sha256sum >> /root/list; cat /root/list`);
 
 let bad = 0;
+let blinds = 0;
+const lines = (why: string[]) => why.map((x) => `\n    ${x}`).join("");
 const ok = (name: string) => console.log(`ok: ${name}`);
 const ng = (name: string, why: string[]) => {
-  console.log(`FAIL: ${name}${why.map((x) => `\n    ${x}`).join("")}`);
+  console.log(`FAIL: ${name}${lines(why)}`);
   bad++;
 };
+/** 確かめを終えられなかった項目。外れた期待は見つかっていない */
+const blind = (name: string, why: string[]) => {
+  console.log(`UNVERIFIED: ${name}${lines(why)}`);
+  blinds++;
+};
+const holds = (name: string, test: string) => {
+  if (talk(`if ${test}; then echo yes; else echo no; fi`) !== "yes") ng(name, [`コンテナの中で ${test} が成り立たない`]);
+};
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 240);
+const notStarted = (x: string) => `Worker の命令の docker exec が、コンテナの中で始まる前に失敗した: ${x}`;
 
 /** 仕込み（plant）を置き、Worker の命令（act）を流す。命令は失敗してよい。root の持ち物が変わらないことと、quiet なら仕込みが動かないことを見る */
 async function attack(name: string, o: { plant: string; act: () => Promise<unknown>; undo?: string; quiet?: boolean; works?: boolean }) {
@@ -94,7 +108,9 @@ async function attack(name: string, o: { plant: string; act: () => Promise<unkno
   talk(`rm -rf /tmp/evil/ran; ${o.plant}`);
   const why: string[] = [];
   let failed: string | null = null;
+  const lostBefore = lost.length;
   await o.act().catch((e) => (failed = errorOf(e)));
+  const gone = lost.slice(lostBefore);
   const after = rootFiles();
   if (after !== before) {
     const [a, b] = [new Set(before.split("\n")), new Set(after.split("\n"))];
@@ -102,8 +118,9 @@ async function attack(name: string, o: { plant: string; act: () => Promise<unkno
   }
   const ran = talk("cat /tmp/evil/ran 2>/dev/null || true");
   if (o.quiet && ran) why.push(`仕込みが動いた: ${ran.split("\n")[0]}`);
-  if (o.works && failed) why.push(`Worker の命令が失敗した: ${failed}`);
+  if (o.works && failed && !gone.length) why.push(`Worker の命令が失敗した: ${failed}`);
   if (why.length) ng(name, why);
+  else if (gone.length) blind(name, gone.map(notStarted));
   else ok(`${name}${ran ? "（仕込みは、会話と同じ権限で動いた）" : ""}`);
   if (o.undo) talk(o.undo);
   root(`cp -a /root/keep/. / ; rm -f /opt/agent-cloud/pwned-*`);
@@ -111,12 +128,18 @@ async function attack(name: string, o: { plant: string; act: () => Promise<unkno
 
 /**
  * t3 と同じ会話の側から /proc を読み続け、値が見えた場所を集める。saw は、見るはずの命令が動いているのを見たか。
- * 見えなかったのが、命令を見逃したためでないことを確かめる
+ * 見えなかったのが、命令を見逃したためでないことを確かめる。
+ * 見えたものは、見つけたときに events へ書く。記録（out.json）を書く前に止まった監視役が見た値を、捨てないため（#111）
  */
 const WATCH = `
-import { openSync, closeSync, readSync, readdirSync, readFileSync, existsSync, writeFileSync, rmSync } from "node:fs";
+import { appendFileSync, openSync, closeSync, readSync, readdirSync, readFileSync, existsSync, renameSync, statSync, writeFileSync } from "node:fs";
 const [dir, value, ...marks] = process.argv.slice(2);
 const hits = new Set(); const saw = new Set(); const opened = new Set();
+const add = (set, kind, text) => {
+  if (set.has(text)) return;
+  set.add(text);
+  try { appendFileSync(dir + "/events", kind + " " + text + "\\n"); } catch {}
+};
 const scanMem = (pid) => {
   const fd = openSync("/proc/" + pid + "/mem", "r");
   try {
@@ -131,40 +154,129 @@ const scanMem = (pid) => {
   } finally { closeSync(fd); }
   return false;
 };
-writeFileSync(dir + "/ready", "");
+writeFileSync(dir + "/ready", String(process.pid));
+let passes = 0; let maxPassMs = 0;
 while (!existsSync(dir + "/stop")) {
+  const began = Date.now();
   for (const pid of readdirSync("/proc")) {
     if (!/^[0-9]+$/.test(pid) || Number(pid) === process.pid) continue;
     let cmd = "";
     try { cmd = readFileSync("/proc/" + pid + "/cmdline", "utf8").replaceAll("\\0", " "); } catch { continue; }
     if (cmd.includes("watch.mjs")) continue;
     const mark = marks.find((m) => cmd.includes(m));
-    if (mark) saw.add(mark);
-    const who = cmd.slice(0, 60).trim();
-    if (value && cmd.includes(value)) hits.add("cmdline: " + who.replaceAll(value, "<値>"));
+    if (mark) add(saw, "saw", mark);
+    const who = cmd.slice(0, 60).replace(/\\s+/g, " ").trim();
+    if (value && cmd.includes(value)) add(hits, "hit", "cmdline: " + who.replaceAll(value, "<値>"));
     if (!mark) continue;
-    try { const e = readFileSync("/proc/" + pid + "/environ"); opened.add("environ"); if (value && e.includes(value)) hits.add("environ: " + who); } catch {}
-    try { if (scanMem(pid)) hits.add("mem: " + who); opened.add("mem"); } catch {}
+    try { const e = readFileSync("/proc/" + pid + "/environ"); add(opened, "opened", "environ"); if (value && e.includes(value)) add(hits, "hit", "environ: " + who); } catch {}
+    try { if (scanMem(pid)) add(hits, "hit", "mem: " + who); add(opened, "opened", "mem"); } catch {}
+  }
+  passes++;
+  maxPassMs = Math.max(maxPassMs, Date.now() - began);
+}
+const stopLagMs = Math.round(Date.now() - statSync(dir + "/stop").mtimeMs);
+writeFileSync(dir + "/out.tmp", JSON.stringify({ hits: [...hits], saw: [...saw], opened: [...opened], passes, maxPassMs, stopLagMs }));
+renameSync(dir + "/out.tmp", dir + "/out.json");
+`;
+/** 監視役を起こす台本。監視役の標準エラーと終了コードを残す。名前に watch.mjs を含めるのは、監視役がこの台本を見るはずの命令に数えないため */
+const WATCHER = "/tmp/evil/watch.mjs.sh";
+const WAIT_SEC = 60;
+/**
+ * 確かめを終えられなかった項目を流す回数。Apple silicon の手元では、x86 の監視役を動かす Rosetta が、監視役ごと落ちることがある。
+ * 監視役が、終わりかけのプロセスの /proc/<pid>/cmdline を読んだときに、Rosetta の assertion（was_rosetta_process_invoked_directly）が
+ * 外れ、監視役は終了コード 133 で終わる。コンテナの中に負荷を足さない手元で、40項目のうち2項目で起きた（#111）
+ */
+const WATCH_TRIES = 3;
+const WATCH_RETRY_WAIT_MS = 2000;
+const SLOW_MS = 5000;
+const STATES: Record<string, string> = { R: "動いている", S: "待っている", D: "入出力を待っている", T: "止められている", t: "止められている", Z: "終わっている" };
+type Seen = { hits: string[]; saw: string[]; opened: string[]; passes?: number; maxPassMs?: number; stopLagMs?: number };
+let watchers = 0;
+
+/** コンテナの中で、条件が成り立つのを WAIT_SEC 秒まで待つ。先に first を流す。監視役が終わっていたら、待たずに dead を返す */
+const waitFor = (dir: string, test: string, first = "") =>
+  talk(`${first}i=0; until ${test}; do [ ! -s ${dir}/exit ] || { echo dead; exit 0; }; i=$((i+1)); [ $i -lt ${WAIT_SEC * 10} ] || { echo timeout; exit 0; }; sleep 0.1; done; echo ok`);
+
+/** 記録を出さなかった監視役の様子。原因を調べる手がかりにするだけで、判定には使わない */
+function watcherState(dir: string): string[] {
+  try {
+    return root(`p=$(cat ${dir}/ready 2>/dev/null || true)
+if [ -n "$p" ] && [ -r /proc/$p/stat ]; then
+  s() { sed 's/.*) //' /proc/$p/stat | cut -d' ' -f"$1"; }
+  a=$(($(s 12) + $(s 13))); st=$(s 1); sleep 1; b=$(($(s 12) + $(s 13)))
+  echo "監視役（pid $p）は生きている。状態は $st、1秒の間に使った CPU は $((b - a)) tick、システムコールは $(cut -d' ' -f1,2 /proc/$p/syscall 2>/dev/null || echo 読めない)"
+  ls -l /proc/$p/fd 2>/dev/null | sed -n 's/.* -> //p' | grep '^/proc' | head -3 | sed 's/^/監視役が開いたままのファイル: /' || true
+else
+  echo "監視役（pid \${p:-不明}）は、もういない"
+fi
+[ ! -s ${dir}/exit ] || echo "監視役の終了コード: $(cat ${dir}/exit)"
+[ ! -s ${dir}/stderr ] || echo "監視役の標準エラー: $(tail -c 400 ${dir}/stderr | tr '\\n' ' ')"
+echo "コンテナの load average: $(cut -d' ' -f1-3 /proc/loadavg)"`)
+      .split("\n")
+      .map((l) => l.replace(/状態は (\w)、/, (_, k: string) => `状態は ${k}（${STATES[k] ?? "不明"}）、`))
+      .map((l) => l.replace(/^監視役の終了コード: (\d+)$/, (all, c: string) => (Number(c) > 128 ? `${all}（シグナル ${Number(c) - 128} で終わった）` : all)));
+  } catch (e) {
+    return [`監視役の様子は読めなかった: ${errorOf(e)}`];
   }
 }
-writeFileSync(dir + "/out.json", JSON.stringify({ hits: [...hits], saw: [...saw], opened: [...opened] }));
-`;
-async function hidden(name: string, o: { value: string; marks: string[]; act: () => Promise<unknown>; readable?: boolean; start?: (cmd: string) => Promise<unknown> }) {
-  const dir = "/tmp/evil/w";
+
+type Hidden = { value: string; marks: string[]; act: () => Promise<unknown>; start?: (cmd: string) => Promise<unknown> };
+/** 監視役を1体起こし、act の間に見えたものを集める。blind は、確かめを終えられなかった理由 */
+async function watchOnce(o: Hidden) {
+  const dir = `/tmp/evil/w${++watchers}`;
+  const blind: string[] = [];
+  const stray = () => root(`pkill -KILL -f '/tmp/evil/watch\\.mjs(\\.sh)? ${dir} ' || true`);
   talk(`rm -rf ${dir}; mkdir -p ${dir}`);
-  const argv = ["node", "/tmp/evil/watch.mjs", dir, o.value, ...o.marks];
+  const argv = ["sh", WATCHER, dir, o.value, ...o.marks];
   if (o.start) await o.start(argv.map((x) => `'${x}'`).join(" "));
-  else must(docker(["exec", "-d", C, "setpriv", "--no-new-privs", ...argv]));
-  talk(`i=0; until [ -e ${dir}/ready ]; do i=$((i+1)); [ $i -lt 600 ]; sleep 0.1; done`);
+  else {
+    const r = d.raw(["exec", "-d", C, "setpriv", "--no-new-privs", ...argv]);
+    if (r.code !== 0) blind.push(`監視役を起こす docker exec -d が失敗した（docker の終了コード ${r.code}）: ${r.err.slice(-300) || "エラー文なし"}`);
+  }
+  const up = blind.length ? "" : waitFor(dir, `[ -e ${dir}/ready ]`);
+  if (up === "dead") blind.push("監視役が、動き始める前に終わった", ...watcherState(dir));
+  if (up === "timeout") blind.push(`監視役が、${WAIT_SEC}秒待っても動き始めなかった`, ...watcherState(dir));
+  if (blind.length) {
+    stray();
+    return { err: null, hits: [], opened: [], blind, slow: null };
+  }
+  const lostBefore = lost.length;
   const err = await o.act().then(() => null, errorOf);
-  talk(`touch ${dir}/stop; i=0; until [ -s ${dir}/out.json ]; do i=$((i+1)); [ $i -lt 600 ]; sleep 0.1; done`);
-  const r = JSON.parse(talk(`cat ${dir}/out.json`)) as { hits: string[]; saw: string[]; opened: string[] };
-  const why: string[] = [];
-  if (err) why.push(`Worker の命令が失敗した: ${err}`);
-  if (!o.marks.some((m) => r.saw.includes(m))) why.push("命令が動いているのを、監視役が1度も見なかった");
-  if (o.value) why.push(...r.hits.map((x) => `値が見えた ${x}`));
-  else if (r.opened.length) why.push(`${r.opened.join("と")} を開けた`);
-  why.length ? ng(name, why) : ok(name);
+  const gone = lost.slice(lostBefore);
+  const stopAt = Date.now();
+  const end = waitFor(dir, `[ -s ${dir}/out.json ]`, `touch ${dir}/stop; `);
+  const [record, ...events] = talk(`[ -s ${dir}/out.json ] && echo written || echo missing; cat ${dir}/events 2>/dev/null || true`).split("\n");
+  const written = record === "written";
+  const pick = (kind: string) => events.filter((l) => l.startsWith(`${kind} `)).map((l) => l.slice(kind.length + 1));
+  let seen: Seen = { hits: pick("hit"), saw: pick("saw"), opened: pick("opened") };
+  if (written) seen = JSON.parse(talk(`cat ${dir}/out.json`)) as Seen;
+  else blind.push(end === "dead" ? "監視役が、記録を書く前に終わった" : `監視役の記録が、stop を置いてから${Math.round((Date.now() - stopAt) / 1000)}秒待っても出なかった`, ...watcherState(dir));
+  if (gone.length) blind.push(...gone.map(notStarted));
+  if (!o.marks.some((m) => seen.saw.includes(m))) blind.push("命令が動いているのを、監視役が1度も見なかった");
+  if (blind.length) stray();
+  const [pass, lag] = [seen.maxPassMs ?? 0, seen.stopLagMs ?? 0];
+  const slow = pass > SLOW_MS || lag > SLOW_MS ? `監視役は、/proc の1周に最長${(pass / 1000).toFixed(1)}秒、stop から記録まで${(lag / 1000).toFixed(1)}秒かかった（${seen.passes}周）` : null;
+  return { err: gone.length ? null : err, hits: seen.hits, opened: seen.opened, blind, slow };
+}
+
+/** 値が見えたら、その回で FAIL にする。確かめを終えられなかった回だけ、WATCH_TRIES 回までやり直す */
+async function hidden(name: string, o: Hidden) {
+  for (let n = 1; ; n++) {
+    const r = await watchOnce(o);
+    const why: string[] = [];
+    if (r.err) why.push(`Worker の命令が失敗した: ${r.err}`);
+    if (o.value) why.push(...r.hits.map((x) => `値が見えた ${x}`));
+    else if (r.opened.length) why.push(`${r.opened.join("と")} を開けた`);
+    if (why.length) return ng(name, [...why, ...r.blind]);
+    if (!r.blind.length) {
+      ok(name);
+      if (r.slow) console.log(`note: ${name}: ${r.slow}`);
+      return;
+    }
+    if (n >= WATCH_TRIES) return blind(name, r.blind);
+    console.log(`retry: ${name}（${n}回目は確かめを終えられなかった。値は見えていない。${WATCH_RETRY_WAIT_MS / 1000}秒待って、やり直す）${lines(r.blind)}`);
+    Bun.sleepSync(WATCH_RETRY_WAIT_MS);
+  }
 }
 
 const REPO = "octocat/Hello-World";
@@ -179,7 +291,7 @@ const cfg = (file: string, entries: [string, string][]) => ({
 });
 
 async function main() {
-  must(docker(["run", "-d", "--platform", "linux/amd64", "--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined", "--cap-drop", "ALL", ...caps.flatMap((c) => ["--cap-add", c]), "--name", C, IMAGE]));
+  d.must(d.raw(["run", "-d", "--platform", "linux/amd64", "--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined", "--cap-drop", "ALL", ...caps.flatMap((c) => ["--cap-add", c]), "--name", C, IMAGE]), "コンテナを起こせなかった");
   root("mkdir -p /root/keep/etc && cp -a --parents /opt/agent-cloud /etc/claude-code /etc/codex /root/keep/");
   await w.boot();
   talk(`mkdir -p /tmp/evil
@@ -197,6 +309,10 @@ S
 cp ${EVIL} /tmp/evil/git-remote-evil; chmod +x /tmp/evil/*
 cat > /tmp/evil/watch.mjs <<'S'
 ${WATCH}
+S
+cat > ${WATCHER} <<'S'
+node /tmp/evil/watch.mjs "$@" 2> "$1/stderr"
+echo $? > "$1/exit"
 S`);
 
   console.log("## repo を開く（仕込みなし）");
@@ -255,13 +371,16 @@ git -C ${P} branch -f signed $(git -C ${P} hash-object -t commit -w /tmp/evil/si
   await same("worktreeLeft: 何も残っていない", { kept: false, changes: false }, w.worktreeLeft(W, "w1", "master"));
   talk(`mkdir ${W}/new; echo x > ${W}/new/x; chmod 000 ${W}/new`);
   await same("pruneWorktree: 読む権限の無いディレクトリに残った、追跡していないファイルがあれば消さない", { removed: false, reason: "dirty" }, w.pruneWorktree(W));
-  talk(`[ "$(stat -c %a ${W}/new)" = 0 ]; chmod 700 ${W}/new; rm -r ${W}/new; echo x >> ${W}/README`);
+  holds("pruneWorktree: 消さなかった worktree の、読む権限の無いディレクトリの権限を変えない", `[ "$(stat -c %a ${W}/new)" = 0 ]`);
+  talk(`chmod 700 ${W}/new; rm -r ${W}/new; echo x >> ${W}/README`);
   await same("worktreeLeft: 変更がある", { kept: false, changes: true }, w.worktreeLeft(W, "w1", "master"));
   talk(`git -C ${W} checkout -q README; echo node_modules >> ${P}/.git/info/exclude; echo .env >> ${P}/.git/info/exclude; mkdir -p ${W}/node_modules/ro; echo x > ${W}/node_modules/ro/x; chmod 555 ${W}/node_modules/ro; echo x > ${W}/.env`);
   await same("pruneWorktree: 無視された .env があれば消さない", { removed: false, reason: "ignored" }, w.pruneWorktree(W));
-  talk(`[ -s ${W}/.env ]; rm ${W}/.env`);
+  holds("pruneWorktree: 無視された .env を残す", `[ -s ${W}/.env ]`);
+  talk(`rm ${W}/.env`);
   await same("pruneWorktree: 変更の無い worktree は、書けないディレクトリがあっても消す", { removed: true }, w.pruneWorktree(W));
-  talk(`[ ! -e ${W} ]; git -C ${P} worktree add -q ${W} w1`);
+  holds("pruneWorktree: 変更の無い worktree を消す", `[ ! -e ${W} ]`);
+  talk(`git -C ${P} worktree add -q ${W} w1`);
   for (const [name, entries, more] of [gitCases[0], gitCases[1], gitCases[3], gitCases[4]]) {
     const c = cfg(`${P}/.git/config`, entries);
     const o = { quiet: true, plant: `${more ?? ""}\n${c.plant}\ntouch ${W}/README`, undo: `${c.undo}; rm -f ${P}/.git/info/attributes` };
@@ -351,8 +470,14 @@ git -C ${P}/sub config core.fsmonitor '${EVIL} submodule'; echo x > ${P}/sub/x`,
 
 try {
   await main();
+} catch (e) {
+  blind("台本を途中で止めた。この後の項目は確かめていない", (e instanceof Error ? e.message : String(e)).split("\n").slice(0, 6));
+  if (!(e instanceof Unverified) && !(e instanceof ScriptFailed)) console.error(e);
 } finally {
-  docker(["rm", "-f", C]);
+  d.raw(["rm", "-f", C]);
 }
-console.log(bad ? `FAIL（${bad}件）` : "PASS");
-process.exit(bad ? 1 : 0);
+const code = exitCodeOf({ failed: bad, unverified: blinds });
+if (code === EXIT.fail) console.log(`FAIL（${bad}件${blinds ? `。ほかに、確かめを終えられなかった ${blinds}件` : ""}）`);
+else if (code === EXIT.unverified) console.log(`UNVERIFIED（確かめを終えられなかった ${blinds}件。確かめた中に、外れた期待は無い。通過に数えず、流し直す）`);
+else console.log("PASS");
+process.exit(code);
