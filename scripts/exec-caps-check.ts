@@ -184,7 +184,7 @@ const WAIT_SEC = 60;
 /**
  * 確かめを終えられなかった項目を流す回数。Apple silicon の手元では、x86 の監視役を動かす Rosetta が、監視役ごと落ちることがある。
  * 監視役が、終わりかけのプロセスの /proc/<pid>/cmdline を読んだときに、Rosetta の assertion（was_rosetta_process_invoked_directly）が
- * 外れ、監視役は終了コード 133 で終わる。負荷の無い手元で、40項目のうち2項目で起きた（#111）
+ * 外れ、監視役は終了コード 133 で終わる。コンテナの中に負荷を足さない手元で、40項目のうち2項目で起きた（#111）
  */
 const WATCH_TRIES = 3;
 const WATCH_RETRY_WAIT_MS = 2000;
