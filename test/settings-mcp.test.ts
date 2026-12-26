@@ -137,6 +137,7 @@ test("案の道具は、案の id と承認の画面の道を返すだけで、�
   expect(v).toMatchObject({ state: "pending", approveAt: `/action/changes/${v.id}`, changes: [{ item: "limit", key: "idleMinutes", before: 20, after: 25 }] });
   expect(v.next).toContain("Only the user can approve");
   expect([kept.list.length, kept.set]).toEqual([1, []]);
+  expect(JSON.stringify(made)).not.toContain(kept.list[0].nonce);
   const state = (await ask(SETTINGS_UNIT, "tools/call", { name: "get_change", arguments: { id: v.id } }, b)).body.result.structuredContent;
   expect(state).toMatchObject({ id: v.id, state: "pending" });
   expect([kept.list.length, kept.set]).toEqual([1, []]);

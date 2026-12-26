@@ -10,7 +10,7 @@ th { font-weight: 500; }
 td[data-after] { font-weight: 600; }
 `;
 
-export function changePage(v: ChangeView, lang: Lang): string {
+export function changePage(v: ChangeView, lang: Lang, nonce: string): string {
   const t = changeText(lang);
   const fill = (s: string, r: Row) => s.replaceAll("{server}", () => v.server ?? "").replaceAll("{tool}", () => r.key);
   const label = (r: Row) => (r.item === "limit" ? html(`lim_${r.key}` as Parameters<typeof html>[0], lang) : r.item === "model" ? html("model_input", lang) : fill(r.item === "tool" ? t.tool : t.runs, r));
@@ -28,7 +28,7 @@ ${v.error ? `<p class="error" role="alert">${esc(render(v.error, lang))}</p>` : 
 ${rows ? `<table>\n<thead><tr><th scope="col">${esc(t.item)}</th><th scope="col">${esc(t.before)}</th><th scope="col">${esc(t.after)}</th></tr></thead>\n<tbody>\n${rows}\n</tbody>\n</table>` : ""}
 ${
   v.state === "pending"
-    ? `<form method="post">\n<button class="primary" type="submit" name="decision" value="approve">${esc(t.approve)}</button>\n<button type="submit" name="decision" value="reject">${esc(t.reject)}</button>\n</form>`
+    ? `<form method="post">\n<input type="hidden" name="nonce" value="${esc(nonce)}">\n<button class="primary" type="submit" name="decision" value="approve">${esc(t.approve)}</button>\n<button type="submit" name="decision" value="reject">${esc(t.reject)}</button>\n</form>`
     : `<p><a class="button primary" href="/action">${esc(t.back)}</a></p>`
 }
 </main>

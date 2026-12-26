@@ -21,10 +21,12 @@ const ledger = node("main") as unknown as Backend & {
   listMcp(): Promise<{ calls: unknown[]; servers: { name: string; runs: boolean; tools: { name: string; allowed: boolean }[] }[] }>;
   settings(): Promise<{ values: Record<string, number>; saved: string[] }>;
   defaultModel(): Promise<string | null>;
-  settingsChange(id: string): Promise<{ state: string } | null>;
+  settingsChangeForm(id: string): Promise<{ view: { state: string }; nonce: string } | null>;
   settingsChanges(): Promise<{ id: string; kind: string }[]>;
-  decideSettingsChange(id: string, approve: boolean): Promise<{ state: string; error: unknown } | null>;
+  decideSettingsChange(id: string, approve: boolean, nonce: unknown): Promise<{ state: string; error: unknown } | "refused" | null>;
 };
+/** 承認の画面のフォームと同じく、その案の nonce を付けて決める */
+const decide = async (id: string, approve: boolean) => ledger.decideSettingsChange(id, approve, (await ledger.settingsChangeForm(id))?.nonce);
 const UNIT = `container:${SETTINGS_UNIT}`;
 const TOKEN = "upstream-" + "t".repeat(24);
 const units = () => Object.keys(stored<Record<string, unknown>>("boxes") ?? {});
@@ -169,7 +171,13 @@ test("設定の台の会話が案を作っても、設定は変わらない。�
   expect((await ledger.settingsChanges()).length).toBe(1);
   expect((await ledger.settings()).values.idleMinutes).toBe(15);
 
-  expect(await ledger.decideSettingsChange(made.id, true)).toMatchObject({ state: "applied", error: null });
+  const { nonce } = (await ledger.settingsChangeForm(made.id))!;
+  for (const sent of [undefined, "", made.id, "0".repeat(32)]) expect([sent, await ledger.decideSettingsChange(made.id, true, sent)]).toEqual([sent, "refused"]);
+  expect((await ledger.settings()).values.idleMinutes).toBe(15);
+  const seen = [made, (await ask(SETTINGS_UNIT, "get_change", { id: made.id })).text, await ledger.settingsChanges()];
+  expect(JSON.stringify(seen)).not.toContain(nonce);
+
+  expect(await decide(made.id, true)).toMatchObject({ state: "applied", error: null });
   expect(await ledger.settings()).toMatchObject({ values: { idleMinutes: 20 }, saved: ["idleMinutes"] });
   expect((await ask(SETTINGS_UNIT, "get_change", { id: made.id })).value).toMatchObject({ state: "applied" });
   expect((await ask(SETTINGS_UNIT, "get_settings")).value.limits.idleMinutes).toMatchObject({ value: 20, setOnPage: true, chatCanRaiseTo: 30 });
@@ -179,13 +187,13 @@ test("設定の台の会話が案を作っても、設定は変わらない。�
 test("やめた案と、2倍を超える案では、設定は変わらない。2倍まで上げた後に頼み直しても、その上へは上げられない", async () => {
   await opened();
   const a = (await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 80 })).value;
-  expect(await ledger.decideSettingsChange(a.id, false)).toMatchObject({ state: "rejected" });
+  expect(await decide(a.id, false)).toMatchObject({ state: "rejected" });
   expect((await ledger.settings()).values.monthlyHours).toBe(40);
 
   const high = await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 81 });
   expect(high.text).toContain("can raise monthlyHours to 80 at most");
   const b = (await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 80 })).value;
-  expect(await ledger.decideSettingsChange(b.id, true)).toMatchObject({ state: "applied" });
+  expect(await decide(b.id, true)).toMatchObject({ state: "applied" });
   expect((await ledger.settings()).values.monthlyHours).toBe(80);
   expect((await ask(SETTINGS_UNIT, "propose_limits", { monthlyHours: 160 })).text).toContain("can raise monthlyHours to 80 at most");
   expect((await ledger.settings()).values.monthlyHours).toBe(80);
@@ -197,7 +205,7 @@ test("既定のモデルと、外部の MCP の道具の許可も、案と承認
   await opened();
   const model = (await ask(SETTINGS_UNIT, "propose_default_model", { model: "claude-sonnet-5-5" })).value;
   expect(await ledger.defaultModel()).toBeNull();
-  expect(await ledger.decideSettingsChange(model.id, true)).toMatchObject({ state: "applied" });
+  expect(await decide(model.id, true)).toMatchObject({ state: "applied" });
   expect(await ledger.defaultModel()).toBe("claude-sonnet-5-5");
 
   const tools = (await ask(SETTINGS_UNIT, "propose_mcp_tools", { server: "notes", disallow: ["search"], runs: true })).value;
@@ -206,13 +214,13 @@ test("既定のモデルと、外部の MCP の道具の許可も、案と承認
     { item: "runs", key: "notes", before: false, after: true },
   ]);
   expect((await ledger.listMcp()).servers[0]).toMatchObject({ runs: false, tools: [{ name: "search", allowed: true }] });
-  expect(await ledger.decideSettingsChange(tools.id, true)).toMatchObject({ state: "applied" });
+  expect(await decide(tools.id, true)).toMatchObject({ state: "applied" });
   expect((await ledger.listMcp()).servers[0]).toMatchObject({ runs: true, tools: [{ name: "search", allowed: false }] });
 
   const stale = (await ask(SETTINGS_UNIT, "propose_mcp_tools", { server: "notes", allow: ["search"] })).value;
   await pass(1000);
   await registered();
-  expect(await ledger.decideSettingsChange(stale.id, true)).toMatchObject({ state: "failed", error: { code: "change_stale" } });
+  expect(await decide(stale.id, true)).toMatchObject({ state: "failed", error: { code: "change_stale" } });
   expect((await ledger.listMcp()).servers[0].tools[0]).toMatchObject({ name: "search", allowed: false });
 });
 

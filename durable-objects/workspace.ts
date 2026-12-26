@@ -792,17 +792,17 @@ class WorkspaceObject extends DurableObject<Env> {
     return this.desk.call(from, tool, args);
   }
   /** 画面（/action/changes/<id> と /action）だけが呼ぶ。設定を変えるのは decideSettingsChange だけで、コンテナからの口は無い */
-  async settingsChange(id: string): Promise<ChangeView | null> {
+  async settingsChangeForm(id: string): Promise<{ view: ChangeView; nonce: string } | null> {
     await this.ledgerOnly();
-    return this.changes.view(id);
+    return this.changes.form(id);
   }
   async settingsChanges(): Promise<ChangeView[]> {
     await this.ledgerOnly();
     return this.changes.pending();
   }
-  async decideSettingsChange(id: string, approve: boolean): Promise<ChangeView | null> {
+  async decideSettingsChange(id: string, approve: boolean, nonce: unknown): Promise<ChangeView | "refused" | null> {
     await this.ledgerOnly();
-    return this.changes.decide(id, approve);
+    return this.changes.decide(id, approve, nonce);
   }
   /** 画面の「設定のチャットを開く」。設定の台を起こすだけで、会話は起こさない */
   async openSettingsChat(): Promise<Result> {

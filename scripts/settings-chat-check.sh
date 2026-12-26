@@ -51,7 +51,11 @@ call() { local a="${2-}"; [ -n "$a" ] || a='{}'; jq -cn --arg n "$1" --argjson a
 value() { body "$1" | jq -c '.result.structuredContent'; }
 limit_now() { api GET settings | jq -r ".values.$1"; }
 page_of() { curl -sS -w '\nhttp=%{http_code}\n' "$URL/action/changes/$1" -H 'accept-language: en'; }
-decide() { curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -X POST "$URL/action/changes/$1" -H "origin: $URL" --data-urlencode "decision=$2"; }
+nonce_of() { page_of "$1" | grep -o 'name="nonce" value="[0-9a-f]*"' | cut -d'"' -f4; }
+decide() { # <案の id> <approve|reject> [フォームの値]。値を省くと、承認の画面から読む
+  local n="${3-$(nonce_of "$1")}"
+  curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -X POST "$URL/action/changes/$1" -H "origin: $URL" --data-urlencode "decision=$2" --data-urlencode "nonce=$n"
+}
 state_of() { value "$(rpc "$S" "$(call get_change "{\"id\":\"$1\"}")")" | jq -r .state; }
 
 echo "## 止めてから始める"
@@ -119,6 +123,11 @@ check "承認を待つ変更の一覧に出る" "$(api GET changes | jq -c '[.ch
 p="$(page_of "$id")"; echo "$p" >"$W/change-pending.txt"
 check "承認の画面は、今と後の値とフォームを出し、script を持たない" "$(grep -c 'data-state="pending"' <<<"$p") $(grep -c "<td data-before>$next</td><td data-after>$want</td>" <<<"$p") $(grep -c '<form method="post">' <<<"$p") $(grep -ci '<script' <<<"$p" || true) $(grep '^http=' <<<"$p")" "1 1 1 0 http=200"
 check "画面を開いただけでは、設定は変わらない" "$(limit_now idleMinutes) $(state_of "$id")" "$next pending"
+n1="$(nonce_of "$id")"
+seen="$(cat "$W/propose.json")$(api GET changes)$(rpc "$S" "$(call get_change "{\"id\":\"$id\"}")")"
+check "フォームには、承認の画面にしか出ない値がある。道具の答えと一覧には無い" "${#n1} $(grep -c "$n1" <<<"$seen" || true)" "32 0"
+check "id と決め方だけの POST では、承認できない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H "origin: $URL" --data-urlencode decision=approve) $(limit_now idleMinutes) $(state_of "$id")" "403 $next pending"
+check "値の違う POST でも、承認できない" "$(decide "$id" approve "$(printf '%032d' 0)" | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id")" "403 $next pending"
 check "別のサイトからの POST は断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H 'origin: https://other.example.com' --data-urlencode decision=approve)" 403
 check "Origin の無い POST も断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" --data-urlencode decision=approve)" 403
 check "決め方の無い POST は断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H "origin: $URL" --data-urlencode decision=yes)" 400
@@ -129,7 +138,9 @@ check "main の中からは、案を読めない" "$(body "$r" | jq -r --arg t "
 check "ここまで、設定は変わらず、待っている案は1件のまま" "$(limit_now idleMinutes) $(api GET changes | jq -r '.changes|length')" "$next 1"
 check "「やめる」を押すと、同じ画面へ戻る" "$(decide "$id" reject)" "303 $URL/action/changes/$id"
 check "やめた案では、設定は変わらない" "$(limit_now idleMinutes) $(state_of "$id")" "$next rejected"
-check "やめた案を後から承認しても、変わらない" "$(decide "$id" approve | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id")" "303 $next rejected"
+check "やめた案を、前に開いた画面の値で承認しても、変わらない" "$(decide "$id" approve "$n1" | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id")" "303 $next rejected"
+closed="$(page_of "$id")"
+check "やめた案の画面には、もうフォームの値が無い" "$(grep -c 'name="nonce"' <<<"$closed" || true) $(grep -c 'data-state="rejected"' <<<"$closed" || true)" "0 1"
 r="$(rpc "$S" "$(call propose_limits "{\"idleMinutes\":$want}")")"; id2="$(value "$r" | jq -r .id)"
 check "「承認して変える」を押すと、設定が変わる" "$(decide "$id2" approve | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id2")" "303 $want applied"
 p="$(page_of "$id2")"; echo "$p" >"$W/change-applied.txt"

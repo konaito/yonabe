@@ -60,7 +60,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 設定のMCPの入口は、コンテナの外向きの通信を受ける`middleware/00.egress.ts`だけにする。`routes/`に置かない。要求を出したコンテナが`settings`でなければ、`lib/settings-mcp.ts`と台帳の両方で断る
 - 設定の台には、外部のMCP、GitHubのトークンの目印、repoの環境変数、`main`の`~/.claude`の写しを渡さない。台に配るものを足すときは、`settingsPayload`と`unitRead`を直す。run、つなぎ、repoを設定の台に置かない
 - 道具は、鍵とトークンの値を返さず、受けない。値を入れるのは`/action`の欄だけにする
-- 道具は設定を変えない。変更は案（`lib/settings-change.ts`）にし、変えるのは承認の画面（`routes/action/changes/[id].ts`）のPOSTだけにする。設定のMCPに、案を決める道具を足さない。案には、モデルの書いた文を入れない
+- 道具は設定を変えない。変更は案（`lib/settings-change.ts`）にし、変えるのは承認の画面（`routes/action/changes/[id].ts`）のPOSTだけにする。設定のMCPに、案を決める道具を足さない。案には、モデルの書いた文を入れない。フォームの値（`nonce`）は、承認の画面のほかに出さない
 - 止める条件を上げる案は、設定ファイルの値の2倍まで（`raiseCaps`）にする。変えるときは`test/settings-change.test.ts`を一緒に直す。案の道具を足すときは、承認のときに検査し直すことと、鍵やトークンを引数に取らないことを確かめる
 - `lib/settings-chat.ts`、`lib/settings-mcp.ts`、`lib/settings-change.ts`、`lib/change-page.ts`、`container/project-hook.sh`の設定のチャットの文を変えたときは、`scripts/settings-chat-check.sh`を流す
 

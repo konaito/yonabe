@@ -165,6 +165,7 @@ const ERRORS = {
   ],
   change_arguments_invalid: ["The arguments are not valid for this tool. Pass only the documented fields", "この道具に渡した引数が正しくありません。決められた項目だけを渡してください"],
   change_empty: ["Nothing would change. The settings already have these values", "変わる項目がありません。設定はもうこの値です"],
+  change_form_invalid: ["Open the page of this change again and press the button there", "この変更の画面を開き直して、そこのボタンを押してください"],
   change_model_invalid: ["Choose one of the models that get_settings lists, or null for the default", "get_settings が返すモデルのどれかを選んでください。null なら最初の値に戻します"],
   change_not_found: ["There is no such settings change", "その設定の変更の案がありません"],
   change_raise_too_high: [

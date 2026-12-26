@@ -22,10 +22,17 @@ export type Change =
 /** 画面に出す1行。値は台帳が今の設定から作る */
 export type Row = { item: "limit" | "model" | "tool" | "runs"; key: string; before: string | number | boolean; after: string | number | boolean };
 export type ChangeState = "pending" | "applied" | "rejected" | "expired" | "failed";
-export type Proposal = { id: string; at: number; change: Change; state: Exclude<ChangeState, "expired">; decidedAt: number | null; rows: Row[] | null; error: Text | null };
+/**
+ * nonce は、承認の画面のフォームにだけ出す値。道具の答えにも一覧にも入れない。会話が知っている id だけでは、承認の POST を作れない。
+ * claimedAt は、当てている途中の印。当て終わるまで、同じ案への別の要求は何もしない
+ */
+export type Proposal = { id: string; nonce: string; at: number; change: Change; state: Exclude<ChangeState, "expired">; decidedAt: number | null; claimedAt: number | null; rows: Row[] | null; error: Text | null };
 export type ChangeView = { id: string; kind: Change["kind"]; server: string | null; state: ChangeState; at: number; expiresAt: number; rows: Row[]; error: Text | null; path: string };
 
 export const isChangeId = (v: unknown): v is string => typeof v === "string" && /^chg_[0-9a-f]{24}$/.test(v);
+const hex = (bytes: number) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** 当てている途中で Durable Object が入れ替わったときに、案が待ちのまま固まらないようにする */
+const CLAIM_MS = 60_000;
 export const changePath = (id: string) => `/action/changes/${id}`;
 
 export type LimitState = { values: LimitValues; file: LimitValues; overrides: Overrides };
@@ -134,7 +141,7 @@ export class Changes {
     if (!c.ok) return c;
     const list = await this.store.get();
     if (list.filter((p) => this.stateOf(p) === "pending").length >= MAX_PENDING) return no(msg("change_too_many", { max: MAX_PENDING }));
-    const p: Proposal = { id: `chg_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`, at: this.clock(), change: c.value, state: "pending", decidedAt: null, rows: null, error: null };
+    const p: Proposal = { id: `chg_${hex(12)}`, nonce: hex(16), at: this.clock(), change: c.value, state: "pending", decidedAt: null, claimedAt: null, rows: null, error: null };
     await this.store.put([p, ...list].slice(0, KEEP));
     await this.note("settings-change-proposed", { id: p.id, kind: p.change.kind });
     return { ok: true, view: await this.viewOf(p) };
@@ -145,27 +152,41 @@ export class Changes {
     return p ? this.viewOf(p) : null;
   }
 
+  /** 承認の画面だけが読む。nonce を返すのはここだけ */
+  async form(id: string): Promise<{ view: ChangeView; nonce: string } | null> {
+    const p = isChangeId(id) ? (await this.store.get()).find((x) => x.id === id) : null;
+    return p ? { view: await this.viewOf(p), nonce: p.nonce } : null;
+  }
+
   async pending(): Promise<ChangeView[]> {
     return Promise.all((await this.store.get()).filter((p) => this.stateOf(p) === "pending").map((p) => this.viewOf(p)));
   }
 
-  /** 画面のフォームだけが呼ぶ。待っている案でなければ何もしない。当てる前に、今の設定で検査し直す */
-  async decide(id: string, approve: boolean): Promise<ChangeView | null> {
+  /**
+   * 画面のフォームだけが呼ぶ。フォームの値（nonce）が合わなければ "refused" で、何も変えない。待っている案でなければ何もしない。
+   * 当てる前に、今の設定で検査し直す。当てている間に届いた別の案の決定を消さないよう、書く前に控えを読み直す
+   */
+  async decide(id: string, approve: boolean, nonce: unknown): Promise<ChangeView | "refused" | null> {
     const list = await this.store.get();
     const p = isChangeId(id) ? list.find((x) => x.id === id) : null;
     if (!p) return null;
-    if (this.stateOf(p) !== "pending") return this.viewOf(p);
-    const done = async (state: Proposal["state"], rows: Row[] | null, error: Text | null) => {
-      Object.assign(p, { state, rows, error, decidedAt: this.clock() });
-      await this.store.put(list);
-      await this.note("settings-change-decided", { id: p.id, kind: p.change.kind, state });
-      return this.viewOf(p);
-    };
+    if (typeof nonce !== "string" || nonce !== p.nonce) return "refused";
+    if (this.stateOf(p) !== "pending" || (p.claimedAt !== null && this.clock() - p.claimedAt < CLAIM_MS)) return this.viewOf(p);
+    p.claimedAt = this.clock();
+    await this.store.put(list);
     const rows = await this.rows(p.change);
-    if (!approve) return done("rejected", rows, null);
-    if (rows === null || !rows.some((r) => r.before !== r.after)) return done("failed", rows, msg("change_stale"));
+    const done = async (state: Proposal["state"], error: Text | null) => {
+      const now = await this.store.get();
+      const cur = now.find((x) => x.id === p.id) ?? p;
+      Object.assign(cur, { state, rows, error, decidedAt: this.clock(), claimedAt: null });
+      await this.store.put(now.includes(cur) ? now : [cur, ...now]);
+      await this.note("settings-change-decided", { id: p.id, kind: p.change.kind, state });
+      return this.viewOf(cur);
+    };
+    if (!approve) return done("rejected", null);
+    if (rows === null || !rows.some((r) => r.before !== r.after)) return done("failed", msg("change_stale"));
     const r = await this.apply(p.change);
-    return r.ok ? done("applied", rows, null) : done("failed", rows, r.error);
+    return r.ok ? done("applied", null) : done("failed", r.error);
   }
 
   private async apply(c: Change): Promise<{ ok: true } | { ok: false; error: Text }> {

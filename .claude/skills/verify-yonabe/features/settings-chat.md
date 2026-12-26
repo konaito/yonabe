@@ -24,7 +24,7 @@
 
   置き場には、道具の一覧（`tools.json`）、4つの道具の答え（`read-tools.txt`）、`main` から断られた応答（`refused.txt`）、案の答え（`propose*.json`）、承認の画面（`change-*.txt`）、Claude Code の記録（`claude-*.jsonl`）、偽のモデルに届いた要求（`model-*.jsonl`）が残る
 - 画面は、`#chat-section` の `data-phase`（`stopped`、`starting`、`running`）と、`#chat-open` の `disabled`、`#chat-error` で見る。押した後、URL が `/#no-project` になり、`sessionStorage` の `yonabe-env` が `GET /action/api/settings-chat` の `environment` と同じになる
-- 承認の画面は、`main[data-state]`（`pending`、`applied`、`rejected`、`expired`、`failed`）、`tr[data-key]` の `td[data-before]` と `td[data-after]`、`button[name=decision]` の `value`（`approve`、`reject`）で見る。`/action` の一覧は `#chat-changes` の `data-count` と、中の `a[data-kind]`
+- 承認の画面は、`main[data-state]`（`pending`、`applied`、`rejected`、`expired`、`failed`）、`tr[data-key]` の `td[data-before]` と `td[data-after]`、`button[name=decision]` の `value`（`approve`、`reject`）で見る。フォームには `input[name=nonce]` があり、この値の無い POST は 403 になる。curl で承認するときは、先に画面を GET して値を拾う（台本の `nonce_of`）。`/action` の一覧は `#chat-changes` の `data-count` と、中の `a[data-kind]`
 - 案を作るだけなら、設定の台のコンテナの中から curl で送れる（台本の `rpc` と `call`）。ブラウザで承認まで見るときは、案を作ってから `/action` を開く
 - hook の文だけなら、イメージだけで見られる（`scripts/project-link-check.sh` の「設定のチャットの台」）
 - 本物のモデルで見るときは、Claude の鍵を入れてから、移った先の会話に1文送る。課金される
