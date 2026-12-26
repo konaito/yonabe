@@ -1,0 +1,82 @@
+// 設定のチャット（#8、docs/11-settings-chat.md）。専用の台 settings の T3 Code の会話から、Yonabe の設定を読む。
+// 道具に答えるのは台帳で、要求を出したコンテナが settings のときだけ答える。台帳は、この台に run、つなぎ、repo を置かない
+import type { Payload, Pushed } from "./box";
+import type { EgressFrom } from "./egress";
+import { LIMIT_KEYS, type LIMIT_RANGE, type LimitValues } from "./limits";
+import type { PublicServer } from "./mcp-servers";
+import { MCP_GATEWAY_HOST } from "./mcp-servers";
+import { publicStatus, type StatusSource } from "./meta";
+import { DEFAULT_MODEL, MODEL_CHOICES } from "./runs";
+
+export const SETTINGS_UNIT = "settings";
+export const isSettingsUnit = (id: string | null | undefined): boolean => id === SETTINGS_UNIT;
+/** コンテナの id は Sandbox が登録のときに決めた props から読む。読めない要求（null）は、どの台から来たか分からないので通さない */
+export const fromSettingsUnit = (from: EgressFrom): boolean => isSettingsUnit(from.container);
+
+/** Claude Code に見える名前。道具は mcp__yonabe-settings__get_settings のようになる */
+export const SETTINGS_MCP_NAME = "yonabe-settings";
+/** 画面で登録するサーバの名前（lib/mcp-servers.ts の SERVER_NAME）に当たらない道にする */
+export const SETTINGS_MCP_PATH = "/_yonabe/settings";
+export const isSettingsMcp = (url: URL): boolean => url.hostname === MCP_GATEWAY_HOST && url.pathname === SETTINGS_MCP_PATH;
+/** 設定の台の managed settings に置く分。外部の MCP の名前は入れない */
+export const settingsManagedMcp = () => ({ managedMcpServers: { [SETTINGS_MCP_NAME]: { type: "http", url: `https://${MCP_GATEWAY_HOST}${SETTINGS_MCP_PATH}` } } });
+
+/** 設定の台に置く値。GitHub のトークンの目印、外部の MCP、repo の環境変数は渡さない */
+export const settingsPayload = (what: Pushed): Payload =>
+  what === "github" ? { what, github: { default: null, tokens: [] } } : what === "mcp" ? { what, names: [], settings: true } : { what, repos: [], clear: true, strict: false };
+
+export const READ_TOOLS = ["get_settings", "list_mcp_servers", "get_credentials", "get_status"] as const;
+export type ReadTool = (typeof READ_TOOLS)[number];
+/** 道具の結果。文はコンテナの claude が読むので英語だけ */
+export type ToolResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
+
+export const CALLS_PER_MINUTE = 60;
+const PAGE = "the Yonabe page (/yonabe)";
+export const NOT_THE_SETTINGS_CHAT = `Yonabe: these tools only answer the settings chat. Open it with "Open the settings chat" on ${PAGE}.`;
+
+export type Credentials = {
+  claude: { kind: string; savedAt: number } | null;
+  github: { owner: string | null; kind: string; savedAt: number; isDefault: boolean }[];
+};
+export type SettingsSource = {
+  limits(): Promise<{ values: LimitValues; file: LimitValues; saved: string[]; range: typeof LIMIT_RANGE; disabled: boolean }>;
+  containers: number;
+  model(): Promise<string | null>;
+  servers(): Promise<PublicServer[]>;
+  credentials(): Promise<Credentials>;
+  status(): Promise<StatusSource>;
+};
+
+export class SettingsDesk {
+  /** Durable Object が入れ替わると数え直す */
+  private minute = { at: 0, calls: 0 };
+  constructor(private readonly source: SettingsSource) {}
+
+  async call(from: EgressFrom, tool: string, _args: unknown): Promise<ToolResult> {
+    if (!fromSettingsUnit(from)) return { ok: false, error: NOT_THE_SETTINGS_CHAT };
+    const now = Date.now();
+    if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
+    if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, error: `Yonabe: too many calls to the settings tools (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
+    if (tool === "get_settings") return { ok: true, value: await this.settings() };
+    if (tool === "list_mcp_servers") return { ok: true, value: { servers: await this.source.servers(), changeOn: PAGE } };
+    if (tool === "get_credentials") return { ok: true, value: await this.credentials() };
+    if (tool === "get_status") return { ok: true, value: publicStatus(await this.source.status(), await this.source.model()) };
+    return { ok: false, error: `Yonabe: the settings tools have no tool named "${tool.slice(0, 64)}".` };
+  }
+
+  private async settings() {
+    const [l, chosen] = await Promise.all([this.source.limits(), this.source.model()]);
+    return {
+      limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, { value: l.values[k], configFile: l.file[k], setOnPage: l.saved.includes(k), min: l.range[k].min, max: l.range[k].max }])),
+      containers: { max: this.source.containers, changeIn: "yonabe.config.json (limits.containers), then deploy again" },
+      disabled: l.disabled,
+      defaultModel: { model: chosen ?? DEFAULT_MODEL, chosenOnPage: chosen !== null, choices: [...MODEL_CHOICES] },
+      changeOn: PAGE,
+    };
+  }
+
+  private async credentials() {
+    const c = await this.source.credentials();
+    return { ...c, values: "never returned", changeOn: PAGE };
+  }
+}

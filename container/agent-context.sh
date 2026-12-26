@@ -126,6 +126,12 @@ at_entrance() {
   [ "$_ac_e" != 0 ]
 }
 
+# 設定のチャットの台（docs/11）なら 0 で返る。Worker が root で置く managed settings の drop-in に、設定のチャットの MCP の名前があるかで見る。
+# この名前は画面から登録できず（lib/mcp-servers.ts の RESERVED）、ファイルは会話から書き換えられない
+at_settings() {
+  grep -q '"yonabe-settings"' /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null
+}
+
 # Claude Code 専用の道具（yonabe-env、yonabe-project）の入口で呼ぶ。Codex と Antigravity CLI のスレッドの id は、
 # コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるので断る。agent_context を呼んだ後に使う
 claude_only() {

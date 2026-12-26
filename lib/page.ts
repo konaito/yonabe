@@ -101,6 +101,13 @@ details[open] summary { margin: 0 0 16px; }
     <button id="stop" hidden>${h("stop")}</button>
   </div>
 </section>
+<section id="chat-section" data-phase="stopped">
+  <h2>${h("chat_title")}</h2>
+  <p class="sub">${h("chat_note")}</p>
+  <div class="row"><button type="button" id="chat-open">${h("chat_open")}</button></div>
+  <p class="sub" id="chat-state" role="status"></p>
+  <p class="error" id="chat-error" role="alert" hidden></p>
+</section>
 <section id="history-section" data-count="0">
   <h2>${h("history")}</h2>
   <p class="sub" id="history-note">${h("history_note")}</p>
@@ -441,6 +448,30 @@ $("repo-form").onsubmit = async (e) => {
   repoRefused = opening ? "" : $("repo-error").textContent;
   $("repo-open").disabled = false;
   refresh();
+};
+let chatTimer;
+let chatUntil = 0;
+async function watchChat() {
+  clearTimeout(chatTimer);
+  const r = await api("settings-chat", { cache: "no-store" }).catch(() => null);
+  const v = r && r.ok ? await r.json() : null;
+  if (v) $("chat-section").dataset.phase = v.phase;
+  if (v && v.phase === "running" && v.environment) { openIn(v.environment, "/#no-project"); return; }
+  const stopped = Boolean(v) && v.phase === "stopped";
+  if (stopped || Date.now() > chatUntil) {
+    $("chat-open").disabled = false;
+    $("chat-state").textContent = "";
+    fail("chat-error", stopped ? v.error || t("chat_stopped") : t("chat_slow"));
+    return;
+  }
+  chatTimer = setTimeout(watchChat, 2000);
+}
+$("chat-open").onclick = async () => {
+  $("chat-open").disabled = true;
+  if (!(await act("settings-chat", { method: "POST" }, "chat-error"))) { $("chat-open").disabled = false; return; }
+  $("chat-state").textContent = t("chat_starting");
+  chatUntil = Date.now() + 20 * 60000;
+  watchChat();
 };
 $("open").onclick = (e) => { e.preventDefault(); openT3("/#no-project"); };
 $("start").onclick = async () => { $("start").disabled = true; goWhenReady = await act("start", { method: "POST" }, "error"); $("start").disabled = false; if (goWhenReady) refresh(); };

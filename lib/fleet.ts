@@ -224,11 +224,11 @@ export class Fleet {
     return true;
   }
 
-  async push(payload: () => Promise<Payload>) {
-    const ids = Object.keys(await this.units());
-    if (!ids.length) return;
-    const p = await payload();
-    for (const id of ids) {
+  /** 置く値は台ごとに決める。null を返した台には置かない。設定の台には、外部の MCP、GitHub、repo の環境変数を配らない（docs/11） */
+  async push(payload: (id: string) => Promise<Payload | null>) {
+    for (const id of Object.keys(await this.units())) {
+      const p = await payload(id);
+      if (!p) continue;
       let r: Applied;
       try {
         r = await this.d.unit(id).unitApply(p);
