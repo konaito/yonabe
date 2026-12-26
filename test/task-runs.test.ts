@@ -1,4 +1,4 @@
-// 決まった命令の run（docs/04 の「決まった命令の run」、#92）の受け付け、.yonabe/tasks.json の検査、API で返す形、出力の伏せ方
+// 決まった命令の run（docs/04 の「決まった命令の run」、#92）の受け付け、.action/tasks.json の検査、API で返す形、出力の伏せ方
 import { expect, test } from "bun:test";
 import { codeOf, render } from "../lib/messages";
 import { parseRunRequest, parseTasksFile, publicRun, taskOutput, type Run, type TaskSpec } from "../lib/runs";
@@ -81,7 +81,7 @@ const taskRun = (p: Partial<Run> = {}): Run => ({
 });
 
 test("API が返す task の run は、取り決めの鍵だけを出す。命令の中身、トークンの id、冪等の鍵は出さない", () => {
-  const shown = publicRun(taskRun(), "https://yonabe.example.com", "ja");
+  const shown = publicRun(taskRun(), "https://action.example.com", "ja");
   expect(Object.keys(shown).sort()).toEqual(["commit", "createdAt", "endedAt", "error", "exitCode", "id", "kind", "repo", "source", "startedAt", "state", "task", "updatedAt", "waitUntil"].sort());
   expect(shown).toMatchObject({ kind: "task", task: "report", exitCode: 1, waitUntil: null, error: { kind: "exit", message: "終了コード 1 で終わりました", code: "task_exit" } });
   expect(publicRun(taskRun({ state: "done", exitCode: 0, error: undefined }), null, "en")).toMatchObject({ state: "done", exitCode: 0, error: null });

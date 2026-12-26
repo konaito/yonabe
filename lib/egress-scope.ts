@@ -51,7 +51,7 @@ function access(url: URL, method: string): Access {
 
 const lower = (s: string) => s.toLowerCase();
 const changes = (repo: string | null) =>
-  repo ? `Yonabe: this container only changes ${repo} on GitHub\n` : "Yonabe: this container has no GitHub repository to change\n";
+  repo ? `action: this container only changes ${repo} on GitHub\n` : "action: this container has no GitHub repository to change\n";
 
 /** 目印の付いた GitHub への要求を、台の範囲で決める。body は settingsChange が読んだ GraphQL の本文 */
 export async function narrow(req: Request, body: string | undefined, scope: Scope, nodeRepos: NodeRepos): Promise<Narrowed> {
@@ -248,7 +248,7 @@ const NODE_REPOS = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Repository {
 export async function githubNodeRepos(token: string, ids: string[]): Promise<(string | null)[]> {
   const res = await fetch("https://api.github.com/graphql", {
     method: "POST",
-    headers: { authorization: `bearer ${token}`, "content-type": "application/json", "user-agent": "yonabe" },
+    headers: { authorization: `bearer ${token}`, "content-type": "application/json", "user-agent": "action" },
     body: JSON.stringify({ query: NODE_REPOS, variables: { ids } }),
     redirect: "manual",
     signal: AbortSignal.timeout(10_000),

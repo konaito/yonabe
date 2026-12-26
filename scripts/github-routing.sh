@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GitHub のトークンの振り分け（container/github.mjs、git-credential-agent-cloud.sh、gh-shim.sh）を、偽のトークンで確かめる。GitHub には触らない
 set -euo pipefail
-IMAGE="${1:-yonabe:dev}"; C="ac-gh-$$"
+IMAGE="${1:-action:dev}"; C="ac-gh-$$"
 . "$(dirname "$0")/on-exit.sh"
 on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null

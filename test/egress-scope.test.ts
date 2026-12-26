@@ -75,7 +75,7 @@ test("台から、その repo の外への git の push と LFS は 403 で断�
   ] as const) {
     const r = await send(UNIT, s, url, basic(githubPlaceholder(null)), { method, body: method === "POST" ? "x" : undefined });
     expect([url, r.status, r.auth]).toEqual([url, 403, undefined]);
-    expect(r.text).toBe("Yonabe: this container only changes octo/app on GitHub\n");
+    expect(r.text).toBe("action: this container only changes octo/app on GitHub\n");
   }
   expect(fetched).not.toHaveBeenCalled();
 });
@@ -134,7 +134,7 @@ test("台では、目印がどの owner を名指ししても、その台の rep
   expect((await send(UNIT, s, "https://github.com/octo/app.git/git-receive-pack", basic(githubPlaceholder("octo-org")), { method: "POST", body: "x" })).auth).toBe(basic(GH_OCTO));
   const own = await send(UNIT, s, "https://github.com/someone/lib.git/git-receive-pack", basic("ghp_users_own_value"), { method: "POST", body: "x" });
   expect([own.status, own.auth]).toEqual([200, basic("ghp_users_own_value")]);
-  const broken = await send(UNIT, s, "https://api.github.com/repos/octo/app", "token yonabe-github-placeholder-../../etc");
+  const broken = await send(UNIT, s, "https://api.github.com/repos/octo/app", "token action-github-placeholder-../../etc");
   expect(broken.auth).toBeNull();
 });
 
@@ -213,7 +213,7 @@ test("repo の分からない台には値を付けない。読みは目印を消
   expect([q.status, q.auth]).toEqual([200, null]);
   const before = fetched.mock.calls.length;
   const push = await relay(new Request("https://github.com/octo/app.git/git-receive-pack", { method: "POST", body: "x", headers: { authorization: basic(githubPlaceholder(null)) } }), UNIT, async () => s, nodes);
-  expect([push.status, await push.text()]).toEqual([403, "Yonabe: this container has no GitHub repository to change\n"]);
+  expect([push.status, await push.text()]).toEqual([403, "action: this container has no GitHub repository to change\n"]);
   const m = await relay(new Request("https://api.github.com/graphql", { ...gql(`mutation { addComment(input: { subjectId: "PR_app", body: "x" }) { clientMutationId } }`), headers: { authorization: tokenAuth() } }), UNIT, async () => s, nodes);
   expect(m.status).toBe(403);
   expect(fetched.mock.calls.length).toBe(before);

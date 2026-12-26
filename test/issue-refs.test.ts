@@ -32,7 +32,7 @@ test("決まった形の番号を外し、残りが文として読める", () =>
 test("例の番号、試験のデータ、番号でないものは、外さず、残っていても知らせない", () => {
   for (const s of [
     "`#12`のような番号", "repo と、#12 や 12 の形", "`#12` の形の番号", "Closes #N", "Closes #123", "octo/app の #12 が見つかりません", "pull request #34 is updated",
-    "https://github.com/owner/repo/issues/12", "yonabe/issue-12-abc", "&#39;", '[ "${#1}" -le 128 ]', "color: #18181b; #71717b; #000000", `#${17} naming to docker.io/library/x`,
+    "https://github.com/owner/repo/issues/12", "action/issue-12-abc", "&#39;", '[ "${#1}" -le 128 ]', "color: #18181b; #71717b; #000000", `#${17} naming to docker.io/library/x`,
   ]) {
     expect(stripIssueRefs(s)).toBe(s);
     expect(leftIssueRefs("f", s)).toEqual([]);

@@ -96,7 +96,7 @@ startを受ける前にalarmだけが来たDurable Objectは、`main`とみな�
 
 台帳は、同時の台数と月の時間を数え、枠を取ってから台にstartを送る（`lib/fleet.ts`）。数える、決める、枠を取るは1つずつ順に行い、その間は台を呼ばない。`main`を起こすときも同じに数える。
 
-- 台数は、`main`の`session`と`boxes`の台を足す。上限は`yonabe.config.json`の`limits.containers`（varは`MAX_CONTAINERS`）で、既定も最小も2である。画面からは変えない。1を書いた設定は、理由と直し方を出して断る（`lib/settings.ts`）。varが無いか1のまま動いているWorkerは、起動を断らずに2として動く（`lib/limits.ts`の`containerLimit`）
+- 台数は、`main`の`session`と`boxes`の台を足す。上限は`action.config.json`の`limits.containers`（varは`MAX_CONTAINERS`）で、既定も最小も2である。画面からは変えない。1を書いた設定は、理由と直し方を出して断る（`lib/settings.ts`）。varが無いか1のまま動いているWorkerは、起動を断らずに2として動く（`lib/limits.ts`の`containerLimit`）
 - 月の時間は、保存した合計と、動いている全部の台の経過を足す
 
 ## runの台（#50）
@@ -185,10 +185,10 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 ### 振り分けの順
 
-1. t3の画面に足したスクリプト（`client/environment.js`）が付けた印。`/ws`はURLの`yonabe-env`、fetchとXHRはヘッダーの`x-yonabe-env`
+1. t3の画面に足したスクリプト（`client/environment.js`）が付けた印。`/ws`はURLの`action-env`、fetchとXHRはヘッダーの`x-action-env`
 2. 道の`/<environmentId>/…`と`/threads/<environmentId>/…`
 3. 同じホストのReferer
-4. Cookieの`yonabe-env`
+4. Cookieの`action-env`
 5. どれでも決まらなければ、入口（`main`）
 
 ページの読み込みだけは、RefererよりCookieを先に見る（#26）。印を道より先に見るのは、印がそのタブで開いた画面の台を指すためである。
@@ -238,7 +238,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 | `POST /api/guest/messages` | 409（`transcript_read_only`）。画面は理由を出し、書いた文を残す |
 | `/api/guest/`のほか | 404（`no_route`） |
 
-`/api/guest/*`は、動いている台のものもコンテナへ送らない。t3の共有リンク（公式の`/guest`）は、Yonabeでは使えない。
+`/api/guest/*`は、動いている台のものもコンテナへ送らない。t3の共有リンク（公式の`/guest`）は、actionでは使えない。
 
 `/api/guest/*`の答えはJSONとSSEだけで、`nosniff`とCSPの`sandbox`を付ける。HTML、script、styleとしては返さない。ほかの画面と同じく、Accessを通った要求にだけ答える。
 
@@ -268,7 +268,7 @@ t3の画面の作りに頼っているので、版を上げるときは`scripts/
 
 ### `/action`から入口を開く
 
-「リポジトリを開く」は、移る前に、控えとCookieを開いた台のenvironmentIdにする（#97）。`/action`の「起動して開く」と履歴の「開く」は、移る前に、同じタブのsessionStorageの`yonabe-env`の控えと、Cookieの`yonabe-env`を消す。`/#no-project`のように道にenvironmentIdが無い画面は、控えとCookieが前の台を指していると、その台のt3を開くためである。
+「リポジトリを開く」は、移る前に、控えとCookieを開いた台のenvironmentIdにする（#97）。`/action`の「起動して開く」と履歴の「開く」は、移る前に、同じタブのsessionStorageの`action-env`の控えと、Cookieの`action-env`を消す。`/#no-project`のように道にenvironmentIdが無い画面は、控えとCookieが前の台を指していると、その台のt3を開くためである。
 
 ### 中継と止め忘れ
 
@@ -302,7 +302,7 @@ sandboxの文書はoriginが`null`になる。その文書から`/action/api/`�
 Assetsに入れる画面と、イメージのt3のサーバは同じ版にする。
 
 - `container/t3-client.json`に、t3の版、releaseのarchiveの名前とsha256、画面の全部のファイルの名前とsha256を書く。`bun scripts/t3-client.ts update`が、`container/Dockerfile`の`T3_VERSION`のreleaseから作る
-- `vite build`と`vite`の開発サーバーの始めに、`scripts/t3-client.ts`がarchiveを落とし、sha256を照らして`public/_t3/`に広げる。archiveは`~/.cache/yonabe/t3/`に置き、次からはそれを使う。版が`T3_VERSION`と違うとき、ファイルが一覧と違うとき、1ファイルが25MiBを超えるとき、ファイルが2万個を超えるときは止まる
+- `vite build`と`vite`の開発サーバーの始めに、`scripts/t3-client.ts`がarchiveを落とし、sha256を照らして`public/_t3/`に広げる。archiveは`~/.cache/action/t3/`に置き、次からはそれを使う。版が`T3_VERSION`と違うとき、ファイルが一覧と違うとき、1ファイルが25MiBを超えるとき、ファイルが2万個を超えるときは止まる
 - `bun run build`の最後に、`bun scripts/t3-client.ts check-build`が、出力のAssetsに画面があり、Assetsより先にWorkerが動く設定（`run_worker_first`）であることを確かめる
 - イメージを組むとき、`container/t3-client-check.mjs`が、イメージの中のt3の画面のファイルを一覧と照らす。違えばイメージを組めない
 - 照らした後、同じ`RUN`の中で、イメージから`index.html`とライセンスのほかの画面のファイルを消す（[docs/09](09-codex-agy.md)の「使わないファイルを消す」）。コンテナの3780番を直に開いても、画面は動かない
@@ -313,14 +313,14 @@ t3 0.1.16の画面は1113個、156MBで、いちばん大きいファイルは23
 
 ### キャッシュを1回消す
 
-この変更より前の版では、コンテナが書き換えた`immutable`のJSが、本物と同じ名前でブラウザのキャッシュに残りうる。Workerは、t3の画面のHTMLに1回だけ`Clear-Site-Data: "cache"`を付け、送ったことをCookieの`yonabe-cache-cleared`（HttpOnly、1年）で覚える。`"storage"`と`"cookies"`は送らない。t3の画面の設定と下書き、Accessのログインを消さないためである。
+この変更より前の版では、コンテナが書き換えた`immutable`のJSが、本物と同じ名前でブラウザのキャッシュに残りうる。Workerは、t3の画面のHTMLに1回だけ`Clear-Site-Data: "cache"`を付け、送ったことをCookieの`action-cache-cleared`（HttpOnly、1年）で覚える。`"storage"`と`"cookies"`は送らない。t3の画面の設定と下書き、Accessのログインを消さないためである。
 
-1回の決め方には印のCookieを選んだ。t3の版やYonabeの版で決めると、更新のたびにキャッシュを消し、t3の大きいJSとwasmを取り直させる。毎回送ると、`immutable`が効かない。Cookieなら、ブラウザのプロファイルごとに1回になる。Cookieを消した人には、もう1回送るだけである。
+1回の決め方には印のCookieを選んだ。t3の版やactionの版で決めると、更新のたびにキャッシュを消し、t3の大きいJSとwasmを取り直させる。毎回送ると、`immutable`が効かない。Cookieなら、ブラウザのプロファイルごとに1回になる。Cookieを消した人には、もう1回送るだけである。
 
 ### 残ること
 
 - t3のAPIと`/ws`の答えは、今までどおりコンテナが決める。乗っ取られたコンテナは、Workerが返す本物の画面に、偽の会話や偽のボタンを描かせられる。t3の画面が描く中身にXSSの弱点があれば、同じoriginでscriptが動く
-- 台の印（`x-yonabe-env`と`yonabe-env`のCookie）を書き換える手口と、Service Workerを登録する手口は、同じoriginで動くscriptが前提である。この変更でその前提が無くなった。印とCookieの扱い自体は変えていない
+- 台の印（`x-action-env`と`action-env`のCookie）を書き換える手口と、Service Workerを登録する手口は、同じoriginで動くscriptが前提である。この変更でその前提が無くなった。印とCookieの扱い自体は変えていない
 - この変更より前の版に戻すと、コンテナの答えがまた同じoriginの画面として動く
 
 ## environmentId
@@ -329,7 +329,7 @@ t3 0.1.16の画面は1113個、156MBで、いちばん大きいファイルは23
 
 別の台のidで控えてある値が来たら、上書きせずに、知らせてきた台を`env-conflict`で止める。2台が同じidを名乗ると、`lib/routing.ts`が行き先を見分けられないためである。同じ台が前と違う値を知らせたら、古い対応を消す。台を止めても対応は残す。台を消す処理（コンテナと退避を消す段）で、対応も消す。
 
-`env-conflict`で止まった台は、止めるときにいつもどおり保存する。次に起こしても同じidが戻り、また止まる。Yonabeは別の台の退避を戻さないので、重なるのは、R2の中身を手で写したときか、Yonabeの不具合のときである。どちらの台が本物かをYonabeは決めないので、自動では直さない。この段には、重なりを直す手順は無い。R2の退避だけを消すと、台の`backups`に名前が残る。戻すときに全部が`backup_missing`で印が付き、その台は起動を断るようになる。直す手順は、台の退避と控えを一緒に消す段（台を消す処理）で作る。
+`env-conflict`で止まった台は、止めるときにいつもどおり保存する。次に起こしても同じidが戻り、また止まる。actionは別の台の退避を戻さないので、重なるのは、R2の中身を手で写したときか、actionの不具合のときである。どちらの台が本物かをactionは決めないので、自動では直さない。この段には、重なりを直す手順は無い。R2の退避だけを消すと、台の`backups`に名前が残る。戻すときに全部が`backup_missing`で印が付き、その台は起動を断るようになる。直す手順は、台の退避と控えを一緒に消す段（台を消す処理）で作る。
 
 `backups`の退避のうち、別の台の名前のものは、戻すのを断ったときに印が付き、次の保存で控えから外れる。R2からは消さない。持ち主の台がまだ使う退避だからである（#44）。
 
@@ -451,9 +451,9 @@ runの扱いは次のとおりである。失敗にするのは、その台で`s
 
 | 残るもの | 前の版での扱い |
 | --- | --- |
-| ブラウザのCookie `yonabe-env` | 読まない。前の版も、t3へ渡す前にCookieを落とす |
+| ブラウザのCookie `action-env` | 読まない。前の版も、t3へ渡す前にCookieを落とす |
 | タブのsessionStorageの控え | 読まない。タブを閉じれば消える |
-| 開いたままのタブのスクリプト | 読み込み直すまで印を付け続け、前の版は印を外さずにt3へ渡す。t3 v0.1.16は、`/ws`のURLの`yonabe-env`とヘッダーの`x-yonabe-env`を受けても同じに動いた（#58のコメント） |
+| 開いたままのタブのスクリプト | 読み込み直すまで印を付け続け、前の版は印を外さずにt3へ渡す。t3 v0.1.16は、`/ws`のURLの`action-env`とヘッダーの`x-action-env`を受けても同じに動いた（#58のコメント） |
 | 台の画面を開いていたタブ | `main`へつながり、t3がenvironmentIdの違うサーバーを断るので「offline」になる（#4の試作）。読み込み直すと`main`の画面になる |
 | 履歴の台の行 | また`session_other_container`で断る |
 | 人が開いた台の`session`の`apiOnly: false` | #50より後の版は読み、`limits.idleMs`で止める |
@@ -484,7 +484,7 @@ runの扱いは次のとおりである。失敗にするのは、その台で`s
 
 #97より前の版に戻すと、開いている途中の`repoJob`は、`container`を読まずに`main`でcloneし直す。先に「保存して止める」を押せば残らない。台で開いた会話は、履歴から開ける。
 
-#71より前の版に戻すと、Workerが台のt3に`YONABE_ENTRANCE=0`を渡さなくなる。台のNo projectの会話は、前と同じく頼みを受けたように返し、頼みは記録を残さずに捨てられる。前の版のイメージに新しい版のWorkerを組み合わせたときも同じである。残るものは無い。
+#71より前の版に戻すと、Workerが台のt3に`ACTION_ENTRANCE=0`を渡さなくなる。台のNo projectの会話は、前と同じく頼みを受けたように返し、頼みは記録を残さずに捨てられる。前の版のイメージに新しい版のWorkerを組み合わせたときも同じである。残るものは無い。
 
 #8より前の版に戻すときに残るものは、docs/11の「前の版に戻す」に書いた。
 

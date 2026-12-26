@@ -31,7 +31,7 @@ const UNIT = `container:${SETTINGS_UNIT}`;
 const TOKEN = "upstream-" + "t".repeat(24);
 const units = () => Object.keys(stored<Record<string, unknown>>("boxes") ?? {});
 const box = () => boxOf(SETTINGS_UNIT);
-const mcpOf = (id: string) => boxOf(id).given.get("mcp")?.YONABE_MCP;
+const mcpOf = (id: string) => boxOf(id).given.get("mcp")?.ACTION_MCP;
 const onlySettings = JSON.stringify({ managedMcpServers: { [SETTINGS_MCP_NAME]: { type: "http", url: `https://mcp-gateway.internal${SETTINGS_MCP_PATH}` } } });
 
 async function opened() {

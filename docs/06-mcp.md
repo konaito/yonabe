@@ -34,7 +34,7 @@ PR への続き（`pr`、`text`）は受けない。任意の文を full-access 
 | claude.ai、スマホ、OAuth で入る Claude Code | Access の Managed OAuth が出したトークン | Access が方針（本人のメール）と照らし、email の入った JWT を Worker に渡す。Worker は JWT の署名、発行元、aud、期限を見る |
 | ヘッダを書く Claude Code | サービストークンの2つのヘッダと `Authorization: Bearer yon_…` | Access がサービストークンを見る。Worker は JWT と API トークンの両方を見る |
 
-- OAuth の認可サーバは Cloudflare Access である。Yonabe はトークンを発行も保存もしない
+- OAuth の認可サーバは Cloudflare Access である。action はトークンを発行も保存もしない
 - 本人の email が無い JWT（サービストークン）は、API トークンが無いか、消されていれば 401 にする
 - `/api/mcp` は、このアプリの aud の JWT だけを受ける。このアプリの JWT は、ほかの道では 403 にする（`test/mcp.test.ts`）
 - 本人のブラウザの Cookie でも Access は通る。別のサイトのページが送った要求は、Origin を見て 403 にする。Origin の無い要求は、MCP のクライアントなので通す

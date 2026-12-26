@@ -143,6 +143,6 @@ test("枠が無くて会話の台を起こせないときの文は、画面に�
     expect(t).toContain(stop);
     expect(t).toContain("limits.containers");
   }
-  expect(en).not.toContain("Stop one on the Yonabe page");
-  expect(ja).not.toContain("Yonabe の画面でどれかを止める");
+  expect(en).not.toContain("Stop one on the action page");
+  expect(ja).not.toContain("action の画面でどれかを止める");
 });

@@ -22,7 +22,7 @@ async function mainUp() {
   expect((await api.start()).ok).toBe(true);
   await until("main running", () => phaseOf("main") === "running");
 }
-/** main に No project の会話を置き、Claude が yonabe-project start を流した形にする */
+/** main に No project の会話を置き、Claude が action-project start を流した形にする */
 function ask(said: { user: string; assistant: string } = { user: "ShopApp の続きをやろう", assistant: "octo/app のことだと判断しました。" }): Thread {
   const t: Thread = {
     threadId: SRC, title: "続き", branch: "", status: "completed", runCount: 1, reply: "", failure: "", sent: [], killed: 0, updatedAt: clock(), project: "scratch", worktree: SCRATCH,
@@ -228,9 +228,9 @@ test("main のコンテナが止まっているとき、main の environmentId �
   await api.stop();
   await until("all stopped", () => phaseOf("main") === "stopped" && !units().length);
   const deps = { lang: "en", ledger: node("main"), unit: (id: string) => node(`container:${id}`), sandbox: (id: string) => containerOf(id).openSandbox(), assets: { fetch: async () => new Response(null, { status: 404 }) } } as unknown as Parameters<typeof relay>[1];
-  const res = await relay(new Request(`https://yonabe.example.com${l.source.path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
+  const res = await relay(new Request(`https://action.example.com${l.source.path}`, { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
   expect(res.status).toBe(503);
   expect(await res.text()).toContain(boxOf("main").home.environment);
-  const plain = await relay(new Request("https://yonabe.example.com/", { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
+  const plain = await relay(new Request("https://action.example.com/", { headers: { accept: "text/html", "sec-fetch-dest": "document" } }), deps);
   expect(plain.status).toBe(302);
 });

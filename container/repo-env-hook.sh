@@ -4,7 +4,7 @@
 # Claude Code は CLAUDE_ENV_FILE を Bash のたびに読むので、Worker が値を書き直すと、同じセッションの次の Bash から新しい値になる（実測）。
 # 標準出力は Claude の文脈に入る。どんな失敗でもセッションを止めないよう、hook としては終了コード0で終える。
 #   repo-env-hook.sh          hook として動く
-#   repo-env-hook.sh --repo   repo（小文字の owner/repo）を出すだけ。yonabe-env が同じ決め方を使う。決まらなければ終了コード1
+#   repo-env-hook.sh --repo   repo（小文字の owner/repo）を出すだけ。action-env が同じ決め方を使う。決まらなければ終了コード1
 # パスは agent-context.sh と同じく固定にし、環境変数で差し替えさせない
 export LC_ALL=C
 DIR=/tmp/agent-cloud/env
@@ -53,9 +53,9 @@ fi
 
 names=$(grep -E "$NAME_RE" "$DIR/$repo.names" 2>/dev/null | paste -sd ' ' - | sed 's/ /, /g')
 printf '%s\n' \
-  "Yonabe repository variables for $repo: environment variables saved for this repository in the Yonabe web UI are loaded before every Bash command in this session." \
+  "action repository variables for $repo: environment variables saved for this repository in the action web UI are loaded before every Bash command in this session." \
   "Saved names: ${names:-none}" \
   "Never print, echo, log, or commit their values." \
-  "If the task needs a variable that is not saved, run \`yonabe-env need NAME...\` with the names only (never values), tell the user which names to save in Yonabe, and stop the part of the work that needs them." \
-  "Once the user saves them, they are available from the next Bash command in this same session. \`yonabe-env list\` shows the saved names."
+  "If the task needs a variable that is not saved, run \`action-env need NAME...\` with the names only (never values), tell the user which names to save in action, and stop the part of the work that needs them." \
+  "Once the user saves them, they are available from the next Bash command in this same session. \`action-env list\` shows the saved names."
 exit 0

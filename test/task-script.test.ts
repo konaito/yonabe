@@ -1,5 +1,5 @@
 // コンテナの task.mjs（repo が宣言した決まった命令を走らせる台本、#92）を、ホストの node で流す。
-// 本番と同じく、台本に渡す環境変数は PATH と YONABE_TASK と置き場の上書きだけにする（exec は HOME を継がない）
+// 本番と同じく、台本に渡す環境変数は PATH と ACTION_TASK と置き場の上書きだけにする（exec は HOME を継がない）
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "..", "container/task.mjs");
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "yonabe-task-")));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "action-task-")));
 const HOME = join(dir, "home");
 const RUN = join(dir, "run");
 const REPO = join(HOME, "work/acme/app");
@@ -30,7 +30,7 @@ const place = (run: string) => join(RUN, "tasks", run);
 
 function task(cmd: string, run: string, spec?: object | string) {
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", AGENT_CLOUD_HOME: HOME, AGENT_CLOUD_RUN: RUN };
-  if (spec !== undefined) env.YONABE_TASK = typeof spec === "string" ? spec : JSON.stringify(spec);
+  if (spec !== undefined) env.ACTION_TASK = typeof spec === "string" ? spec : JSON.stringify(spec);
   const t0 = Date.now();
   const r = spawnSync("node", [SCRIPT, cmd, run], { env, encoding: "utf8", timeout: LONG });
   return { code: r.status, out: r.stdout ?? "", err: r.stderr ?? "", ms: Date.now() - t0 };
@@ -127,7 +127,7 @@ describe("start と read", () => {
   test(
     "命令を始められない（ENOENT）ときは done、終了コード null、spawnError に理由。値は理由に入れない",
     async () => {
-      const { run, code } = start({ argv: ["no-such-command-for-yonabe"], env: { V: "value-in-spawn-error-test" } });
+      const { run, code } = start({ argv: ["no-such-command-for-action"], env: { V: "value-in-spawn-error-test" } });
       expect(code).toBe(0);
       const r = await done(run);
       expect(r).toMatchObject({ state: "done", exitCode: null, signal: null, timedOut: false });
@@ -429,7 +429,7 @@ describe("start を2回呼ぶ、断る", () => {
     });
   }
 
-  test("YONABE_TASK が JSON でなければ、入力を写さずに断る", () => {
+  test("ACTION_TASK が JSON でなければ、入力を写さずに断る", () => {
     const run = newRun();
     const r = task("start", run, '{"repo":"value-not-in-errors-2"');
     expect(r.code).not.toBe(0);

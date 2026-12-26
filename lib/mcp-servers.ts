@@ -56,7 +56,7 @@ export const presetScope = (url: string): string | null => PRESETS.find((p) => p
 
 export const SERVER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** t3 が渡す MCP、Claude Code が予約している名前（code.claude.com/docs/en/mcp）、設定のチャットの MCP（lib/settings-chat.ts の SETTINGS_MCP_NAME） */
-const RESERVED = new Set(["t3-code", "workspace", "claude-in-chrome", "computer-use", "claude-preview", "claude-browser", "yonabe-settings"]);
+const RESERVED = new Set(["t3-code", "workspace", "claude-in-chrome", "computer-use", "claude-preview", "claude-browser", "action-settings"]);
 const TOOL = /^[A-Za-z0-9_.\-/]{1,128}$/;
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 
@@ -130,7 +130,7 @@ export const runsFor = (runs: ActiveRun[], from: EgressFrom): ActiveRun[] => (fr
  * 同じコンテナの中の要求からは、スレッドと run を見分けられない。そのコンテナで run が動いている間は、run に許したサーバだけを通す
  */
 export function refuseMcp(s: McpServer, runs: ActiveRun[], tool: string | null): string | null {
-  if (runs.length && !s.runs) return `Yonabe: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the Yonabe page.`;
-  if (tool !== null && !s.tools.some((t) => t.name === tool && t.allowed)) return `Yonabe: the tool "${tool}" of the MCP server "${s.name}" is not allowed. The owner can allow it on the Yonabe page.`;
+  if (runs.length && !s.runs) return `action: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the action page.`;
+  if (tool !== null && !s.tools.some((t) => t.name === tool && t.allowed)) return `action: the tool "${tool}" of the MCP server "${s.name}" is not allowed. The owner can allow it on the action page.`;
   return null;
 }

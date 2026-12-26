@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE="${1:?イメージ}"; C="yonabe-settled-$$"; W=$(mktemp -d); MODEL_PID=
+IMAGE="${1:?イメージ}"; C="action-settled-$$"; W=$(mktemp -d); MODEL_PID=
 on_exit '[ -z "$MODEL_PID" ] || kill "$MODEL_PID" 2>/dev/null || true; docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$W"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -38,7 +38,7 @@ const post = async (body, session) => {
   const text = await r.text();
   return { session: r.headers.get("mcp-session-id"), msg: JSON.parse(text.trimStart().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:")) ?? "").slice(5)) };
 };
-const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "yonabe", version: "1" } } });
+const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "action", version: "1" } } });
 const { msg } = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: process.env.TOOL, arguments: JSON.parse(process.env.ARGS) } }, init.session ?? undefined);
 const t = msg.result?.structuredContent?.threads?.[0] ?? msg.result?.structuredContent?.thread ?? {};
 console.log(JSON.stringify({ status: t.status ?? null, settled: t.settled ?? null, settledAt: t.settledAt ?? null, updatedAt: t.updatedAt ?? null }));
@@ -51,7 +51,7 @@ start
 docker exec "$C" sh -c 'mkdir -p /home/node/work/demo && t3 project add /home/node/work/demo' >/dev/null
 echo "hello" | docker exec -i "$C" t3 thread start /home/node/work/demo - --title "settled" --provider claudeAgent --model claude-haiku-5-5 --wait --json >"$W/thread.json" || fail "ターンが終わらない: $(cat "$W/thread.json")"
 THREAD=$(tail -1 "$W/thread.json" | jq -r .threadId)
-TOKEN=$(docker exec "$C" t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 30d --label yonabe-runs --token-only | tr -d '\r\n')
+TOKEN=$(docker exec "$C" t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 30d --label action-runs --token-only | tr -d '\r\n')
 FIRST=$(listed)
 echo "始めた後: $FIRST"
 

@@ -19,4 +19,4 @@ for f in "$DIR/${owner:-_any}" "$DIR/_any"; do
     exit 0
   fi
 done
-echo "Yonabe: no GitHub token for ${name}. Add one on the Yonabe page with ${name} as the owner" >&2
+echo "action: no GitHub token for ${name}. Add one on the action page with ${name} as the owner" >&2

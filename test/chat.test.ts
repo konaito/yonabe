@@ -165,19 +165,19 @@ test("控えは入力欄に入ったのを見てから消す。控えが無い�
 });
 
 test("対象が台にあるとき、コミットしていない変更は残るものに入れず、戻すと開けなくなると出す", () => {
-  const after = { turns: 2, branch: "yonabe/x", pr: { number: 3, url: "https://github.com/octo/app/pull/3" }, changes: true };
-  expect(keptAfter(after, false)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: true, lost: false });
-  expect(keptAfter(after, true)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: false, lost: true });
-  expect(keptAfter({ ...after, changes: false }, true)).toEqual({ branch: "yonabe/x", pr: after.pr, changes: false, lost: false });
+  const after = { turns: 2, branch: "action/x", pr: { number: 3, url: "https://github.com/octo/app/pull/3" }, changes: true };
+  expect(keptAfter(after, false)).toEqual({ branch: "action/x", pr: after.pr, changes: true, lost: false });
+  expect(keptAfter(after, true)).toEqual({ branch: "action/x", pr: after.pr, changes: false, lost: true });
+  expect(keptAfter({ ...after, changes: false }, true)).toEqual({ branch: "action/x", pr: after.pr, changes: false, lost: false });
   for (const none of [null, undefined]) expect(keptAfter(none, true)).toEqual({ branch: null, pr: null, changes: false, lost: false });
 });
 
 test("会話の移動はいつもページの読み込み直しで、画面の中で移る道と、移る間に重ねる写しは無い", () => {
   const source = readFileSync(join(import.meta.dir, "../client/chat.js"), "utf8");
-  expect(source).not.toMatch(/__TSR_ROUTER__|history\.(replace|push)(State)?\(|yonabe-cover|cloneNode/);
+  expect(source).not.toMatch(/__TSR_ROUTER__|history\.(replace|push)(State)?\(|action-cover|cloneNode/);
   expect(source.match(/location\.replace\(/g)?.length).toBe(1);
   expect(source).toContain(`"${DRAFT_KEY}"`);
-  expect(DRAFT_KEY).toBe("yonabe-draft");
+  expect(DRAFT_KEY).toBe("action-draft");
 });
 
 test("前のやり取りの Markdown は、段落、見出し、箇条書き、コードを読み、HTML は文字のまま残す", () => {
@@ -209,7 +209,7 @@ test("リンクにするのは http と https だけ", () => {
   for (const bad of ["javascript:alert(1)", "data:text/html,x", "/etc/passwd", "file:///x"]) expect([bad, parseInline(`[x](${bad})`)]).toEqual([bad, [{ kind: "text", text: "x" }]]);
 });
 
-const req = (path = "/", headers: Record<string, string> = {}, method = "GET") => new Request(`https://yonabe.example.com${path}`, { method, headers });
+const req = (path = "/", headers: Record<string, string> = {}, method = "GET") => new Request(`https://action.example.com${path}`, { method, headers });
 const html = (headers: Record<string, string> = {}, body = '<!doctype html><html><head><title>T3 Code</title></head><body><div id="root"></div></body></html>') =>
   new Response(body, { headers: { "content-type": "text/html; charset=utf-8", ...headers } });
 

@@ -53,7 +53,7 @@ queued → starting → running → done / failed / cancelled
 2. run を動かすコンテナを決める。会話ごとに専用のコンテナを使う。`main` にある会話への続きだけは `main` で動かす。枠が空いていれば、202 の run の `state` は `starting` になる。空いていなければ `queued` で、空くまで待つ（[docs/10](10-containers.md) の「run の台」）。下の「コンテナ」は、その run のコンテナを指す
 3. コンテナが止まっていれば起こす。run だけが起こしたコンテナは、run が全部終わってターンも無ければ3分（画面の「コンテナの設定」で1〜60分に変えられる）で止める。人が画面で起動を押すか、履歴からその会話を開いたら、ふだんの15分に戻る。t3 の画面を開いてターンを送っただけでは3分のままである
 4. 同時に動かすのは、全部のコンテナを合わせて2件まで（`limits.parallelRuns`、1〜4。画面でも変えられる）。1台で1回の alarm に始めるのは1件で、始めたらすぐ次の alarm を予約する
-5. repo を開き、`t3 thread start` で worktree のスレッドを起こす。ブランチは `yonabe/issue-<番号>-<run の id の末尾6文字>`、元は `origin/<既定のブランチ>`。最初の依頼は issue の題、本文、新しいコメント20件を印の中に入れ、信用できない入力として扱うよう書く。本文とコメントを入れるのは、`author_association` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）が書いたものだけである。ほかの人が立てた issue は、題と書いた人だけを入れる。ほかの人のコメントは入れず、入れなかった件数を書き、gh で読みに行かないよう頼む
+5. repo を開き、`t3 thread start` で worktree のスレッドを起こす。ブランチは `action/issue-<番号>-<run の id の末尾6文字>`、元は `origin/<既定のブランチ>`。最初の依頼は issue の題、本文、新しいコメント20件を印の中に入れ、信用できない入力として扱うよう書く。本文とコメントを入れるのは、`author_association` が OWNER、MEMBER、COLLABORATOR の人（持ち主、組織のメンバー、協力者）が書いたものだけである。ほかの人が立てた issue は、題と書いた人だけを入れる。ほかの人のコメントは入れず、入れなかった件数を書き、gh で読みに行かないよう頼む
 6. 1分ごとの alarm で、t3 の MCP の `t3_thread_read` を読むだけのトークンで呼び、状態を見る
 7. ターンが終わったら、背面で動いているサブエージェントが無いことを確かめてから、GitHub でそのブランチの PR を探す。あれば done。本文に `Closes #N` が無ければ Worker が足す
 
@@ -76,13 +76,13 @@ queued → starting → running → done / failed / cancelled
 | コンテナが止まった | 動いている run を全部 failed（stopped）にし、止まった理由を書く |
 | スレッドが読めない | 読めないまま30分たてば failed（timeout） |
 
-issue の run が failed になったときは、Yonabe が issue に失敗の種類（`no-pr` など）と run の id を1回書く。理由の文（Claude の最後の返事、t3 と git の標準エラー）は issue に書かず、`GET /api/runs/:id` の `error.message` と画面の履歴で見せる。公開の repo ではコメントをだれでも読め、`lib/redact.ts` は符号化した値を伏せられないためである。書かないのは、人が t3 の画面か Yonabe の画面で止めたもの、時間の歯止めでコンテナが止まったもの、中止したもの。
+issue の run が failed になったときは、action が issue に失敗の種類（`no-pr` など）と run の id を1回書く。理由の文（Claude の最後の返事、t3 と git の標準エラー）は issue に書かず、`GET /api/runs/:id` の `error.message` と画面の履歴で見せる。公開の repo ではコメントをだれでも読め、`lib/redact.ts` は符号化した値を伏せられないためである。書かないのは、人が t3 の画面か action の画面で止めたもの、時間の歯止めでコンテナが止まったもの、中止したもの。
 
 ### 利用上限で止める長さ
 
 - リセットの時刻は `lib/runs.ts` の `resetAtOf` が読む。Claude Code の `resets Dec 23, 3am (UTC)`、`resets 3:30pm (Asia/Tokyo)` の形、ISO 8601、エポック秒、`retry-after` を読む。年の無い日付は、文のタイムゾーンで次に来る日とみなす
 - タイムゾーンが無いか読めない文、あり得ない日付と時刻、過去の時刻、8日より先の時刻は `null` にする。いちばん長い週の枠が7日なので、1日の余裕を足した
-- 新しい run を断るのは6時間までにする（`holdUntil`）。5時間の枠は最後まで待てる。週の枠は途中で戻ることがあり、コンテナの中でログインし直しても Yonabe には分からないので、数日の間は止めない。6時間が過ぎても自分からは試さない。次に頼まれた run が同じ上限に当たれば、また6時間断る
+- 新しい run を断るのは6時間までにする（`holdUntil`）。5時間の枠は最後まで待てる。週の枠は途中で戻ることがあり、コンテナの中でログインし直しても action には分からないので、数日の間は止めない。6時間が過ぎても自分からは試さない。次に頼まれた run が同じ上限に当たれば、また6時間断る
 - 画面で Claude の認証の情報を保存するか消すと、断るのをすぐにやめる。その前に始まった run の失敗が後から届いても、断り始めない
 
 ### 聞かれたこと
@@ -129,11 +129,11 @@ needs-input で終わった run の `error` には、止めたときに Claude C
 
 repo ごとの環境変数は、画面の「repo の環境変数」で保存する（docs/03 の「repo ごとの環境変数」）。run のスレッドの Claude Code も、その repo の値を Bash のたびに読む。
 
-1. 最初の依頼に、環境変数が足りなくて進めないときは `yonabe-env need NAME ...` を名前だけで呼び、PR を出さずに終えるよう書く
-2. `yonabe-env need` は名前だけをコンテナの `/tmp` に置く。Durable Object は、ターンの終わりを見たときと1分ごとの見回りで拾う。repo は Claude の申告ではなく run の記録から決め、run の `envNeeded` に名前を残す。名前の形と数は Durable Object が確かめる
+1. 最初の依頼に、環境変数が足りなくて進めないときは `action-env need NAME ...` を名前だけで呼び、PR を出さずに終えるよう書く
+2. `action-env need` は名前だけをコンテナの `/tmp` に置く。Durable Object は、ターンの終わりを見たときと1分ごとの見回りで拾う。repo は Claude の申告ではなく run の記録から決め、run の `envNeeded` に名前を残す。名前の形と数は Durable Object が確かめる
 3. ターンが終わり、PR が無ければ、催促せずに failed（needs-env）で終える。値を待つ間にコンテナを動かし続けないためである。`error.message` に名前が入る
-4. issue には、足りない名前と、画面の入れる場所（Yonabe の画面の「repo の環境変数」）だけを英語で1回書く。値と Yonabe のホスト名は書かない。公開の repo に導入先が出るためである
-5. 画面でその run の名前を全部保存すると、Yonabe が同じスレッドに続きの run（`kind` は follow-up、`parent` は元の run）を自動で並べ、元の run の `envResumed` に続きの id を入れる。持ち主の操作は保存だけになる。続きの run は、元が issue の run なら PR を確かめ、無ければ催促する。7日より前に終えた run は続けない
+4. issue には、足りない名前と、画面の入れる場所（action の画面の「repo の環境変数」）だけを英語で1回書く。値と action のホスト名は書かない。公開の repo に導入先が出るためである
+5. 画面でその run の名前を全部保存すると、action が同じスレッドに続きの run（`kind` は follow-up、`parent` は元の run）を自動で並べ、元の run の `envResumed` に続きの id を入れる。持ち主の操作は保存だけになる。続きの run は、元が issue の run なら PR を確かめ、無ければ催促する。7日より前に終えた run は続けない
 6. コンテナが止まっていれば、続きの run が起こす。並べられないとき（月の上限、Claude の利用上限、順番待ちが満杯）は続けず、記録に残す
 
 自分で止めたターン（中止、時間切れ）は claude が終了コード143で終わる。これは一時的な失敗として数えない。中止と時間切れは、t3 の状態を読む前に run を終えるためである。
@@ -155,14 +155,14 @@ alarm の途中で切れても、同じ run のスレッドを2つ作らない�
 
 ## モデル
 
-t3 はプロジェクトに既定のモデルが無いと、モデルを省いた `t3 thread start` を「Pass modelSelection: the project has no default model.」で断る。Yonabe が開いた repo のプロジェクトには既定のモデルが無いので、run のスレッドはいつも `--provider claudeAgent --model <名前>` を付けて起こす。
+t3 はプロジェクトに既定のモデルが無いと、モデルを省いた `t3 thread start` を「Pass modelSelection: the project has no default model.」で断る。action が開いた repo のプロジェクトには既定のモデルが無いので、run のスレッドはいつも `--provider claudeAgent --model <名前>` を付けて起こす。
 
 - 使うモデルは、run の `model`、`/action` の「既定のモデル」で選んだ値、`claude-opus-5-5` の順で決める。選んだ値は Durable Object に置く。変えてもコンテナは止めず、次に起こすスレッドから使う
 - run の `model` には、スレッドを起こすときに実際に使ったモデルを入れる。起こす前は省いたままの `null` である
 - 続き（`t3 thread send`）はモデルを受けず、スレッドのモデルのまま動く
 - 画面の候補は、t3 v0.1.16 の `orchestrator_capabilities` が返した claudeAgent の4つ（`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-fable-5-2`、`claude-haiku-5-5`）を `lib/runs.ts` に書いたもの。ほかの名前も手で入れられる
 - 同じ既定を、t3 のサーバーの設定（`~/.t3/userdata/settings.json`）の `defaultModelSelection` にも書く。t3 の画面で新しく始める会話と、モデルを省いた `t3 thread start` に効く。書くのは、起動のとき（退避を戻した後、t3 を起こす前）と、画面で既定を変えたとき（動いていればその場で）。t3 は動いている間もこのファイルを読み直し、書き換えても t3 のプロセスは立ち上がり直さない（t3 v0.1.16 で実際に試した。pid と起動の時刻が同じで、書き換えの間の 43 回の確認は全部 200 だった）。退避の無い最初の起動では `~/.t3/userdata` がまだ無いので、ディレクトリから作る
-- 書くのは、欄が空のときと、前に Yonabe が書いた値のままのときだけ。人が t3 の設定で選んだ値は上書きしない。書いた値は Durable Object の `t3Model` に覚える。書けなくても起動は止めず、ログに `t3-model-failed` を残す
+- 書くのは、欄が空のときと、前に action が書いた値のままのときだけ。人が t3 の設定で選んだ値は上書きしない。書いた値は Durable Object の `t3Model` に覚える。書けなくても起動は止めず、ログに `t3-model-failed` を残す
 - プロジェクトごとの既定（`t3_project_update` の `defaultModelSelection`）は書かない。外から発行できる MCP のトークンでは、`orchestration:operate` でも「full-access の client か full-access のスレッドが要る」と断られた。full-access の client を作れるのは t3 の CLI の中だけで、CLI にプロジェクトの既定を変える命令は無い。人が t3 でプロジェクトごとに選んだ値は、そのまま優先される
 - 今ある会話のモデルは変わらない
 - t3 の画面はブラウザの下書き（localStorage の `t3code:composer-drafts:v1`）にモデルを覚える。前に別のモデルで送ったブラウザでは、既定を変えた後の新しい会話にも前のモデルが出た（手元で1回見た）。初めて開いたブラウザでは、変えた後の既定が出た。下書きはブラウザの中の状態で、t3 の公式の道では直せないので、直していない
@@ -173,7 +173,7 @@ run の記録（`lib/runs.ts` の `Run`）は、`threadId`、`threadPath`（`/th
 
 ## 決まった命令の run
 
-Refs #92。repo の既定のブランチの `.yonabe/tasks.json` に書いた命令を、コンテナで1回走らせる。定期の仕事のように、PR も issue も要らない仕事に使う。t3 のスレッドを作らず、PR を探さず、issue に書かない。成否は命令の終了コードで決まる。
+Refs #92。repo の既定のブランチの `.action/tasks.json` に書いた命令を、コンテナで1回走らせる。定期の仕事のように、PR も issue も要らない仕事に使う。t3 のスレッドを作らず、PR を探さず、issue に書かない。成否は命令の終了コードで決まる。
 
 ```sh
 curl -X POST https://<host>/api/runs \
@@ -185,7 +185,7 @@ curl -X POST https://<host>/api/runs \
 
 Access の2つのヘッダは、上の「呼び方」と同じく付ける。`task` は `issue`、`url`、`pr`、`text`、`new`、`model` と一緒に使えず、`unknown_field` で断る。命令は要求の本文では受けない。
 
-### `.yonabe/tasks.json`
+### `.action/tasks.json`
 
 ```json
 {
@@ -222,17 +222,17 @@ Access の2つのヘッダは、上の「呼び方」と同じく付ける。`ta
 | `command` の引数 | 1つ4096字まで。NUL は不可 |
 | `cwd` | 512字まで |
 | `env` の名前 | 50個まで |
-| `env` に書けない名前 | repo の環境変数で断る名前（`PATH`、`HOME`、`GITHUB_TOKEN`、`GIT_*`、`GH_*`、`ANTHROPIC_*`、`CLAUDE*`、`YONABE_*` など。一覧は `lib/repo-env.ts`）。保存できない名前なので、needs-env にすると毎回同じ失敗になる。そこでファイルごと断る |
+| `env` に書けない名前 | repo の環境変数で断る名前（`PATH`、`HOME`、`GITHUB_TOKEN`、`GIT_*`、`GH_*`、`ANTHROPIC_*`、`CLAUDE*`、`ACTION_*` など。一覧は `lib/repo-env.ts`）。保存できない名前なので、needs-env にすると毎回同じ失敗になる。そこでファイルごと断る |
 
 ### 受けるときと返す値
 
-受けるとき、Worker が GitHub の API で既定のブランチの先頭の commit を読み、その commit の `.yonabe/tasks.json` を検査する。読んだ commit を run に残し、コンテナではその commit を取り出して走らせる。受けた後に既定のブランチが進んでも、走らせる命令は変わらない。API トークンの許す repo の決まりは、ほかの run と同じに当てる。
+受けるとき、Worker が GitHub の API で既定のブランチの先頭の commit を読み、その commit の `.action/tasks.json` を検査する。読んだ commit を run に残し、コンテナではその commit を取り出して走らせる。受けた後に既定のブランチが進んでも、走らせる命令は変わらない。API トークンの許す repo の決まりは、ほかの run と同じに当てる。
 
 | 返す値 | とき |
 | --- | --- |
 | 202 | 受け付けた。`Location: /api/runs/<id>` が付く |
 | 200 | 同じ Idempotency-Key の2回目 |
-| 400 `task_invalid` | `.yonabe/tasks.json` が無い、JSON でない、上の決まりに合わない。`error` に理由を1つ入れる |
+| 400 `task_invalid` | `.action/tasks.json` が無い、JSON でない、上の決まりに合わない。`error` に理由を1つ入れる |
 | 400 `task_not_found` | その名前の task が無い。名前の形が違うときも同じ |
 | 409 `run_exists` | 同じ repo（大文字と小文字を区別しない）の同じ task の run が、`queued`、`starting`、`running` のどれか。動いている run を一緒に返す |
 | 409 `repo_archived` | アーカイブされた repo |
@@ -298,17 +298,17 @@ run の形は次のとおり。命令の中身は返さない。
 - 値は run の記録に入れない。出力は、`env` で渡した repo の環境変数の値と `lib/redact.ts` の形を `[redacted]` に替えてから、run と別の鍵（`runOut:<id>`）に置く。伏せるのは、台本が書くときと Worker が読むときの2回である
 - Claude の目印、`DISABLE_TELEMETRY` などの設定、`NODE_EXTRA_CA_CERTS` の値は伏せない。目印は公開のソースにある固定の文字列である。`1` のような値まで伏せると、出力の数字が読めなくなる
 - 4文字より短い値は伏せない。複数行の値は、8文字以上の各行も伏せる。値を符号化して出した文字は伏せられない
-- 命令と渡す値は、1つの環境変数（`YONABE_TASK`）で台本に渡す。Linux は1つの環境変数を128KiB未満に限るので、合計が120KiBを超える run は走らせずに failed にする
+- 命令と渡す値は、1つの環境変数（`ACTION_TASK`）で台本に渡す。Linux は1つの環境変数を128KiB未満に限るので、合計が120KiBを超える run は走らせずに failed にする
 
 ### 上限
 
 - 月の時間と順番待ちは、ほかの run と同じである
 - Claude の利用上限で待つ間は、`claude` が `true` の task を受けず、並んでいても始めない。`claude` が `false` の task は受けて走らせる。issue の run が利用上限に当たったときも、まだ始めていない `claude` が `false` の task は残す
-- 命令の中の `claude -p` が利用上限に当たっても、Yonabe は利用上限として扱わない。命令の終了コードで終わる
+- 命令の中の `claude -p` が利用上限に当たっても、action は利用上限として扱わない。命令の終了コードで終わる
 
 ### 危険
 
-`.yonabe/tasks.json` は、repo の既定のブランチに書ける人が決める。API トークンを持つ人が走らせられるのは、既定のブランチに入った命令だけである。issue の run でも同じ repo で任意の命令を走らせられるので、範囲は広がらない見込みである。
+`.action/tasks.json` は、repo の既定のブランチに書ける人が決める。API トークンを持つ人が走らせられるのは、既定のブランチに入った命令だけである。issue の run でも同じ repo で任意の命令を走らせられるので、範囲は広がらない見込みである。
 
 ## API トークン
 
@@ -328,7 +328,7 @@ run の形は次のとおり。命令の中身は返さない。
 
 - Worker は、`/api/runs` と `/api/runs/…` だけで2つ目のアプリの AUD も受ける。2つ目のアプリの JWT は、ほかの道では 403 にする（`test/access.test.ts`）
 - 画面のアプリのサービストークン（デプロイの確認用）は `/api/runs` に通らない。`/__void/` にしか通らないためである
-- 2つ目のアプリの AUD は `yonabe.config.json` の `access.runsAud` に書く。書かなければ `/api/runs` は画面と同じくメールの人だけが通る
+- 2つ目のアプリの AUD は `action.config.json` の `access.runsAud` に書く。書かなければ `/api/runs` は画面と同じくメールの人だけが通る
 - 同じホストに2つのアプリがあれば、パスの長いほうの方針だけが効き、短いほうの方針は引き継がれない（[Application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/)、文書で読んだ）。`/api/runs/…` と `/api/runsx` がどちらに当たるかは文書に無い。Worker は、2つ目のアプリの JWT を `/api/runs` と `/api/runs/…` 以外で断るので、どちらに当たっても画面には届かない
 
 作り方は README の「Fixing an issue through the API」にある。
@@ -357,7 +357,7 @@ run の形は次のとおり。命令の中身は返さない。
 - CodexとAntigravity CLIのログインを読む操作（`~/.codex/auth.json`、`~/.t3/userdata/providers/`の下）
 - 歯止めを外す操作（`--no-verify`、`core.hooksPath` と `GIT_CONFIG_*` の書き換え、`/opt/agent-cloud` の書き換え、`CLAUDECODE` と `T3CODE_THREAD_ID` の書き換え）
 - run のスレッドだけ: 対象の repo 以外への書き込みと、許可していない t3 の MCP の道具
-- run のスレッドだけ: issue と PR にラベルを付ける操作。`gh issue` と `gh pr` の create、edit の `--label` と `--add-label`、`gh label edit --name`、`gh api` の labels、MCP の `pull_request_create` の labels と `pull_request_update` の addLabels。ラベルをきっかけに `POST /api/runs` を呼ぶサービスがあると、run が付けたラベルで次の run が始まるためである。呼ぶ側がどのラベルを使うかを Yonabe は知らないので、名前では見分けない。ラベルを外す操作と、ラベルなしの issue と PR の作成は通す。画面から始めたスレッドでは止めない
+- run のスレッドだけ: issue と PR にラベルを付ける操作。`gh issue` と `gh pr` の create、edit の `--label` と `--add-label`、`gh label edit --name`、`gh api` の labels、MCP の `pull_request_create` の labels と `pull_request_update` の addLabels。ラベルをきっかけに `POST /api/runs` を呼ぶサービスがあると、run が付けたラベルで次の run が始まるためである。呼ぶ側がどのラベルを使うかを action は知らないので、名前では見分けない。ラベルを外す操作と、ラベルなしの issue と PR の作成は通す。画面から始めたスレッドでは止めない
 
 run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英数字と ._- 以外を _ にした名前>` に置くファイル（`repo=`、`issue=`、`branch=`、`base=` の4行）で見分ける。ファイルは run が終わっても消さない。終わった後に続きを頼んでも、同じ扱いにするためである。
 
@@ -385,7 +385,7 @@ run のスレッドは、DO が `/tmp/agent-cloud/runs/<T3CODE_THREAD_ID の英�
 
 - コマンドの文字列を組み立てる操作は通る。`cd /tmp; cd agent-cloud; cat github/default` のような1行でも、hook の文字列の検査を抜ける
 - トークンと Claude の鍵の値は、コンテナに無い（docs/03 の「コンテナの外に置く」）。抜けた先で読めるのは目印だけである。ただし目印を付けて curl で GitHub の API を呼ぶと、Worker が値を付けて送るので、預けたトークンの権限で動く。Worker が断るのは repo の設定の変更（ブランチの保護、ruleset、webhook など）だけで、マージ、ref の書き換え、ほかの repo への書き込みは通る
-- ラベルを付ける操作も同じで、スクリプトの中から `/usr/bin/gh` を直に呼ぶものと curl は見えない。確実に止めるには、Yonabe に入れる GitHub のトークンのアカウントと、ラベルを付ける人のアカウントを分け、呼ぶ側でラベルを付けた人を見る
+- ラベルを付ける操作も同じで、スクリプトの中から `/usr/bin/gh` を直に呼ぶものと curl は見えない。確実に止めるには、action に入れる GitHub のトークンのアカウントと、ラベルを付ける人のアカウントを分け、呼ぶ側でラベルを付けた人を見る
 - `--no-verify` と `git -c core.hooksPath=…` は git の hook では止まらず、hook の文字列の検査だけで止めている
 - `t3` のラッパーも、本物の起動役（`/usr/local/lib/node_modules/t3/bin/t3.mjs`）や焼いた実行環境を直に呼ぶと通らない。`t3 auth session issue` はサーバーが止まっていても、ローカルの署名鍵（`~/.t3/userdata/secrets/`、`node` の持ち物）で署名する。鍵を読めば CLI を通さずにトークンを作れる。鍵の読み出しは、この版では止めていない（docs/09）
 - 祖先の claude から切り離して環境変数も消した push は、Claude Code の作業と見分けられない

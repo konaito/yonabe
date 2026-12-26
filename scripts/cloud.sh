@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Yonabe を画面から動かす台本。本番でも手元（vite）でも同じ命令で使う。
+# action を画面から動かす台本。本番でも手元（vite）でも同じ命令で使う。
 # API は、ログイン済みのブラウザ（agent-browser）の中の fetch で呼ぶ。Access の Cookie を外へ取り出さない。
 #
 #   ./scripts/cloud.sh <命令>
 #
-# 開く先は yonabe.config.json から決まる。手元（vite）を見るときだけ AC_URL で上書きする
+# 開く先は action.config.json から決まる。手元（vite）を見るときだけ AC_URL で上書きする
 #
 #   login                   Access に One-time PIN で入る。PIN は scripts/otp.sh が自分の Gmail から読む
 #   close                   ブラウザを閉じる（ログインは $AC_PROFILE に残る）
@@ -39,12 +39,12 @@
 #   shot <ファイル>         スクリーンショット
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/config.sh"
-URL="${AC_URL:-https://$YONABE_HOST}"
+URL="${AC_URL:-https://$ACTION_HOST}"
 export AC_HOST="${URL#*://}"
-SESSION="${AC_SESSION:-$YONABE_NAME-verify}"
+SESSION="${AC_SESSION:-$ACTION_NAME-verify}"
 
 # Access のログインを次回も使えるよう、専用のプロファイルに残す。Cookie が入るのでリポジトリの外に置く
-export AGENT_BROWSER_PROFILE="${AC_PROFILE:-$HOME/.agent-browser/profiles/$YONABE_NAME-verify}"
+export AGENT_BROWSER_PROFILE="${AC_PROFILE:-$HOME/.agent-browser/profiles/$ACTION_NAME-verify}"
 
 ab() { agent-browser --session "$SESSION" "$@"; }
 now() { python3 -c 'import time; print(time.time())'; }
@@ -153,7 +153,7 @@ case "$cmd" in
     ab fill '#repo' "$1" >/dev/null; ab click '#repo-open' >/dev/null
     for _ in $(seq 400); do
       # start、switch、open-session と同じく、移る途中で読めない回は、まだ移っていないと読んで待ち続ける。
-      # ブラウザが閉じていると、get url は起こし直した about:blank を読めた値として返す。Yonabe の外の URL も移ったと読まない
+      # ブラウザが閉じていると、get url は起こし直した about:blank を読めた値として返す。action の外の URL も移ったと読まない
       u=$(ab get url) || u=""
       case "$u" in "$URL"/action*) ;; "$URL"/*) jq -nc --argjson s "$(since "$T")" '{openSeconds:$s}'; exit 0 ;; esac
       e=$(ab get text '#repo-error' 2>/dev/null || true); [ -n "$e" ] && die "$e"; sleep 1
@@ -243,7 +243,7 @@ case "$cmd" in
     thread=${src##*/}
     seen=""
     for ((i = 0; i < ${2:-300} * 4; i++)); do
-      r=$(js "location.pathname!==$(jq -n --arg p "$src" '$p')&&!!document.querySelector('[data-yonabe=changed]')" 2>/dev/null | jq -r . 2>/dev/null || true)
+      r=$(js "location.pathname!==$(jq -n --arg p "$src" '$p')&&!!document.querySelector('[data-action-part=changed]')" 2>/dev/null | jq -r . 2>/dev/null || true)
       [ "$r" = true ] && { seen=$(now); break; }
       sleep 0.25
     done

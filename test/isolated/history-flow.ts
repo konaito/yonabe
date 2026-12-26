@@ -17,7 +17,7 @@ const row = (id: string) => stored(`sess:${id}`) as { gone?: boolean; container?
 test("main と台 b の見回りは、互いの行を消えた扱いにしない。履歴と MCP の一覧には両方が並ぶ（b の行を開く流れは test/isolated/route-flow.ts）", async () => {
   setSystemTime(now);
   t3.projects = [{ id: "p", repositoryIdentity: { provider: "github", owner: "octo", name: "app" } }];
-  t3.list = [{ threadId: "m1", projectId: "p", title: "入口の会話", updatedAt: at, link: "https://yonabe.example.com/env-main/m1" }];
+  t3.list = [{ threadId: "m1", projectId: "p", title: "入口の会話", updatedAt: at, link: "https://action.example.com/env-main/m1" }];
   t3.heads = { m1: { threadId: "m1", branch: "fix/main" } };
   await ledger.syncSessions();
   expect(t3.reads).toEqual(["m1"]);
@@ -25,7 +25,7 @@ test("main と台 b の見回りは、互いの行を消えた扱いにしない
   expect(row("m1")).not.toHaveProperty("container");
 
   put("boxes", { b: { session: "sb", startedAt: now, seenAt: now } });
-  const list: T3List = { threads: [{ threadId: "b1", projectId: "p", title: "repo の会話", updatedAt: at, link: "https://yonabe.example.com/env-b/b1" }], repos: { p: "octo/app" }, complete: true };
+  const list: T3List = { threads: [{ threadId: "b1", projectId: "p", title: "repo の会話", updatedAt: at, link: "https://action.example.com/env-b/b1" }], repos: { p: "octo/app" }, complete: true };
   expect(await ledger.unitSessions("b", "sb", { list })).toEqual({ read: ["b1"] });
   expect(row("b1")).toBeUndefined();
   expect(await ledger.unitSessions("b", "sb", { list, details: { b1: { threadId: "b1", branch: "fix/b" } } })).toEqual({ read: [] });

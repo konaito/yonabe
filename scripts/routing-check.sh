@@ -2,15 +2,15 @@
 # 会話ごとにコンテナを分けるための振り分け（lib/routing.ts、lib/relay.ts、client/environment.js）と、止まった台の画面（lib/unit-page.ts、client/unit.js）を、
 # 本物の t3 2台と、本物のブラウザで確かめる。t3 の版を上げるときと、上の5つを変えたときに流す。
 # 中継（scripts/routing-relay.ts）は Worker と同じ relay() を通す。台帳と止まった台は偽物で、モデルも偽の Messages API なので、鍵は要らず、課金もされない。
-#   scripts/routing-check.sh [画像と記録の置き場]             イメージ yonabe:routing をビルドしてから確かめる
+#   scripts/routing-check.sh [画像と記録の置き場]             イメージ action:routing をビルドしてから確かめる
 #   IMAGE=<イメージ> scripts/routing-check.sh [置き場]        今あるイメージで確かめる
 # Docker と agent-browser が要る。起こしたものは、終わったときに自分の分だけ消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 OUT="${1:-}"
-[ -n "${IMAGE:-}" ] || { IMAGE=yonabe:routing; docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; }
-NAME="yonabe-routing-$$"
+[ -n "${IMAGE:-}" ] || { IMAGE=action:routing; docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; }
+NAME="action-routing-$$"
 W=$(mktemp -d); LOG="$W/relay.jsonl"; RELAY=
 cleanup() {
   [ -z "$RELAY" ] || kill "$RELAY" 2>/dev/null || true
@@ -86,7 +86,7 @@ is "t3 の画面の HTML は、条件付きの GET にも 200 を返し、ETag �
 echo "== 振り分けない導入（台帳の environments に main しか無い）"
 served() { # <中継の port> の <道> の画面の status と、足したもの
   local s; s=$(curl -s -o "$W/page" -D "$W/head" -w '%{http_code}' -H 'accept: text/html' -H 'sec-fetch-dest: document' "http://127.0.0.1:$1$2")
-  echo "$s pin=$(grep -q pinEnvironment "$W/page" && echo yes || echo no) cookie=$(grep -qi '^set-cookie: *yonabe-env=' "$W/head" && echo yes || echo no) chat=$(grep -q '/action/chat.js' "$W/page" && echo yes || echo no)"
+  echo "$s pin=$(grep -q pinEnvironment "$W/page" && echo yes || echo no) cookie=$(grep -qi '^set-cookie: *action-env=' "$W/head" && echo yes || echo no) chat=$(grep -q '/action/chat.js' "$W/page" && echo yes || echo no)"
 }
 for p in / "$TA"; do
   [ "$p" = / ] && where=/ || where="A の会話"
@@ -101,12 +101,12 @@ from_here; go "$TB"; until_js "$(says b)"; until_connected
 is "B の会話へ移る" "$(pages) / $(sockets)" "b:path / b:query"; shot 2-b
 from_here; ab back >/dev/null; until_js "$(says a)"; until_connected
 is "戻ると A につながる" "$(sockets)" "a:query"
-see "戻った後の控えと Cookie は A" "[sessionStorage.getItem('yonabe-env'),document.cookie.includes('yonabe-env=$EA')].join()" "$EA,true"
+see "戻った後の控えと Cookie は A" "[sessionStorage.getItem('action-env'),document.cookie.includes('action-env=$EA')].join()" "$EA,true"
 
 echo "== 2つのタブ、つなぎ直し"
 from_here; ab tab new --label two "$O$TB" >/dev/null; until_js "$(says b)"; until_connected
-see "Cookie は後から開いた B" "document.cookie.includes('yonabe-env=$EB')"
-ab tab t1 >/dev/null; js "document.cookie='yonabe-env=$EB; Path=/; SameSite=Lax'" >/dev/null
+see "Cookie は後から開いた B" "document.cookie.includes('action-env=$EB')"
+ab tab t1 >/dev/null; js "document.cookie='action-env=$EB; Path=/; SameSite=Lax'" >/dev/null
 from_here; is "A のタブの WebSocket を切る" "$(curl -s "$O/__check/drop?to=a")" 1; until_connected; sleep 2
 is "A のタブは、Cookie が B でも A につなぎ直す" "$(sockets)" "a:query"
 write "second message"; ab press Enter >/dev/null
@@ -118,10 +118,10 @@ ab tab two >/dev/null; from_here; go "/"; until_js "location.pathname.startsWith
 is "B のタブで開いた新しい会話は B" "$(sockets)" "b:query"
 write "draft in b"
 printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d >"$W/dot.png"
-from_here; js "document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax'" >/dev/null; ab upload 'input[type=file]' "$W/dot.png" >/dev/null; sleep 3
+from_here; js "document.cookie='action-env=$EA; Path=/; SameSite=Lax'" >/dev/null; ab upload 'input[type=file]' "$W/dot.png" >/dev/null; sleep 3
 is "下書きの添付は、Cookie が A でも B へ上がる" "$(new '[.[]|select(.path|startswith("/api/attachments/upload/"))|"\(.to) \(.by) \(.status)"]|join(",")')" "b header 204"
 from_here; curl -s "$O/__check/delay?ms=2500" >/dev/null
-js "document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 7; until_connected
+js "document.cookie='action-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 7; until_connected
 curl -s "$O/__check/delay?ms=0" >/dev/null
 is "別のタブが Cookie を A に変えていても、1回の読み直しで B に戻る" "$(pages) / $(sockets)" "a:cookie b:cookie / b:query"
 is "読み直しを待つ間、前の画面の t3 は動き出さない" "$(new '. as $l|[range(length)|select($l[.].dest=="document")] as $d|[$l[$d[0]:$d[1]][]|select(.ws or (.dest=="empty" and (.path|startswith("/api/observability/")|not)))|.path]|unique|join(" ")')" ""
@@ -133,7 +133,7 @@ is "A から移った後の再読み込みは、前の Referer が残ってい�
 
 echo "== 読み込み直しが繰り返されない"
 GONE=$(bun -e 'console.log(crypto.randomUUID())')
-from_here; js "sessionStorage.setItem('yonabe-env','$GONE');document.cookie='yonabe-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 8
+from_here; js "sessionStorage.setItem('action-env','$GONE');document.cookie='action-env=$EA; Path=/; SameSite=Lax';location.reload();1" >/dev/null; sleep 8
 is "控えのコンテナがもう無いとき、読み込みは2回で止まり、入口を開く" "$(pages) / $(sockets)" "a:cookie a:entry / a:query"
 from_here; ab reload >/dev/null; sleep 4; is "その後の再読み込みは1回" "$(pages)" "a:cookie"
 from_here; ab open "$O/$GONE/t" >/dev/null; is "一覧に無い id の会話は「無い」と返る" "$(new '.[]|select(.dest=="document")|"\(.to) \(.by) \(.status)"')" "null path 404"

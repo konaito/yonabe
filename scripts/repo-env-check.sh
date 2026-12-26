@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # repo ごとの環境変数のコンテナの中の部品を、イメージを手元でビルドして確かめる。
-# 部品: repo-env.mjs（Worker が exec で呼ぶ put、clear、take）、repo-env-hook.sh（SessionStart の hook）、yonabe-env（Claude が呼ぶ）。
+# 部品: repo-env.mjs（Worker が exec で呼ぶ put、clear、take）、repo-env-hook.sh（SessionStart の hook）、action-env（Claude が呼ぶ）。
 # GitHub にも Anthropic にも出ない（--claude のときだけ Anthropic に出る）。origin は名前だけで、fetch も push もしない。
-#   scripts/repo-env-check.sh                         イメージ yonabe:repo-env をビルドしてから確かめる
+#   scripts/repo-env-check.sh                         イメージ action:repo-env をビルドしてから確かめる
 #   scripts/repo-env-check.sh --no-build              ビルドを飛ばす
 #   scripts/repo-env-check.sh --claude <env ファイル>  ANTHROPIC_API_KEY=… の1行のファイルを docker run --env-file で渡し、
 #                                                     本物の claude（Haiku）の Bash に値が届くかも見る。数セントかかる
@@ -10,8 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE=yonabe:repo-env
-C="yonabe-repo-env-$$"
+IMAGE=action:repo-env
+C="action-repo-env-$$"
 BUILD=1
 CLAUDE_ENV=""
 while [ $# -gt 0 ]; do
@@ -105,8 +105,8 @@ git init -q $E && git -C $E remote add origin git@$GHHOST:Acme/Empty.git
 cp /bin/dash /home/node/bin/claude" >/dev/null
 
 echo "## 置き場と持ち主（イメージ）"
-want "repo-env-hook.sh と yonabe-env は root の 755、repo-env.mjs は root の 644" 0 "" \
-  '[ "$(stat -c "%U %a" /opt/agent-cloud/repo-env-hook.sh /usr/local/bin/yonabe-env /opt/agent-cloud/repo-env.mjs | tr "\n" " ")" = "root 755 root 755 root 644 " ]'
+want "repo-env-hook.sh と action-env は root の 755、repo-env.mjs は root の 644" 0 "" \
+  '[ "$(stat -c "%U %a" /opt/agent-cloud/repo-env-hook.sh /usr/local/bin/action-env /opt/agent-cloud/repo-env.mjs | tr "\n" " ")" = "root 755 root 755 root 644 " ]'
 want "managed settings: SessionStart に repo-env-hook.sh（timeout 10）、PreToolUse と env はそのまま" 0 "" \
   "node -e 'const s=require(\"/etc/claude-code/managed-settings.json\");const h=(s.hooks.SessionStart||[]).flatMap(x=>x.hooks);const r=h.find(x=>x.command===\"/opt/agent-cloud/repo-env-hook.sh\");process.exit(r&&r.type===\"command\"&&r.timeout===10&&s.hooks.PreToolUse[0].hooks[0].command===\"/opt/agent-cloud/hooks/guard.sh\"&&s.env.GIT_CONFIG_VALUE_0===\"/opt/agent-cloud/hooks\"?0:1)'"
 want "state.mjs turns --env の出力に envNeed（無ければ []）" 0 "" \
@@ -133,12 +133,12 @@ want "hook を2回走らせても、env ファイルの行は1つ" 0 "" ". /home
 want "改行で終わらない env ファイルにも、別の行として足す" 0 "" \
   ". /home/node/t.sh; printf 'export PRE=1' > $EF/pre.sh && hook $A $EF/pre.sh && [ \"\$(val $EF/pre.sh PRE)\" = 1 ] && same $EF/pre.sh FOO /home/node/fx/foo"
 want "env ファイルには読む1行だけを書き、値を書かない" 0 "" "grep -q acme/app $EF/a.sh && ! grep -q SENTINEL $EF/a.sh $EF/wt.sh $EF/b.sh $EF/e.sh"
-want "hook の案内: repo と名前と yonabe-env need が出て、値は出ない" 0 "" \
-  "o=$EF/a.sh.out; grep -q acme/app \$o && grep -q FOO \$o && grep -q BAR \$o && grep -q 'yonabe-env need' \$o && ! grep -q SENTINEL \$o"
+want "hook の案内: repo と名前と action-env need が出て、値は出ない" 0 "" \
+  "o=$EF/a.sh.out; grep -q acme/app \$o && grep -q FOO \$o && grep -q BAR \$o && grep -q 'action-env need' \$o && ! grep -q SENTINEL \$o"
 want "hook: env ファイルに書けなくても終了コード0" 0 "" "cd $A && [ -x /opt/agent-cloud/repo-env-hook.sh ] && CLAUDE_ENV_FILE=/opt/agent-cloud/nope.sh /opt/agent-cloud/repo-env-hook.sh </dev/null >/dev/null 2>&1"
 
 echo "## run のスレッド（/tmp/agent-cloud/runs/mcp_run-1 の repo=Acme/App）"
-ex "mkdir -p /tmp/agent-cloud/runs && printf 'repo=Acme/App\nissue=3\nbranch=yonabe/issue-3-x\nbase=main\n' > /tmp/agent-cloud/runs/mcp_run-1 && printf 'repo=../../x\n' > /tmp/agent-cloud/runs/mcp_run-bad" >/dev/null
+ex "mkdir -p /tmp/agent-cloud/runs && printf 'repo=Acme/App\nissue=3\nbranch=action/issue-3-x\nbase=main\n' > /tmp/agent-cloud/runs/mcp_run-1 && printf 'repo=../../x\n' > /tmp/agent-cloud/runs/mcp_run-bad" >/dev/null
 want "origin が acme/other の場所でも、run の repo（acme/app）の値が入る" 0 "" \
   "cd $B && T3CODE_THREAD_ID=mcp:run-1 CLAUDE_ENV_FILE=$EF/run.sh /opt/agent-cloud/repo-env-hook.sh </dev/null >/dev/null && . /home/node/t.sh && same $EF/run.sh FOO /home/node/fx/foo && [ \"\$(val $EF/run.sh OTHER)\" = unset ]"
 want "スレッドの id が祖先の claude の environ にだけあっても、run の repo の値が入る" 0 "" \
@@ -146,27 +146,27 @@ want "スレッドの id が祖先の claude の environ にだけあっても�
 want "run のファイルの repo が壊れていれば（../../x）、何も足さない" 0 "" \
   "cd $A && [ -x /opt/agent-cloud/repo-env-hook.sh ] && T3CODE_THREAD_ID=mcp:run-bad CLAUDE_ENV_FILE=$EF/runbad.sh /opt/agent-cloud/repo-env-hook.sh </dev/null >/dev/null && [ ! -s $EF/runbad.sh ]"
 
-echo "## yonabe-env list"
-want "yonabe-env list: repo と名前が出て、値は出ない" 0 "" \
-  "cd $A && o=\$(yonabe-env list) && printf '%s' \"\$o\" | grep -q acme/app && printf '%s' \"\$o\" | grep -q FOO && printf '%s' \"\$o\" | grep -q BAR && ! printf '%s' \"\$o\" | grep -q SENTINEL"
-want "yonabe-env（引数なし）は list と同じ" 0 "" "cd $A && [ \"\$(yonabe-env)\" = \"\$(yonabe-env list)\" ] && yonabe-env | grep -q FOO"
-want "yonabe-env list: repo でない場所は終了コード1" 1 "" "cd $P && yonabe-env list"
+echo "## action-env list"
+want "action-env list: repo と名前が出て、値は出ない" 0 "" \
+  "cd $A && o=\$(action-env list) && printf '%s' \"\$o\" | grep -q acme/app && printf '%s' \"\$o\" | grep -q FOO && printf '%s' \"\$o\" | grep -q BAR && ! printf '%s' \"\$o\" | grep -q SENTINEL"
+want "action-env（引数なし）は list と同じ" 0 "" "cd $A && [ \"\$(action-env)\" = \"\$(action-env list)\" ] && action-env | grep -q FOO"
+want "action-env list: repo でない場所は終了コード1" 1 "" "cd $P && action-env list"
 
-echo "## 足りない変数（yonabe-env need と take）"
-want "yonabe-env need FOO_KEY（A の中、Claude として）は名前と repo を出す" 0 "FOO_KEY" \
-  "cd $A && T3CODE_THREAD_ID=mcp:ui-1 /home/node/bin/claude -c 'env -u T3CODE_THREAD_ID yonabe-env need FOO_KEY; r=\$?; exit \$r' | grep acme/app"
+echo "## 足りない変数（action-env need と take）"
+want "action-env need FOO_KEY（A の中、Claude として）は名前と repo を出す" 0 "FOO_KEY" \
+  "cd $A && T3CODE_THREAD_ID=mcp:ui-1 /home/node/bin/claude -c 'env -u T3CODE_THREAD_ID action-env need FOO_KEY; r=\$?; exit \$r' | grep acme/app"
 want "env-need は node の 700" 0 "node 700" 'stat -c "%U %a" /tmp/agent-cloud/env-need'
 want "take: repo、names、thread、at を返し、2回目は []" 0 "" \
   ". /home/node/t.sh; a=\$(take) && b=\$(take) && take_is \"\$a\" acme/app '[\"FOO_KEY\"]' mcp:ui-1 && [ \"\$b\" = '[]' ]"
-want "yonabe-env need bad-name は終了コード2" 2 "" "cd $A && yonabe-env need bad-name"
+want "action-env need bad-name は終了コード2" 2 "" "cd $A && action-env need bad-name"
 want "その後の take は []" 0 "" ". /home/node/t.sh; [ \"\$(take)\" = '[]' ]"
-want "yonabe-env need YONABE_X と UID（断る名前）は終了コード2で、名前を出す" 2 "YONABE_X" "cd $A && yonabe-env need OK_NAME YONABE_X UID"
+want "action-env need ACTION_X と UID（断る名前）は終了コード2で、名前を出す" 2 "ACTION_X" "cd $A && action-env need OK_NAME ACTION_X UID"
 want "その後の take は []（断る名前を含む知らせは置かない）" 0 "" ". /home/node/t.sh; [ \"\$(take)\" = '[]' ]"
-want "yonabe-env need（名前なし）は終了コード2" 2 "" "cd $A && yonabe-env need"
-want "yonabe-env need（21個）は終了コード2" 2 "" "cd $A && yonabe-env need \$(seq -f 'N%g' 21)"
-want "yonabe-env need: repo でない場所は終了コード1" 1 "" "cd $P && yonabe-env need FOO_KEY"
+want "action-env need（名前なし）は終了コード2" 2 "" "cd $A && action-env need"
+want "action-env need（21個）は終了コード2" 2 "" "cd $A && action-env need \$(seq -f 'N%g' 21)"
+want "action-env need: repo でない場所は終了コード1" 1 "" "cd $P && action-env need FOO_KEY"
 want "state.mjs turns は名前を消さず、turns --env の envNeed が need の名前を拾う（run の repo、重なった名前は1つ）" 0 "" \
-  "cd $B && T3CODE_THREAD_ID=mcp:run-1 /home/node/bin/claude -c 'env -u T3CODE_THREAD_ID yonabe-env need BAZ QUX BAZ; r=\$?; exit \$r' >/dev/null && [ -z \"\$(node /opt/agent-cloud/state.mjs turns | grep envNeed)\" ] && t=\$(node /opt/agent-cloud/state.mjs turns --env) && node -e 'const v=JSON.parse(process.argv[1]); process.exit(JSON.stringify(v.envNeed.map(x=>[x.repo,x.names,x.thread]))===JSON.stringify([[\"acme/app\",[\"BAZ\",\"QUX\"],\"mcp:run-1\"]])?0:1)' \"\$t\""
+  "cd $B && T3CODE_THREAD_ID=mcp:run-1 /home/node/bin/claude -c 'env -u T3CODE_THREAD_ID action-env need BAZ QUX BAZ; r=\$?; exit \$r' >/dev/null && [ -z \"\$(node /opt/agent-cloud/state.mjs turns | grep envNeed)\" ] && t=\$(node /opt/agent-cloud/state.mjs turns --env) && node -e 'const v=JSON.parse(process.argv[1]); process.exit(JSON.stringify(v.envNeed.map(x=>[x.repo,x.names,x.thread]))===JSON.stringify([[\"acme/app\",[\"BAZ\",\"QUX\"],\"mcp:run-1\"]])?0:1)' \"\$t\""
 want "take: 形の合わないファイルは捨て、合うものだけを返す。読んだファイルは残さない" 0 "" \
   ". /home/node/t.sh; d=/tmp/agent-cloud/env-need; mkdir -p \$d &&
    printf 'not json' > \$d/1-a.json &&

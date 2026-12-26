@@ -12,7 +12,7 @@ import { connectFailedPage } from "../lib/link-page";
 import { render } from "../lib/messages";
 
 const SECRET = btoa("k".repeat(32));
-const CALLBACK = "https://yonabe.example.com/action/oauth/callback";
+const CALLBACK = "https://action.example.com/action/oauth/callback";
 
 // Durable Object は、保存先を読んでいる間、ほかの要求を届けない（入力ゲート）。読んですぐ書く間に割り込まれない所を合わせる。
 // https://developers.cloudflare.com/durable-objects/reference/glossary/ の Input gate
@@ -114,7 +114,7 @@ test("同意の URL に、PKCE、resource、state と、サーバが求めた sc
   expect(q.get("state")!.length).toBeGreaterThanOrEqual(43);
   expect(q.get("code_challenge")!.length).toBe(43);
   const [client] = [...fake.clients.values()];
-  expect(client).toMatchObject({ client_name: "Yonabe", redirect_uris: [CALLBACK], application_type: "web", grant_types: ["authorization_code", "refresh_token"], token_endpoint_auth_method: "none" });
+  expect(client).toMatchObject({ client_name: "action", redirect_uris: [CALLBACK], application_type: "web", grant_types: ["authorization_code", "refresh_token"], token_endpoint_auth_method: "none" });
 });
 
 test("トークン、client secret、verifier は、保存先にも、画面に返す値にも、コンテナの設定にも出ない", async () => {
@@ -364,7 +364,7 @@ test("トークンなしでも道具の一覧を返すサーバでも、文書�
   expect(codeOf(await signIn())).toBe("ok");
 });
 
-test("消すと、サービスの側のログインも取り消す。取り消せなくても、Yonabe からは消える", async () => {
+test("消すと、サービスの側のログインも取り消す。取り消せなくても、action からは消える", async () => {
   await signIn();
   const { refresh } = fake.grants[0];
   expect(await reg.disconnect("notes")).toEqual({ removed: true, revoked: true });
@@ -455,13 +455,13 @@ test("固定のトークンのサーバが 401 を返しても、更新も送り
 });
 
 test("戻り先は要求を受けたホストで決まり、Cookie は /action の外と script に渡さない", () => {
-  expect(callbackUrl("https://yonabe.example.com/action/api/mcp/connect?x=1")).toBe(CALLBACK);
-  const c = browserCookie("https://yonabe.example.com/action/api/mcp/connect", "a=b");
-  expect(c.header).toBe(`yonabe-connect=${c.id}; Path=/action; HttpOnly; SameSite=Lax; Max-Age=600; Secure`);
-  expect(browserOf(`x=1; yonabe-connect=${c.id}`)).toBe(c.id);
-  expect(browserCookie("https://yonabe.example.com/", `yonabe-connect=${c.id}`).id).toBe(c.id);
-  expect(browserOf("not-yonabe-connect=abc")).toBeNull();
-  expect(browserOf(`yonabe-connect=${"a".repeat(42)}<`)).toBeNull();
+  expect(callbackUrl("https://action.example.com/action/api/mcp/connect?x=1")).toBe(CALLBACK);
+  const c = browserCookie("https://action.example.com/action/api/mcp/connect", "a=b");
+  expect(c.header).toBe(`action-connect=${c.id}; Path=/action; HttpOnly; SameSite=Lax; Max-Age=600; Secure`);
+  expect(browserOf(`x=1; action-connect=${c.id}`)).toBe(c.id);
+  expect(browserCookie("https://action.example.com/", `action-connect=${c.id}`).id).toBe(c.id);
+  expect(browserOf("not-action-connect=abc")).toBeNull();
+  expect(browserOf(`action-connect=${"a".repeat(42)}<`)).toBeNull();
 });
 
 test("つなげなかったときの画面は、理由を両方の言語で出し、HTML として読ませない", () => {

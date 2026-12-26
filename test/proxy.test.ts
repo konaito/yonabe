@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { crossOrigin, downstreamResponse, DROPPED_FROM_CONTAINER, relayable, upstreamRequest } from "../lib/proxy";
 
-const url = "https://yonabe.example.com/api/x?q=1";
+const url = "https://action.example.com/api/x?q=1";
 test("Access の資格情報と Cookie をコンテナへ渡さず、bearer を付け替える", () => {
   const up = upstreamRequest(
     new Request(url, { headers: { "cf-access-jwt-assertion": "j", "cf-connecting-ip": "1.1.1.1", cookie: "CF_Authorization=j", authorization: "Bearer mine", "x-void-sandbox-port": "22", "if-none-match": "e" } }),
@@ -15,7 +15,7 @@ test("別のオリジンと、Origin の無い書き込み・WebSocket を断る
   expect(r()).toBe(false);
   expect(r({ method: "POST" })).toBe(true);
   expect(r({ method: "POST", headers: { origin: "https://evil.example" } })).toBe(true);
-  expect(r({ method: "POST", headers: { origin: "https://yonabe.example.com" } })).toBe(false);
+  expect(r({ method: "POST", headers: { origin: "https://action.example.com" } })).toBe(false);
   expect(r({ headers: { upgrade: "websocket" } })).toBe(true);
   expect(r({ headers: { upgrade: "websocket", origin: "https://evil.example" } })).toBe(true);
 });

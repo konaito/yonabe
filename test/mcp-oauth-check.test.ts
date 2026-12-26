@@ -8,10 +8,10 @@ import { functionSource } from "./shell";
 const SCRIPT = readFileSync(join(root, "scripts/mcp-oauth-check.sh"), "utf8");
 
 function notShown(mode: string) {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-mcp-oauth-check-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-mcp-oauth-check-"));
   copyFileSync(join(root, "test/fixtures/fake-curl.sh"), join(dir, "curl"));
   const defs = ["api", "check", "not_shown"].map((n) => functionSource(SCRIPT, n)).join("\n");
-  writeFileSync(join(dir, "t.sh"), `set -euo pipefail\nURL=http://yonabe.invalid\nbad=0\n${defs}\nnot_shown "値が出ない" "$(printf '%s\\n' access-tok refresh-tok)"\necho "bad=$bad"\n`);
+  writeFileSync(join(dir, "t.sh"), `set -euo pipefail\nURL=http://action.invalid\nbad=0\n${defs}\nnot_shown "値が出ない" "$(printf '%s\\n' access-tok refresh-tok)"\necho "bad=$bad"\n`);
   const env = { PATH: `${dir}:${process.env.PATH}`, FAKE_CURL: mode };
   const found = Bun.spawnSync(["/bin/bash", "-c", "command -v curl"], { cwd: dir, env }).stdout.toString().trim();
   if (found !== join(dir, "curl")) throw new Error(`偽の curl が先頭に無い: ${found}`);

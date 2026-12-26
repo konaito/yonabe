@@ -11,7 +11,7 @@ const CLEANED = "echo CLEANED >&2";
 const isBash3 = Bun.spawnSync([BASH, "-c", "echo ${BASH_VERSINFO[0]}"]).stdout.toString().trim() === "3";
 
 function run(body: string, { cleanup = CLEANED, raw = false, env = {} }: { cleanup?: string; raw?: boolean; env?: Record<string, string> } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-on-exit-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-on-exit-"));
   const file = join(dir, "t.sh");
   const register = raw ? `trap "$T_CLEANUP" EXIT` : `. "$T_HELPER"\non_exit "$T_CLEANUP"`;
   writeFileSync(file, `set -euo pipefail\n${register}\n${body}\n`);

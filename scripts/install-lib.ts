@@ -1,5 +1,5 @@
 // setup、teardown、check-access が使う共通の部品。Cloudflare の操作は cf（Cloudflare 公式の CLI）に任せる。
-// 何を作ったかは ~/.config/yonabe/<名前>/state.json に ID で残す。消すのは、そこに載っているものだけ
+// 何を作ったかは ~/.config/action/<名前>/state.json に ID で残す。消すのは、そこに載っているものだけ
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lookup, Resolver } from "node:dns/promises";
 import { request } from "node:https";
@@ -211,7 +211,7 @@ export async function probe(url: string, o: { method?: string; headers?: Record<
   const ip = (await dns.resolve4(u.hostname).catch(() => []))[0];
   if (!ip) return { status: 0, location: "" };
   return new Promise((done) => {
-    const r = request({ host: ip, servername: u.hostname, path: u.pathname + u.search, method: o.method ?? "GET", headers: { host: u.hostname, "user-agent": "yonabe-check", ...o.headers }, timeout: 15_000 }, (res) => {
+    const r = request({ host: ip, servername: u.hostname, path: u.pathname + u.search, method: o.method ?? "GET", headers: { host: u.hostname, "user-agent": "action-check", ...o.headers }, timeout: 15_000 }, (res) => {
       res.resume();
       done({ status: res.statusCode ?? 0, location: res.headers.location ?? "" });
     });
@@ -225,7 +225,7 @@ export async function probe(url: string, o: { method?: string; headers?: Record<
 /** 未ログインの要求が中身に届かないことと、使わない入口が閉じていることを見る */
 export async function checkAccess(s: Settings, o: { version?: string } = {}): Promise<boolean> {
   const host = hostOf(s);
-  if (!host) throw new Stop("No address in yonabe.config.json yet. Run `bun run setup` first.");
+  if (!host) throw new Stop("No address in action.config.json yet. Run `bun run setup` first.");
   const origin = `https://${host}`;
   let good = true;
   const row = (name: string, ok: boolean, got: string) => {

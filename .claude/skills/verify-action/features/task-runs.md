@@ -3,7 +3,7 @@
 台本は `scripts/task-run-local.sh`（手元の通し）と `scripts/task-run-check.sh`（コンテナの台本だけ）。ブラウザは使わない。仕組みは `docs/04-runs-api.md` の「決まった命令の run」にある。
 
 ## Sub-features
-- `POST /api/runs` に `{repo, task}` を送ると、repo の既定のブランチの先頭の commit の `.yonabe/tasks.json` を読み、その task の命令をコンテナで1回走らせる。202 の run は `kind` が `task` で、`commit` に読んだ commit が入る
+- `POST /api/runs` に `{repo, task}` を送ると、repo の既定のブランチの先頭の commit の `.action/tasks.json` を読み、その task の命令をコンテナで1回走らせる。202 の run は `kind` が `task` で、`commit` に読んだ commit が入る
 - 終了コード0で `done`、0以外で `failed`（`error.kind` が `exit`、`exitCode` に値）。t3 のスレッドを作らず、PR を探さず、issue に書かない
 - `GET /api/runs/:id` だけが `output`（出力の末尾16KiB）を返す。`env` で渡した repo の環境変数の値は `[redacted]` に替わる
 - `timeoutMinutes` を過ぎると、命令の組を止めて `failed`（`timeout`）にする
@@ -15,7 +15,7 @@
 画面は無い。API だけで使う。repo の環境変数は `/action` の「repo の環境変数」（`#env-section`）で保存する。
 
 ## Driving it
-試験用の private repo の既定のブランチに、次の `.yonabe/tasks.json` を置く（PR を出してマージする）。どれも repo を変えない。外へ出るのは、deps が PyPI から依存を取る分と、claude が Anthropic に送る分だけである。
+試験用の private repo の既定のブランチに、次の `.action/tasks.json` を置く（PR を出してマージする）。どれも repo を変えない。外へ出るのは、deps が PyPI から依存を取る分と、claude が Anthropic に送る分だけである。
 
 ```json
 {
@@ -78,7 +78,7 @@ AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task
 - 読むのは受けたときの既定のブランチの先頭である。tasks.json を直した PR をマージする前に送ると、前の版の命令が走る
 - `timeoutMinutes` は1件の上限（既定30分、`limits.runMs`）以下でないと、ファイルの全部の task が 400 `task_invalid` になる
 - 4文字より短い値は伏せない。値を符号化して出した文字（base64 など）も伏せられない
-- 命令の中の `claude -p` が利用上限に当たっても、Yonabe の利用上限の待ちにはならない。命令の終了コードで終わる
+- 命令の中の `claude -p` が利用上限に当たっても、action の利用上限の待ちにはならない。命令の終了コードで終わる
 - `~/.cache/uv` は退避に入らない（`container/state.mjs` の `PATHS`）。止めて起こすと、PyPI から取り直す。runs の台を2台以上にした導入では、run ごとに新しいコンテナで動く
 - 中継が受けるのは GitHub と Anthropic と MCP の口のホストだけで、PyPI には直接出る。手元の Docker で出られることは見たが、本番の出口では確かめていない
-- 台本は、手元の Yonabe に GitHub のトークンか Claude の鍵が入っていると、上書きせずに止まる。消してから流す
+- 台本は、手元の action に GitHub のトークンか Claude の鍵が入っていると、上書きせずに止まる。消してから流す
