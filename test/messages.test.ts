@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseSync } from "vite";
 import { GitHubError } from "../lib/github";
 import { STATES } from "../lib/history";
 import type { StopReason } from "../lib/limits";
@@ -163,20 +164,38 @@ function nameAlone(line: string): string[] {
   }
   return found;
 }
+/** TypeScript と JavaScript は文字列の中だけ。変数の名前の action は文ではない。シェルと Dockerfile は、コメントを落とした行 */
+function sentences(file: string, src: string): string[] {
+  if (!/\.(ts|mjs|js)$/.test(file)) return src.replace(/(^|\s)#.*$/gm, "$1").split("\n");
+  const parsed = parseSync(file, src);
+  expect([file, parsed.errors]).toEqual([file, []]);
+  const found: string[] = [];
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!n || typeof n !== "object") return;
+    const node = n as { type?: string; value?: unknown; quasis?: { value: { cooked: string | null } }[]; expressions?: unknown };
+    if (node.type === "Literal" && typeof node.value === "string") found.push(node.value);
+    if (node.type === "TemplateLiteral" && node.quasis) {
+      found.push(node.quasis.map((q) => q.value.cooked ?? "").join("${}"));
+      return walk(node.expressions);
+    }
+    for (const v of Object.values(node)) walk(v);
+  };
+  walk(parsed.program);
+  return found.flatMap((s) => s.split("\n"));
+}
 
-test("名前だけの action を見つける決まりは、文の中の名前に当たり、道具の名前、道、表示には当たらない（#122）", () => {
+test("名前だけの action を見つける決まりは、文の中の名前に当たり、道具の名前、道、表示、変数の名前には当たらない（#122）", () => {
   const alone = [
     "Only action opens repositories.",
     "never mention moving, switching, action, or what will happen next",
     "is done right after you choose it, by action, so do not start on it",
     "Answer questions about how this action is set up",
-    '"action: this host is not relayed\\n"',
-    "`action: ${text}\\n`",
     "action: no project is chosen for this conversation yet.",
     'echo "action: $1" >&2',
     "this tool is only for Claude Code conversations in action.",
     "action asks the owner for the values",
-    '"[hidden by action]"',
+    "[hidden by action]",
     "Blocked by the action guard: ",
     "requested through the action API.",
     "saved for this repository in the action web UI",
@@ -188,15 +207,17 @@ test("名前だけの action を見つける決まりは、文の中の名前に
     "The Markdown link [action](/action) on its own line.",
     "run `action-env need NAME...` with the names only",
     "git push -u origin action/issue-12-abcd",
-    'clientInfo: { name: "action", version: "1" }',
     "action.config.json (limits.containers), then deploy again",
     "with the mcp__action-settings__ tools",
-    "const [cmd, group, action] = pos;",
-    "if (action === undefined) return;",
-    'mcpTool(token, "t3_pending_request", { action: "read", threadId })',
+    'COPY action-env.sh /usr/local/bin/action-env',
+    'git -C "$WORK" -c user.name=action -c user.email=action@example.invalid commit -q -m "init"',
   ];
   for (const s of alone) expect([s, nameAlone(s).length > 0]).toEqual([s, true]);
   for (const s of named) expect([s, nameAlone(s)]).toEqual([s, []]);
+  const code = 'for (const action of pos) if (action === undefined) call({ action: "read", name: "action" }, action ? `${action} is blocked` : /by action/);';
+  expect(sentences("x.ts", code).flatMap(nameAlone)).toEqual([]);
+  const said = 'const refused = (text: string) => [`action: ${text}\\n`, "saved in action.", `first line\nOnly action opens repositories.`];';
+  expect(sentences("x.ts", said).flatMap(nameAlone).length).toBe(3);
 });
 
 test("エージェントに渡す英語の文は、製品を the action app、画面を the action page と書く（#122）", () => {
@@ -205,10 +226,6 @@ test("エージェントに渡す英語の文は、製品を the action app、�
   const files = sourceFiles("lib", "routes", "middleware", "durable-objects", "container").filter((f) => !forPeople.includes(f));
   expect(files.length).toBeGreaterThan(30);
   const left: string[] = [];
-  for (const f of files) {
-    const src = readFileSync(join(import.meta.dir, "..", f), "utf8");
-    const code = /\.(ts|mjs|js)$/.test(f) ? new Bun.Transpiler({ loader: "ts" }).transformSync(src) : src.replace(/(^|\s)#.*$/gm, "$1");
-    for (const l of code.split("\n")) for (const hit of nameAlone(l)) left.push(`${f}: ${hit}`);
-  }
+  for (const f of files) for (const l of sentences(f, readFileSync(join(import.meta.dir, "..", f), "utf8"))) for (const hit of nameAlone(l)) left.push(`${f}: ${hit}`);
   expect(left).toEqual([]);
 });
