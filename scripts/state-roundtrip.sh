@@ -59,10 +59,10 @@ docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.code
   for p in $KEPT_PLUGINS; do mkdir -p ~/.codex/plugins/cache/\$p && echo kept > ~/.codex/plugins/cache/\$p/plugin.json; done
   for s in $PLUGIN_STAGING; do mkdir -p ~/.codex/plugins/\$s/roundtrip && echo partial > ~/.codex/plugins/\$s/roundtrip/plugin.json; done
   echo plugin-data > ~/.codex/plugins/data/roundtrip-roundtrip-market/state"
-# Codex の DB は、書き手が開いたまま WAL に行を残した状態で保存する。書き手は、行を書き終えた時刻を残す
+# Codex の DB は、書き手が開いたまま WAL に行を残した状態で保存する。t3 が起こす Codex も同じ DB に WAL を作るので、WAL があることでは書き手を待てない（#89）
 DB_FILE=/home/node/.codex/state_5.sqlite; ROW_AT=/tmp/codex-row.at
-docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); require("fs").writeFileSync(process.argv[2], String(Date.now())); setInterval(() => {}, 1e9)' "$DB_FILE" "$ROW_AT"
-docker exec "$A" sh -c 'i=0; until [ -s ~/.codex/state_5.sqlite-wal ]; do i=$((i+1)); [ $i -gt 50 ] && exit 1; sleep 0.2; done' || fail "Codex の DB の試しの書き手が動かない"
+docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); require("fs").writeFileSync(process.argv[2], String(Date.now())); setInterval(() => {}, 1e9)' "$DB_FILE" "$ROW_AT"
+docker exec "$A" sh -c 'i=0; until [ -s "$1" ]; do i=$((i+1)); [ $i -gt 150 ] && exit 1; sleep 0.2; done; [ -s "$2-wal" ]' sh "$ROW_AT" "$DB_FILE" || fail "Codex の DB の試しの書き手が、行を WAL に書き終えない"
 # 1) t3 を動かしたままの保存（途中の保存）と、2) t3 を止めてからの保存の両方を、別の空のコンテナに戻す
 SAVED=$(st "$A" "$KEY" save --live); echo "$SAVED"
 # 負なら、書き手が行を書き終える前に保存を始めている
