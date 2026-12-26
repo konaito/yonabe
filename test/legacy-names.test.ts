@@ -11,7 +11,7 @@ import { parseRunRequest } from "../lib/runs";
 import legacyGate from "../middleware/03.legacy-names";
 import { configCopy, stateDir } from "../scripts/install-lib";
 import { scan } from "../scripts/private-values";
-import { root } from "./files";
+import { gitFiles, root } from "./files";
 
 const ORIGIN = "https://app.example.com";
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -178,4 +178,76 @@ test("個人の値の検査は、clone の URL の repo の名前を、改名の
   expect(found("git clone https://github.com/someone/yonabe.git")).toEqual([]);
   expect(found("git clone https://github.com/someone/action.git")).toEqual([]);
   expect(found("git clone https://github.com/someone/other.git")).toEqual(["README.md:1 .private-values の 1 番目", "README.md 名前を残すと決めた行が無い: git clone https://github.com/{name}/{repo}.git"]);
+});
+
+// ---- 古い名前を置いてよい場所の一覧。ここに無い場所に古い名前が残っていれば、下の試験が落ちる。受ける口を外すときは、この一覧も消す
+const WHOLE_FILES = ["lib/legacy-names.ts", "test/legacy-names.test.ts", "test/isolated/legacy-names-flow.ts", "test/fixtures/one-container.json"];
+const CLONE = [/^git clone https:\/\/github\.com\/[\w-]+\/yonabe\.git$/, /^cd yonabe$/];
+const KEPT_LINES: Record<string, RegExp[]> = {
+  ".gitignore": [/^yonabe\.config\.json$/],
+  "CLAUDE.md": [/^- `lib\/legacy-names\.ts`は、/],
+  "README.md": CLONE,
+  "README.ja.md": CLONE,
+  "client/chat.js": [/^\/\/ 製品の名前が Yonabe だったときに始めた会話/, /^const MARKER = /, /^const MARKER_LINK = /],
+  "container/action-env.sh": [/^RESERVED_PREFIX="/],
+  "docs/07-mcp-gateway.md": [/持ち主の環境で確かめた（2026-12-17）/],
+  "scripts/config.sh": [/^# 製品の名前が Yonabe だったときの設定ファイル/, /^\[ -f "\$_y" \] \|\| \[ ! -f "\$_r\/yonabe\.config\.json" \]/],
+  "scripts/private-values.ts": [/^const REPO = /],
+  "scripts/startup-stages.sh": [/\/tmp\/yonabe-docker\.lock/],
+};
+const KEPT_SECTIONS: Record<string, string> = { "README.md": "### Updating from Yonabe", "README.ja.md": "### Yonabeからの更新" };
+const OLD_NAME = /yonabe/i;
+
+/** 見出しから次の見出しの手前までの行の番号 */
+function sectionLines(lines: string[], heading: string | undefined): Set<number> {
+  const from = heading === undefined ? -1 : lines.indexOf(heading);
+  if (from < 0) return new Set();
+  const next = lines.findIndex((l, i) => i > from && l.startsWith("#"));
+  return new Set(lines.map((_, i) => i).slice(from, next < 0 ? lines.length : next));
+}
+
+function strayOldNames(dir: string, files: string[]): string[] {
+  const stray: string[] = [];
+  for (const f of files) {
+    if (OLD_NAME.test(f)) stray.push(`${f} (the path)`);
+    if (WHOLE_FILES.includes(f)) continue;
+    const lines = readFileSync(join(dir, f), "utf8").split("\n");
+    const section = sectionLines(lines, KEPT_SECTIONS[f]);
+    const kept = KEPT_LINES[f] ?? [];
+    const used = new Set<RegExp>();
+    lines.forEach((line, i) => {
+      if (!OLD_NAME.test(line) || section.has(i)) return;
+      const by = kept.find((k) => k.test(line));
+      if (by) used.add(by);
+      else stray.push(`${f}:${i + 1}`);
+    });
+    for (const k of kept) if (!used.has(k)) stray.push(`${f} no line for ${k}`);
+    if (KEPT_SECTIONS[f] !== undefined && !section.size) stray.push(`${f} no section ${KEPT_SECTIONS[f]}`);
+  }
+  return stray;
+}
+
+test("古い名前は、一覧にある場所にだけ残っている", () => {
+  const all = gitFiles();
+  if (!all) return;
+  expect(all.length).toBeGreaterThan(200);
+  expect(strayOldNames(root, all)).toEqual([]);
+  for (const f of [...WHOLE_FILES, ...Object.keys(KEPT_LINES)]) expect(all).toContain(f);
+});
+
+test("古い名前の検査は、一覧に無い場所の名前と、一覧にあるのに無くなった行を知らせる", () => {
+  const dir = mkdtempSync(join(tmpdir(), "names-stray-"));
+  const put = (files: Record<string, string>) => {
+    for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), body);
+    return strayOldNames(dir, Object.keys(files));
+  };
+  expect(put({ ".gitignore": "node_modules\nyonabe.config.json\n" })).toEqual([]);
+  expect(put({ ".gitignore": "yonabe.config.json\nYonabe.log\n" })).toEqual([".gitignore:2"]);
+  expect(put({ ".gitignore": "node_modules\n" })).toEqual([".gitignore no line for /^yonabe\\.config\\.json$/"]);
+  expect(put({ "notes.md": "ok\nthe YONABE_TASK variable\n" })).toEqual(["notes.md:2"]);
+  expect(put({ "yonabe.md": "ok\n" })).toEqual(["yonabe.md (the path)"]);
+  const readme = "# x\ngit clone https://github.com/someone/yonabe.git\ncd yonabe\n### Updating from Yonabe\nold `/yonabe`\n## Remove\n";
+  expect(put({ "README.md": readme })).toEqual([]);
+  expect(put({ "README.md": `${readme}Yonabe\n` })).toEqual(["README.md:7"]);
+  expect(put({ "README.md": readme.replace("### Updating from Yonabe\nold `/yonabe`\n", "") })).toEqual(["README.md no section ### Updating from Yonabe"]);
 });
