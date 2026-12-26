@@ -62,7 +62,8 @@ docker exec "$A" sh -c "umask 077; mkdir -p ~/.codex/sessions/2026/12/16 ~/.code
 # Codex の DB は、書き手が開いたまま WAL に行を残した状態で保存する。t3 が起こす Codex も同じ DB に WAL を作るので、WAL があることでは書き手を待てない（#89）
 DB_FILE=/home/node/.codex/state_5.sqlite; ROW_DONE=/tmp/codex-row.done
 docker exec -d "$A" node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }); db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(x)"); db.prepare("INSERT INTO t VALUES (?)").run("codex-row"); require("fs").writeFileSync(process.argv[2], "done"); setInterval(() => {}, 1e9)' "$DB_FILE" "$ROW_DONE"
-docker exec "$A" sh -c 'i=0; until [ -s "$1" ]; do i=$((i+1)); [ $i -gt 150 ] && exit 1; sleep 0.2; done; [ -s "$2-wal" ]' sh "$ROW_DONE" "$DB_FILE" || fail "Codex の DB の試しの書き手が、行を WAL に書き終えない"
+docker exec "$A" sh -c 'i=0; until [ -s "$1" ]; do i=$((i+1)); [ $i -gt 150 ] && exit 1; sleep 0.2; done' sh "$ROW_DONE" || fail "Codex の DB の試しの書き手が、行を書き終えない"
+docker exec "$A" sh -c 'grep -aq codex-row "$1-wal" && ! grep -aq codex-row "$1"' sh "$DB_FILE" || fail "試しの行が、Codex の DB の WAL だけにある形になっていない"
 # 1) t3 を動かしたままの保存（途中の保存）と、2) t3 を止めてからの保存の両方を、別の空のコンテナに戻す
 SAVED=$(st "$A" "$KEY" save --live); echo "$SAVED"
 locked() { docker exec -u root "$1" stat -c '%a' /home/node/work/demo/locked /home/node/work/demo/locked/in /home/node/work/demo/locked/in/f | tr '\n' ' '; }
