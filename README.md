@@ -364,7 +364,8 @@ Assumptions: `standard-1` (1/2 vCPU, 4 GiB, 8 GB), the CPU fully busy the whole 
 - A running hour is at most $0.074: memory $0.036, CPU up to $0.036, disk $0.002. CPU is billed only for what is used, so real use costs less. A stopped container costs nothing
 - Workers Paid includes 25 GiB-hours of memory, 375 vCPU-minutes and 200 GB-hours of disk each month. If other apps in your account use them up, expect up to $0.074 for every hour
 - Backups keep the three newest copies. Ours were about 10 MB each. R2 includes 10 GB a month
-- Worker requests and Durable Object time should stay within the included amounts for one person. We calculated this and did not measure it
+- Worker requests and Durable Object time stay within the included amounts for one person. Over 11 days in December 2026, our installation used about 16,000 Worker requests, 46,000 Durable Object requests and at least 21,500 GB-s of Durable Object time. A month includes 10 million, 1 million and 400,000 GB-s. We counted these from Cloudflare's invocation records. They are not billed amounts
+- The Durable Objects stay in memory, and keep counting time, while a container runs and for about 15 minutes after it stops. Void's `sandbox.run()` does not dispose the result of a command
 - Claude usage is billed separately by Anthropic
 
 The limits apply to this app only. Cloudflare has no hard spending cap, so also set a budget alert in the dashboard.
