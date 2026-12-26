@@ -58,6 +58,7 @@ import { claudeLaunchEnv, githubPlaceholder, type EgressFrom, type EgressSecrets
 import { EGRESS_CA } from "../lib/egress-intercept";
 import { Fleet, unitName, usedBy, type Environments } from "../lib/fleet";
 import { defaultOf, findToken, putToken, removeToken, tokenFor, type StoredToken } from "../lib/github-tokens";
+import { tasksFileOrLegacy } from "../lib/legacy-names";
 import { applyT3Defaults, Lifecycle, type Env, type LedgerKey, type Phase, type Result, type Session, type Unit } from "../lib/lifecycle";
 import {
   checkOverrides,
@@ -1663,25 +1664,27 @@ class WorkspaceObject extends DurableObject<Env> {
     if (blocked) return blocked;
     const t = tokenFor(await this.tokens(), req.repo);
     if (!t) return { status: 422, error: msg("github_token_missing", { owner: req.repo.split("/")[0] }) };
-    let repo, commit, text;
+    let repo, commit, text, file;
     try {
       const token = await this.unseal(t);
       repo = await fetchRepoInfo(token, req.repo);
       const moved = refuseRun(scope, { repo: repo.name });
       if (moved) return { status: 403, error: moved };
       if (repo.archived) return { status: 409, error: msg("repo_archived", { repo: repo.name }) };
-      commit = await fetchBranchHead(token, repo.name, repo.defaultBranch);
-      text = await fetchFileAt(token, repo.name, TASKS_FILE, commit);
+      const name = repo.name;
+      const head = await fetchBranchHead(token, name, repo.defaultBranch);
+      commit = head;
+      ({ file, text } = await tasksFileOrLegacy(TASKS_FILE, (path) => fetchFileAt(token, name, path, head)));
     } catch (e) {
       if (e instanceof GitHubError) return { status: 422, error: msg("about_repo", { repo: req.repo, reason: e.msg }) };
       throw e;
     }
-    const invalid = (reason: string): CreateRunResult => ({ status: 400, error: msg("task_invalid", { repo: repo.name, branch: repo.defaultBranch, reason }) });
+    const invalid = (reason: string): CreateRunResult => ({ status: 400, error: msg("task_invalid", { repo: repo.name, file, branch: repo.defaultBranch, reason }) });
     if (text === null) return invalid("the file does not exist");
     const parsed = parseTasksFile(text, Math.floor((await this.limits()).runMs / 60_000));
     if ("error" in parsed) return invalid(parsed.error);
     const spec = parsed.tasks[req.task];
-    if (!spec) return { status: 400, error: msg("task_not_found", { repo: repo.name, task: req.task }) };
+    if (!spec) return { status: 400, error: msg("task_not_found", { repo: repo.name, file, task: req.task }) };
     if (spec.claude) {
       const held = await this.claudeHeld();
       if (held) return held;

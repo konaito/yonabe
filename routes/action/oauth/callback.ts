@@ -1,6 +1,7 @@
 import { defineHandler } from "void";
 import { workspace } from "../../../durable-objects/workspace";
 import { browserOf, callbackUrl } from "../../../lib/connect-flow";
+import { legacyCallbackUrl } from "../../../lib/legacy-names";
 import { connectFailedPage } from "../../../lib/link-page";
 import { pickLang, render } from "../../../lib/messages";
 
@@ -15,7 +16,7 @@ export const GET = defineHandler(async (c) => {
     iss: q.get("iss"),
     error: q.get("error"),
     browser: browserOf(c.req.header("cookie")),
-    redirectUri: callbackUrl(c.req.url),
+    redirectUri: legacyCallbackUrl(c.originalUrl()) ?? callbackUrl(c.req.url),
   });
   if (r.ok) return c.redirect(`/action#mcp=${r.server.name}`, 303);
   c.header("vary", "accept-language");

@@ -283,8 +283,10 @@ async function getSandbox(id: string) {
 export const bucket = new Map<string, string>();
 export const github = {
   pulls: [] as { number: number; branch: string }[], comments: [] as { issue: number; body: string }[], closed: new Set<number>(),
-  /** 既定のブランチの先頭と、その commit の .yonabe/tasks.json。null は無いファイル */
+  /** 既定のブランチの先頭と、その commit の .action/tasks.json。null は無いファイル */
   head: "a".repeat(40), tasksFile: null as string | null, reads: [] as string[],
+  /** そのほかの道に置いたファイル。道から中身を引く */
+  files: {} as Record<string, string>,
 };
 const pull = (p: { number: number; branch: string }) => ({
   number: p.number, html_url: `https://github.com/octo/app/pull/${p.number}`, title: `PR ${p.number}`, body: "", state: "open", merged_at: null, head: { ref: p.branch, sha: "abc", repo: { full_name: "octo/app" } }, base: { ref: "main" },
@@ -300,12 +302,14 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.pathname === "/repos/octo/app") return Response.json({ full_name: "octo/app", private: true, default_branch: "main", archived: false });
   if (url.pathname === "/repos/octo/app/branches/main") return Response.json({ name: "main", commit: { sha: github.head } });
-  if (url.pathname === "/repos/octo/app/contents/.yonabe/tasks.json") {
+  if (url.pathname === "/repos/octo/app/contents/.action/tasks.json") {
     github.reads.push(url.searchParams.get("ref") ?? "");
     if (github.tasksFile === null || url.searchParams.get("ref") !== github.head) return Response.json({ message: "Not Found" }, { status: 404 });
     const content = btoa(String.fromCharCode(...new TextEncoder().encode(github.tasksFile)));
     return Response.json({ type: "file", encoding: "base64", content: content.replace(/(.{60})/g, "$1\n") });
   }
+  const placed = github.files[at(/^\/repos\/octo\/app\/contents\/(.+)$/) ?? ""];
+  if (placed !== undefined) return Response.json({ type: "file", encoding: "base64", content: btoa(placed) });
   const issue = at(/^\/repos\/octo\/app\/issues\/(\d+)$/);
   if (issue) return Response.json({ number: Number(issue), title: `issue ${issue}`, body: "b", state: github.closed.has(Number(issue)) ? "closed" : "open", comments: 0, author_association: "OWNER", user: { login: "octo" } });
   const one = github.pulls.find((p) => p.number === Number(at(/^\/repos\/octo\/app\/pulls\/(\d+)$/)));
@@ -346,7 +350,7 @@ export async function reset(vars: Record<string, string> = {}) {
   for (const s of [cut, github.closed]) s.clear();
   startsToCut = 0;
   for (const a of [rpc, logs, github.pulls, github.comments, github.reads, pendingWork]) a.length = 0;
-  Object.assign(github, { head: "a".repeat(40), tasksFile: null });
+  Object.assign(github, { head: "a".repeat(40), tasksFile: null, files: {} });
   setNow(Date.UTC(2026, 11, 16, 3));
   put("githubTokens", [{ owner: null, kind: "pat", user: { id: 1, login: "octo", name: null }, box: await seal("ghp_fake", SECRET, "github-token"), savedAt: 1 }]);
   put("apiTokens", [{ id: "t_1", name: "check", repo: null, hash: "", createdAt: 1, lastUsedAt: null, allow: ["*"], text: true }]);

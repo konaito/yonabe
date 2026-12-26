@@ -18,6 +18,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## 変えない名前
 
 - `AGENT_CLOUD_SECRET`、鍵を作る文字列、退避の中のファイル名は変えない。変えると、保存した鍵と退避を戻せない（`test/config.test.ts`）。`agent-cloud`は、このプロジェクトの最初の名前である
+- `lib/legacy-names.ts`は、製品の名前がYonabeだったときの名前を受ける口である（#113）。外すと決めるまで消さない。古い名前を受ける処理を足すときは、このファイルに置く
 - `void.lock.json`は導入ごとの記録である。PRに入れない
 
 ## 導入の台本

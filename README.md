@@ -339,7 +339,7 @@ Claude Code saves these values in its settings file. The API token alone is not 
 | `limits.containers` | `2` | How many containers may run at once. The minimum is 2: one is for the page, and API runs and sessions started from a chat without a project get containers of their own. `bun run setup` refuses 1, so remove the line or set 2 or more. Not changeable from the page |
 | `instanceType` | `standard-1` | [Container size](https://developers.cloudflare.com/containers/pricing/) |
 | `disabled` | `false` | `true` refuses to start and stops a running container |
-| `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing |
+| `names.bucket`, `names.container`, `names.sandboxClass` | from `name` | Only to match resources that already have other names. Do not change them after installing. `bun run setup` writes `names.sandboxClass` when it is missing, so the class keeps its name when a later version changes the default |
 
 Who may sign in is not in this file. Change it in the Zero Trust dashboard, under Access, in the application with your installation's name.
 
@@ -416,6 +416,23 @@ When the T3 Code version changed, the first build downloads the T3 Code release 
 To roll back to an earlier version, also press **Save and stop** first and wait until it has stopped. [docs/10](docs/10-containers.md) explains why (in Japanese).
 
 To update from another computer, copy `~/.config/yonabe/<name>/` there, then run `bun run setup --name <name>`. Your settings are kept in that folder too.
+
+### Updating from Yonabe
+
+This project used to be called Yonabe. It is now action, written in lowercase.
+
+These old names still work. A later version will stop reading them, so move to the new names when you update. Issue #113 will say when.
+
+| Old name | New name | What to do |
+| --- | --- | --- |
+| `.yonabe/tasks.json` in the repositories you run tasks in | `.action/tasks.json` | Move the file on the default branch. When both exist, only the new one is read |
+| The page at `/yonabe` | `/action` | Update your bookmarks. The old path sends you to the new one |
+| The OAuth redirect URL `/yonabe/oauth/callback` | `/action/oauth/callback` | For an MCP service where you pasted a client ID yourself, add the new redirect URL to the allowed list on the service's side. Until then you cannot reconnect that service. Connections you already have keep working |
+| `yonabe.config.json` | `action.config.json` | Rename the file. When both exist, only the new one is read |
+| `~/.config/yonabe/<name>/` | `~/.config/action/<name>/` | Move the whole folder. Until you do, the old folder is used |
+| Names starting with `YONABE_` cannot be used for repository environment variables | Names starting with `ACTION_` cannot be used either | Rename any variable that starts with `ACTION_`, on the page and in the `env` list of `tasks.json` |
+
+The Worker, the bucket, the container and the Durable Object class of your installation keep the names they have. When your config has no `names.sandboxClass`, `bun run setup` writes `YonabeSandbox` there, the class name your installation was made with. If you deploy in another way, add `"names": { "sandboxClass": "YonabeSandbox" }` to your config yourself before you update.
 
 ## Remove
 

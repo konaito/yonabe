@@ -88,7 +88,7 @@ const api: Record<string, unknown> = {
   "/repos/octo/app": { full_name: "octo/app", private: true, default_branch: "main", archived: false },
   "/repos/octo/app/pulls": [],
   "/repos/octo/app/branches/main": { name: "main", commit: { sha: HEAD } },
-  "/repos/octo/app/contents/.yonabe/tasks.json": { type: "file", encoding: "base64", content: btoa(JSON.stringify({ tasks: { report: { command: ["true"], timeoutMinutes: 5 } } })) },
+  "/repos/octo/app/contents/.action/tasks.json": { type: "file", encoding: "base64", content: btoa(JSON.stringify({ tasks: { report: { command: ["true"], timeoutMinutes: 5 } } })) },
 };
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const req = new Request(input, init);

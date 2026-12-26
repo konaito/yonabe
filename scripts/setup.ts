@@ -7,9 +7,10 @@
 //   --yes               確認の質問を飛ばす
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sandboxClassToKeep } from "../lib/legacy-names";
 import { MIN_CONTAINERS } from "../lib/limits";
 import { hostOf, namesOf, parseSettings, type Settings } from "../lib/settings";
-import { ask, Cf, CONFIG, checkAccess, dropLocalImage, flags, imageTagsIn, LOCK, main, readSettings, retryReason, ROOT, say, SECRET, stateDir, step, Stop, Store, voidCli, waitForAddress, withAccess, writeSettings, IMAGE_REPO, type AccessApp } from "./install-lib";
+import { ask, Cf, CONFIG, CONFIG_NAME, configCopy, checkAccess, dropLocalImage, flags, imageTagsIn, LOCK, main, readSettings, retryReason, ROOT, say, SECRET, stateDir, step, Stop, Store, voidCli, waitForAddress, withAccess, writeSettings, IMAGE_REPO, type AccessApp } from "./install-lib";
 
 type Who = { authenticated?: boolean; email?: string; accounts?: { id: string; name: string }[] };
 type Policy = { name?: string; decision: string; include: unknown[]; exclude?: unknown[]; require?: unknown[] };
@@ -19,7 +20,7 @@ await main(async () => {
   const { value, bool } = flags(process.argv.slice(2), { value: ["--name", "--email", "--domain", "--account"], bool: ["--plan", "--yes"] });
   const here = readSettings();
   // clone し直したときは、前に使った設定の写しから続ける
-  const copy = join(stateDir(value["--name"] ?? here?.name ?? "yonabe"), "yonabe.config.json");
+  const copy = configCopy(stateDir(value["--name"] ?? here?.name ?? "yonabe"));
   const old = here ?? (existsSync(copy) ? parseSettings(JSON.parse(readFileSync(copy, "utf8"))) : null);
 
   // ---- 1. 手元の道具とアカウント。ここでは何も変えない
@@ -53,12 +54,13 @@ await main(async () => {
   const name = value["--name"] ?? old?.name ?? "yonabe";
   if (here && here.name !== name) throw new Stop(`This folder already holds the installation "${here.name}". Use another folder for "${name}", or run \`bun run teardown\` first.`);
   const domain = value["--domain"]?.toLowerCase() ?? old?.domain;
-  let s: Settings = parseSettings({ ...old, name, accountId: account.id, ...(domain ? { domain } : {}) });
-  const n = namesOf(s);
+  const given = parseSettings({ ...old, name, accountId: account.id, ...(domain ? { domain } : {}) });
   const store = new Store(name, account.id);
   const st = () => store.state;
 
-  const worker = await cf.worker(n.worker);
+  const worker = await cf.worker(name);
+  let s: Settings = { ...given, names: { ...given.names, sandboxClass: sandboxClassToKeep(given.names?.sandboxClass, Boolean(worker), namesOf(given).sandboxClass) } };
+  const n = namesOf(s);
   if (worker && worker.id !== st().workerId) throw new Stop(`A Worker named "${n.worker}" already exists and was not created by this setup. Choose another --name.`);
   const bucket = await cf.get("r2", "buckets", "get", n.bucket);
   if (bucket && st().bucket !== n.bucket) throw new Stop(`An R2 bucket named "${n.bucket}" already exists and was not created by this setup. Choose another --name.`);
@@ -98,7 +100,7 @@ await main(async () => {
   if (!bool.has("--yes") && !/^y(es)?$/i.test(await ask("\nContinue? (y/N)", "N"))) throw new Stop("Nothing was changed.");
 
   // ---- 4. 作る。1つ作るたびに ID を残す
-  const remember = () => (writeSettings(s), store.write("yonabe.config.json", readFileSync(CONFIG, "utf8")));
+  const remember = () => (writeSettings(s), store.write(CONFIG_NAME, readFileSync(CONFIG, "utf8")));
   remember();
   if (!existsSync(LOCK) && store.read("void.lock.json")) copyFileSync(store.path("void.lock.json"), LOCK);
   selectCloudflare();
