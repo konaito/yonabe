@@ -13,7 +13,7 @@ const DAY = 24 * 3_600_000;
 const now = Date.UTC(2026, 11, 24, 3);
 const W = (id: string) => `/home/node/.t3/worktrees/app/${id}`;
 const row = (id: string) => stored(`sess:${id}`) as Session;
-type Given = { days?: number; status?: string; row?: Partial<Session>; head?: Record<string, unknown> };
+type Given = { days?: number; status?: string; row?: Partial<Session>; listed?: Record<string, unknown>; head?: Record<string, unknown> };
 
 function world(all: Record<string, Given>) {
   for (const k of keys().filter((x) => x.startsWith("sess:"))) put(k, { ...row(k.slice(5)), gone: true, worktreePath: null });
@@ -21,7 +21,7 @@ function world(all: Record<string, Given>) {
   t3.heads = {};
   for (const [threadId, g] of Object.entries(all)) {
     const at = now - (g.days ?? 15) * DAY;
-    const t = { threadId, projectId: "p", title: threadId, status: g.status ?? "completed", createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString() };
+    const t = { threadId, projectId: "p", title: threadId, status: g.status ?? "completed", createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(), ...g.listed };
     const s: Session = { threadId, title: threadId, repo: "octo/app", branch: `b-${threadId}`, worktreePath: W(threadId), threadPath: null, status: t.status, createdAt: at, updatedAt: at, pr: null, runId: null, issue: null, source: "ui", error: null, ...g.row };
     put(`sess:${threadId}`, s);
     t3.list.push(t);
@@ -99,6 +99,19 @@ test("控えが古く、t3 では動いている会話や、開いた PR のあ�
   expect(await tick()).toEqual([]);
   world({ moved: { head: { updatedAt: new Date(now).toISOString() } }, pr: { head: { pullRequests: [{ repository: "octo/app", number: 9, url: "u", state: "open" }] } } });
   expect(await tick()).toEqual([]);
+});
+
+test("t3 が7日後に Settled にして updatedAt を進めた会話も、最後に動いてから14日で試す。続きが送られていたら試さない（#5）", async () => {
+  const iso = (days: number) => new Date(now - days * DAY).toISOString();
+  const settled = { updatedAt: iso(8), settled: true, settledAt: iso(15) };
+  world({
+    old: { row: { updatedAt: now - 8 * DAY }, listed: settled },
+    young: { row: { updatedAt: now - 6 * DAY }, listed: { updatedAt: iso(6), settled: true, settledAt: iso(13) } },
+    resumed: { row: { updatedAt: now - 8 * DAY }, listed: settled, head: { updatedAt: iso(0), settled: false, settledAt: null } },
+  });
+  expect(await tick()).toEqual([`prune ${W("old")}`]);
+  expect(row("old").worktreeRemoved).toBe(true);
+  expect(logs.join("\n")).toContain('"idleDays":15');
 });
 
 test("PR が閉じたときに残した worktree は、同じ見回りで二度試さず、14日動かなければもう一度見る", async () => {
