@@ -75,6 +75,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## 文と文書
 
 - 画面とエラーの文は`lib/messages.ts`に英語と日本語の組で足す。Durable Objectとlibは文でなく`msg(code)`を返し、文にするのはroutesと画面だけ。`code`はAPIの一部なので変えない。actionがコンテナの中に出す文、actionがissueに書くコメント、Claudeへの依頼の文は英語だけにする（`test/messages.test.ts`）
+- Claude Codeなどのエージェントが読む英語の文では、製品を`the action app`、`/action`の画面を`the action page`と書く。文の頭に付ける名前は`action app: `にする。名前だけの`action`は普通の語に読める（#122）。hookの文、コンテナの台本が出す文、MCPの道具の説明と答え、issueのコメント、Claudeへの依頼の文が当たる。道具の名前（`action-env`）、道（`/action`）、モデルに書かせるリンクの表示（`[action](/action)`）は変えない。`lib/messages.ts`と`lib/access.ts`は人に見せる文なので、同じ試験は見ない
 - README、SECURITY、CONTRIBUTINGは英語と日本語の組で置く。片方を直したら、もう片方も同じ中身に直す
 - このrepoのissueとPRは、持ち主の側では日本語で書く。外の人のissueとPRは、英語でも日本語でもよい
 

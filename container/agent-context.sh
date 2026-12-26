@@ -137,7 +137,7 @@ at_settings() {
 claude_only() {
   case "$AGENT_KIND" in
     codex|agy)
-      echo "$1: this tool is only for Claude Code conversations in action. It does nothing in Codex or Antigravity CLI conversations." >&2
+      echo "$1: this tool is only for Claude Code conversations in the action app. It does nothing in Codex or Antigravity CLI conversations." >&2
       exit 2 ;;
   esac
 }

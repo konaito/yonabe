@@ -54,7 +54,7 @@ need() {
       exit 2
     fi
     if reserved "$n"; then
-      echo "action-env: action does not accept the name $n, because it would change how action or its guard works. Nothing was reported. Use another name in the code, or tell the user." >&2
+      echo "action-env: the action app does not accept the name $n, because it would change how the action app or its guard works. Nothing was reported. Use another name in the code, or tell the user." >&2
       exit 2
     fi
     case " $names " in *" $n "*) ;; *) names="${names:+$names }$n" ;; esac
@@ -82,8 +82,8 @@ need() {
     echo "action-env: could not record the names" >&2
     exit 1
   fi
-  echo "Reported the missing variables for $repo to action: $*"
-  echo "Ask the user to save them for $repo in the action web UI. Once saved, they are available from the next Bash command in this same session."
+  echo "Reported the missing variables for $repo to the action app: $*"
+  echo "Ask the user to save them for $repo on the action page. Once saved, they are available from the next Bash command in this same session."
 }
 
 . /opt/agent-cloud/agent-context.sh

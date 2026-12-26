@@ -62,7 +62,7 @@ test("長い文字列は切り、その id を dropped に残す。画像の中�
   expect(t.dropped).toEqual(["long"]);
   expect(t.items.long.output.length).toBeLessThan(70_000);
   expect(t.items.long.output).toStartWith("あああ");
-  expect(t.items.long.output).toEndWith("(cut by action)");
+  expect(t.items.long.output).toEndWith("(cut by the action app)");
   expect(t.items.image.output.content).toEqual([{ type: "image", mimeType: "image/png" }]);
 });
 test("1会話の上限を超えた分は、古い項目から写さず、id を dropped に残す。読めない項目も同じ", () => {

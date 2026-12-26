@@ -961,14 +961,14 @@ export function check(input, env = process.env) {
   checkFileTool(tool, ti, cwd);
 }
 
-const PREFIX = "Blocked by the action guard: ";
+const PREFIX = "Blocked by the action app guard: ";
 
 function wrapperMode(run) {
   try {
     run();
     process.exit(0);
   } catch (e) {
-    process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `action guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
+    process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `action app guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
     process.exit(2);
   }
 }
@@ -988,7 +988,7 @@ function main() {
   try {
     input = JSON.parse(readFileSync(0, "utf8"));
   } catch {
-    process.stderr.write("action guard: blocked because the hook input could not be read\n");
+    process.stderr.write("action app guard: blocked because the hook input could not be read\n");
     process.exit(2);
   }
   try {
@@ -998,7 +998,7 @@ function main() {
       process.stderr.write(`${PREFIX}${e.message}\n`);
       process.exit(2);
     }
-    process.stderr.write(`action guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
+    process.stderr.write(`action app guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
     process.exit(2);
   }
   process.exit(0);

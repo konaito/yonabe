@@ -17,8 +17,8 @@ const MAX_BODY = 64 * 1024;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 const PROPOSES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
 const INSTRUCTIONS =
-  "Tools to read the settings of this action and to propose changes to them: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
-  "The propose_ tools change nothing. Each one creates a proposal that only the user can approve, on a page of the action site. Tell the user the path it returns, and never say a setting changed before get_change says applied. " +
+  "Tools to read the settings of this action app and to propose changes to them: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
+  "The propose_ tools change nothing. Each one creates a proposal that only the user can approve, on a page of the action app. Tell the user the path it returns, and never say a setting changed before get_change says applied. " +
   "No tool returns the value of a key or a token, and none takes one. When the user wants to enter, replace or delete a key or a token, or add or remove an MCP server, send them to the action page (/action). Never ask the user to paste a secret into this chat.";
 const PROPOSAL = " This changes nothing by itself: it returns approveAt, a page where the user approves or dismisses the change. A proposal expires after 10 minutes.";
 
@@ -68,7 +68,7 @@ const rpcError = (id: string | number, message: string) => Response.json({ jsonr
 
 /** 断るときも HTTP は 200 にする。401 と 403 を返すと、Claude Code はそのサーバを認証待ちにする（lib/mcp-gateway.ts と同じ） */
 async function refuse(req: Request): Promise<Response> {
-  if (req.method !== "POST") return new Response("action: this endpoint has no event stream\n", { status: 405, headers: { allow: "POST" } });
+  if (req.method !== "POST") return new Response("action app: this endpoint has no event stream\n", { status: 405, headers: { allow: "POST" } });
   const text = req.headers.get("content-encoding") ? null : await readText(req.body, MAX_BODY);
   let id: unknown;
   try {
