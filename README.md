@@ -20,7 +20,7 @@ Yonabe is an unofficial tool. It is not affiliated with, endorsed by, or support
 - Takes requests [over MCP](#using-it-from-claude-over-mcp), for example from Claude Code on your computer
 - Keeps [environment variables for each repository](#environment-variables-for-each-repository), and continues a run when you save the one it was missing
 - Lets Claude Code in the container use [external MCP servers](#external-mcp-servers) you add on the page. Their tokens stay outside the container
-- Answers questions about the current settings [in a chat](#settings-chat)
+- Answers questions about the current settings and takes requests to change them [in a chat](#settings-chat). Nothing changes until you approve it on a page
 - Saves the workspace, encrypted, to your own R2 bucket, and restores it on the next start
 - Stops by itself: after 15 idle minutes, after 6 hours in a row, and at 40 hours a month. You can [change these limits on the page](#changing-limits-on-the-page)
 - Lets in only the email addresses you choose, through Cloudflare Access
@@ -191,11 +191,14 @@ Conversations that started before you added a server do not see it. Start a new 
 
 ### Settings chat
 
-Press **Open the settings chat** on `/action` to open a chat for questions about the settings. Write something like "After how many minutes does it stop?" or "Which tools of the GitHub MCP server are allowed?", and Claude Code reads the current values and answers.
+Press **Open the settings chat** on `/action` to open a chat about the settings. Write something like "After how many minutes does it stop?" or "Which tools of the GitHub MCP server are allowed?", and Claude Code reads the current values and answers. Ask for something like "Make it stop after 20 idle minutes", and it proposes the change.
 
 - It can read the limits, such as the time before a stop, the default model, the MCP servers with their allowed tools, and which kinds of keys and tokens are saved. It cannot read the values of keys and tokens
+- You can ask it to change the limits, the default model, and which tools of a registered MCP server are allowed. The chat only proposes a change and changes nothing. Open the page from the link in the chat or from **Changes waiting for your approval** on `/action`, check the current and the new values, and press **Approve and change**. A proposal expires after 10 minutes
+- From the chat, a limit can be raised to twice the value in the config file at most. To go higher, enter the value under **Container settings** on `/action`
+- Keys and tokens, adding and removing MCP servers, and repository environment variables cannot be changed from the chat. Use the fields on `/action`
 - Do not paste keys or tokens into the chat. The chat cannot store them, and a pasted value stays in the conversation history. Enter them in the fields on `/action`
-- The settings chat runs in a container of its own. Only chats in that container can use the tools that read the settings. Other chats and API runs cannot
+- The settings chat runs in a container of its own. Only chats in that container can use the settings tools. Other chats and API runs cannot
 - That container counts toward the container limit and the monthly hours too. It stops after the same idle time as your other chats
 - That container gets no external MCP servers, no GitHub token and no repository environment variables. Ask for work in a repository in your usual chats
 

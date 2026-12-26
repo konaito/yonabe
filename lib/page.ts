@@ -30,6 +30,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font:
 main { max-width: 560px; margin: 0 auto; padding: 48px 24px; }
 h1 { font-size: 20px; font-weight: 600; margin: 0 0 32px; }
 h2 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+h3 { font-size: 14px; font-weight: 600; margin: 16px 0 0; }
 section { border-top: 1px solid var(--border); padding: 24px 0; }
 p { margin: 0 0 16px; }
 .sub { font-size: 14px; color: var(--muted-foreground); }
@@ -107,6 +108,10 @@ details[open] summary { margin: 0 0 16px; }
   <div class="row"><button type="button" id="chat-open">${h("chat_open")}</button></div>
   <p class="sub" id="chat-state" role="status"></p>
   <p class="error" id="chat-error" role="alert" hidden></p>
+  <div id="chat-changes" data-count="0" hidden>
+    <h3>${h("chat_changes")}</h3>
+    <ul id="chat-changes-list"></ul>
+  </div>
 </section>
 <section id="history-section" data-count="0">
   <h2>${h("history")}</h2>
@@ -449,6 +454,24 @@ $("repo-form").onsubmit = async (e) => {
   $("repo-open").disabled = false;
   refresh();
 };
+async function loadChanges() {
+  const r = await api("changes", { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) return;
+  const list = (await r.json()).changes;
+  $("chat-changes").hidden = list.length === 0;
+  $("chat-changes").dataset.count = list.length;
+  $("chat-changes-list").replaceChildren(...list.map((c) => {
+    const a = document.createElement("a");
+    a.href = c.path;
+    a.dataset.kind = c.kind;
+    a.textContent = (c.kind === "limits" ? t("change_limits") : c.kind === "model" ? t("change_model") : t("change_mcp_tools")) + t("dot") + new Date(c.at).toLocaleTimeString();
+    const li = document.createElement("li");
+    li.append(a);
+    return li;
+  }));
+}
+loadChanges();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadChanges(); });
 let chatTimer;
 let chatUntil = 0;
 async function watchChat() {

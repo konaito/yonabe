@@ -5,8 +5,10 @@ import type { EgressFrom } from "./egress";
 import { LIMIT_KEYS, type LIMIT_RANGE, type LimitValues } from "./limits";
 import type { PublicServer } from "./mcp-servers";
 import { MCP_GATEWAY_HOST } from "./mcp-servers";
+import { render } from "./messages";
 import { publicStatus, type StatusSource } from "./meta";
 import { DEFAULT_MODEL, MODEL_CHOICES } from "./runs";
+import { isProposeTool, raiseCaps, type Changes, type ChangeView } from "./settings-change";
 
 export const SETTINGS_UNIT = "settings";
 export const isSettingsUnit = (id: string | null | undefined): boolean => id === SETTINGS_UNIT;
@@ -25,7 +27,7 @@ export const settingsManagedMcp = () => ({ managedMcpServers: { [SETTINGS_MCP_NA
 export const settingsPayload = (what: Pushed): Payload =>
   what === "github" ? { what, github: { default: null, tokens: [] } } : what === "mcp" ? { what, names: [], settings: true } : { what, repos: [], clear: true, strict: false };
 
-export const READ_TOOLS = ["get_settings", "list_mcp_servers", "get_credentials", "get_status"] as const;
+export const READ_TOOLS = ["get_settings", "list_mcp_servers", "get_credentials", "get_status", "get_change"] as const;
 export type ReadTool = (typeof READ_TOOLS)[number];
 /** 道具の結果。文はコンテナの claude が読むので英語だけ */
 export type ToolResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
@@ -54,12 +56,20 @@ export type SettingsSource = {
   status(): Promise<StatusSource>;
 };
 
+/** 案の道具の答え。設定はまだ変わっていないことと、決めるのは本人だけであることを、毎回伝える */
+const NEXT =
+  "Nothing has changed yet. Give the user approveAt as a link: it is a path on the same site as this chat, and the change is also listed on the Yonabe page (/action). Only the user can approve it, by pressing the button on that page. Do not try to open or submit that page yourself, and do not say the setting changed until get_change returns state \"applied\".";
+const changeValue = (v: ChangeView) => ({ id: v.id, state: v.state, changes: v.rows, expiresAt: v.expiresAt, ...(v.error ? { error: render(v.error, "en") } : {}) });
+
 export class SettingsDesk {
   /** Durable Object が入れ替わると数え直す */
   private minute = { at: 0, calls: 0 };
-  constructor(private readonly source: SettingsSource) {}
+  constructor(
+    private readonly source: SettingsSource,
+    private readonly changes: Changes,
+  ) {}
 
-  async call(from: EgressFrom, tool: string, _args: unknown): Promise<ToolResult> {
+  async call(from: EgressFrom, tool: string, args: unknown): Promise<ToolResult> {
     if (!fromSettingsUnit(from)) return { ok: false, error: NOT_THE_SETTINGS_CHAT };
     const now = Date.now();
     if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
@@ -68,13 +78,23 @@ export class SettingsDesk {
     if (tool === "list_mcp_servers") return { ok: true, value: { servers: (await this.source.servers()).map((s) => ({ ...s, url: withoutQuery(s.url) })), changeOn: PAGE } };
     if (tool === "get_credentials") return { ok: true, value: await this.credentials() };
     if (tool === "get_status") return { ok: true, value: publicStatus(await this.source.status(), await this.source.model()) };
+    if (isProposeTool(tool)) {
+      const r = await this.changes.propose(tool, args);
+      return r.ok ? { ok: true, value: { ...changeValue(r.view), approveAt: r.view.path, next: NEXT } } : { ok: false, error: `Yonabe: ${render(r.error, "en")}.` };
+    }
+    if (tool === "get_change") {
+      const id = typeof args === "object" && args !== null ? (args as { id?: unknown }).id : null;
+      const v = typeof id === "string" ? await this.changes.view(id) : null;
+      return v ? { ok: true, value: changeValue(v) } : { ok: false, error: `Yonabe: ${render({ code: "change_not_found" }, "en")}.` };
+    }
     return { ok: false, error: `Yonabe: the settings tools have no tool named "${tool.slice(0, 64)}".` };
   }
 
   private async settings() {
     const [l, chosen] = await Promise.all([this.source.limits(), this.source.model()]);
+    const caps = raiseCaps(l.file);
     return {
-      limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, { value: l.values[k], configFile: l.file[k], setOnPage: l.saved.includes(k), min: l.range[k].min, max: l.range[k].max }])),
+      limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, { value: l.values[k], configFile: l.file[k], setOnPage: l.saved.includes(k), min: l.range[k].min, max: l.range[k].max, chatCanRaiseTo: caps[k] }])),
       containers: { max: this.source.containers, changeIn: "yonabe.config.json (limits.containers), then deploy again" },
       disabled: l.disabled,
       defaultModel: { model: chosen ?? DEFAULT_MODEL, chosenOnPage: chosen !== null, choices: [...MODEL_CHOICES] },

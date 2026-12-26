@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 設定のチャット（docs/11-settings-chat.md）を、手元のコンテナで最初から最後まで確かめる。
 # 設定の台を起こし、その台の中からは設定を読めること、main の中と外からは読めないことを見る。
+# 設定を変える案は、設定の台からだけ作れ、承認の画面のフォームを押すまで何も変わらないことを見る。
 # 本物の Claude Code も設定の台と main で1回ずつ動かす。モデルは偽の Messages API（scripts/transcript-model.ts）なので、鍵は要らず、課金もされない。
 #
 #   AC_URL=http://localhost:5291 scripts/settings-chat-check.sh [記録の置き場]
@@ -46,7 +47,16 @@ rpc() { # <コンテナ> <JSON>。応答の本文の後ろに、HTTP の状態�
 body() { grep -v '^http=' <<<"$1" | head -1; }
 INIT='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
 LIST='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-call() { echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{}}}"; }
+call() { local a="${2-}"; [ -n "$a" ] || a='{}'; jq -cn --arg n "$1" --argjson a "$a" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:$n,arguments:$a}}'; }
+value() { body "$1" | jq -c '.result.structuredContent'; }
+limit_now() { api GET settings | jq -r ".values.$1"; }
+page_of() { curl -sS -w '\nhttp=%{http_code}\n' "$URL/action/changes/$1" -H 'accept-language: en'; }
+nonce_of() { page_of "$1" | grep -o 'name="nonce" value="[0-9a-f]*"' | cut -d'"' -f4; }
+decide() { # <案の id> <approve|reject> [フォームの値]。値を省くと、承認の画面から読む
+  local n="${3-$(nonce_of "$1")}"
+  curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -X POST "$URL/action/changes/$1" -H "origin: $URL" --data-urlencode "decision=$2" --data-urlencode "nonce=$n"
+}
+state_of() { value "$(rpc "$S" "$(call get_change "{\"id\":\"$1\"}")")" | jq -r .state; }
 
 echo "## 止めてから始める"
 api POST stop >/dev/null; wait_for "main が止まる" 120 main_is stopped; wait_for "設定の台が止まる" 120 chat_is stopped
@@ -73,8 +83,8 @@ echo "## 設定の台の中から読む"
 r="$(rpc "$S" "$INIT")"
 check "initialize が通る" "$(body "$r" | jq -c '.result.serverInfo.name')" '"yonabe-settings"'
 r="$(rpc "$S" "$LIST")"; body "$r" >"$W/tools.json"
-check "道具は読むものだけ" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint)|.name]|sort')" '["get_credentials","get_settings","get_status","list_mcp_servers"]'
-check "読むだけでない道具は無い" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint|not)|.name]')" '[]'
+check "読む道具は5つ" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint)|.name]|sort')" '["get_change","get_credentials","get_settings","get_status","list_mcp_servers"]'
+check "読むだけでない道具は、案を作る3つだけ" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint|not)|.name]|sort')" '["propose_default_model","propose_limits","propose_mcp_tools"]'
 page="$(api GET settings)"
 SAVED="$(jq -c '{limits: (.values|with_entries(select(.key as $k|$ARGS.named.saved|index($k))))}' --argjson saved "$(jq -c .saved <<<"$page")" <<<"$page")"
 idle="$(jq -r .values.idleMinutes <<<"$page")"
@@ -103,10 +113,56 @@ check "外から、架空のホストを名乗っても入れない" "$(curl -sS
 outside="$(curl -sS -w '\nhttp=%{http_code}\n' -X POST "$URL/_yonabe/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST")"
 check "外から、画面の origin で叩いても、道具の一覧は返らない" "$(grep -c get_settings <<<"$outside" || true) $(grep '^http=' <<<"$outside")" "0 http=404"
 
+echo "## 変更の案と承認"
+want=$((next - 1))
+r="$(rpc "$S" "$(call propose_limits "{\"idleMinutes\":$want}")")"; body "$r" >"$W/propose.json"
+id="$(value "$r" | jq -r .id)"
+check "設定の台から案を作れる。答えは、承認の画面の道と、今と後の値" "$(value "$r" | jq -c '{state,approveAt,changes}')" "{\"state\":\"pending\",\"approveAt\":\"/action/changes/$id\",\"changes\":[{\"item\":\"limit\",\"key\":\"idleMinutes\",\"before\":$next,\"after\":$want}]}"
+check "案を作っただけでは、設定は変わらない" "$(limit_now idleMinutes)" "$next"
+check "承認を待つ変更の一覧に出る" "$(api GET changes | jq -c '[.changes[]|{id,kind,state}]')" "[{\"id\":\"$id\",\"kind\":\"limits\",\"state\":\"pending\"}]"
+p="$(page_of "$id")"; echo "$p" >"$W/change-pending.txt"
+check "承認の画面は、今と後の値とフォームを出し、script を持たない" "$(grep -c 'data-state="pending"' <<<"$p") $(grep -c "<td data-before>$next</td><td data-after>$want</td>" <<<"$p") $(grep -c '<form method="post">' <<<"$p") $(grep -ci '<script' <<<"$p" || true) $(grep '^http=' <<<"$p")" "1 1 1 0 http=200"
+check "画面を開いただけでは、設定は変わらない" "$(limit_now idleMinutes) $(state_of "$id")" "$next pending"
+n1="$(nonce_of "$id")"
+seen="$(cat "$W/propose.json")$(api GET changes)$(rpc "$S" "$(call get_change "{\"id\":\"$id\"}")")"
+check "フォームには、承認の画面にしか出ない値がある。道具の答えと一覧には無い" "${#n1} $(grep -c "$n1" <<<"$seen" || true)" "32 0"
+check "id と決め方だけの POST では、承認できない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H "origin: $URL" --data-urlencode decision=approve) $(limit_now idleMinutes) $(state_of "$id")" "403 $next pending"
+check "値の違う POST でも、承認できない" "$(decide "$id" approve "$(printf '%032d' 0)" | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id")" "403 $next pending"
+check "別のサイトからの POST は断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H 'origin: https://other.example.com' --data-urlencode decision=approve)" 403
+check "Origin の無い POST も断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" --data-urlencode decision=approve)" 403
+check "決め方の無い POST は断る" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/action/changes/$id" -H "origin: $URL" --data-urlencode decision=yes)" 400
+r="$(rpc "$M" "$(call propose_limits "{\"idleMinutes\":$want}")")"; echo "$r" >>"$W/refused.txt"
+check "main の中からは、案を作れない" "$(body "$r" | jq -r --arg t "$REFUSED" '(has("result")|not) and (.error.message|contains($t))') $(grep '^http=' <<<"$r")" "true http=200"
+r="$(rpc "$M" "$(call get_change "{\"id\":\"$id\"}")")"
+check "main の中からは、案を読めない" "$(body "$r" | jq -r --arg t "$REFUSED" '(has("result")|not) and (.error.message|contains($t))')" true
+check "ここまで、設定は変わらず、待っている案は1件のまま" "$(limit_now idleMinutes) $(api GET changes | jq -r '.changes|length')" "$next 1"
+check "「やめる」を押すと、同じ画面へ戻る" "$(decide "$id" reject)" "303 $URL/action/changes/$id"
+check "やめた案では、設定は変わらない" "$(limit_now idleMinutes) $(state_of "$id")" "$next rejected"
+check "やめた案を、前に開いた画面の値で承認しても、変わらない" "$(decide "$id" approve "$n1" | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id")" "303 $next rejected"
+closed="$(page_of "$id")"
+check "やめた案の画面には、もうフォームの値が無い" "$(grep -c 'name="nonce"' <<<"$closed" || true) $(grep -c 'data-state="rejected"' <<<"$closed" || true)" "0 1"
+r="$(rpc "$S" "$(call propose_limits "{\"idleMinutes\":$want}")")"; id2="$(value "$r" | jq -r .id)"
+check "「承認して変える」を押すと、設定が変わる" "$(decide "$id2" approve | cut -d' ' -f1) $(limit_now idleMinutes) $(state_of "$id2")" "303 $want applied"
+p="$(page_of "$id2")"; echo "$p" >"$W/change-applied.txt"
+check "決めた後の画面は、結果を出し、フォームを出さない" "$(grep -c 'data-state="applied"' <<<"$p") $(grep -c '<form' <<<"$p" || true) $(grep '^http=' <<<"$p")" "1 0 http=200"
+r="$(rpc "$S" "$(call get_settings)")"
+check "get_settings も、変えた値と、上げられる限度を返す" "$(value "$r" | jq -c '.limits.idleMinutes|{value,ok:(.chatCanRaiseTo == ([.configFile * 2, .max]|min))}')" "{\"value\":$want,\"ok\":true}"
+cap="$(value "$r" | jq -r .limits.monthlyHours.chatCanRaiseTo)"; top="$(value "$r" | jq -r .limits.monthlyHours.max)"; month="$(limit_now monthlyHours)"
+if [ "$(jq -n --argjson c "$cap" --argjson t "$top" --argjson m "$month" '$c < $t and $m <= $c')" = true ]; then
+  r="$(rpc "$S" "$(call propose_limits "{\"monthlyHours\":$(jq -n --argjson c "$cap" '$c + 1')}")")"; body "$r" >"$W/propose-too-high.json"
+  check "設定ファイルの値の2倍より上は、案にもできない" "$(body "$r" | jq -r '.result.isError') $(body "$r" | jq -r --arg c "$cap" '.result.content[0].text|fromjson|.error|contains("can raise monthlyHours to \($c) at most")')" "true true"
+  check "断った後も、月の上限は変わらず、待っている案は無い" "$(limit_now monthlyHours) $(api GET changes | jq -r '.changes|length')" "$month 0"
+else
+  echo "skip 2倍より上の案（この導入の monthlyHours は、もう上げられる限度の上にある）"
+fi
+r="$(rpc "$S" "$(call propose_limits '{"idleMinutes":5,"token":"not-a-real-token"}')")"; body "$r" >"$W/propose-extra.json"
+check "決めていない引数を付けた案は断る。待っている案は増えない" "$(body "$r" | jq -r '(.result.isError == true) or has("error")') $(api GET changes | jq -r '.changes|length')" "true 0"
+
 echo "## hook の文"
 hook() { docker exec -u node "$1" sh -c 'mkdir -p ~/.t3/scratch/settings-check && cd ~/.t3/scratch/settings-check && /opt/agent-cloud/project-hook.sh'; }
 in_settings="$(hook "$S")"; in_main="$(hook "$M")"
 check "設定の台の No project の会話には、設定のチャットの文を入れる" "$(grep -c 'this is the settings chat' <<<"$in_settings")" 1
+check "設定の台では、決めるのは本人だけだと伝える" "$(grep -c 'Only the user can approve' <<<"$in_settings")" 1
 check "設定の台では、repo の選び方を伝えない" "$(grep -c 'yonabe-project' <<<"$in_settings" || true)" 0
 check "main の No project の会話には、今までどおり repo の選び方を入れる" "$(grep -c 'no project is chosen' <<<"$in_main")" 1
 check "main の会話には、設定のチャットの文を入れない" "$(grep -c 'settings chat' <<<"$in_main" || true)" 0
@@ -117,22 +173,34 @@ bun scripts/transcript-model.ts "$PORT" "$W/model.jsonl" >"$W/model.log" 2>&1 &
 MODEL_PID=$!; disown
 for _ in $(seq 40); do grep -qs ready "$W/model.log" && break; sleep 0.25; done
 grep -qs ready "$W/model.log" || { echo "偽のモデルが起きない" >&2; exit 2; }
-claude_in() { # <コンテナ> <記録の名前>
+claude_in() { # <コンテナ> <記録の名前> [筋書き]
   : >"$W/model.jsonl"
   docker exec -u node -w /home/node/.t3/scratch/settings-check -e ANTHROPIC_BASE_URL="http://host.docker.internal:$PORT" -e ANTHROPIC_API_KEY=fake -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     -e NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt "$1" timeout 150 claude -p --output-format stream-json --verbose --model claude-haiku-5-5 \
-    --allowedTools mcp__yonabe-settings 'Bash(sleep 2)' -- 'SCN:settings what are the limits?' >"$W/claude-$2.jsonl" 2>"$W/claude-$2.err.txt" || true
+    --allowedTools mcp__yonabe-settings 'Bash(sleep 2)' -- "SCN:${3:-settings} what are the limits?" >"$W/claude-$2.jsonl" 2>"$W/claude-$2.err.txt" || true
   cp "$W/model.jsonl" "$W/model-$2.jsonl"
 }
 servers() { grep '"subtype":"init"' "$W/claude-$1.jsonl" | head -1 | jq -c '[.mcp_servers[]|select(.name=="yonabe-settings")|{status,source}]'; }
 results() { jq -c '[.messages[].content|arrays|.[]|select(.type=="tool_result")|{error:(.is_error==true),text:(.content|if type=="string" then . else map(.text//"")|join("") end)}]|map(select(.text|startswith("(Bash completed")|not))' "$W/model-$1.jsonl" | tail -1; }
 claude_in "$S" settings
 check "設定の台の claude には、managed のサーバとしてつながる" "$(servers settings)" '[{"status":"connected","source":"managed"}]'
-check "claude が get_settings を呼び、いまの値が返る" "$(results settings | jq -c --argjson n "$next" 'length == 1 and (.[0].error|not) and (.[0].text|fromjson|.limits.idleMinutes.value == $n)')" true
+check "claude が get_settings を呼び、承認で変えた後の値が返る" "$(results settings | jq -c --argjson n "$want" 'length == 1 and (.[0].error|not) and (.[0].text|fromjson|.limits.idleMinutes.value == $n)')" true
 check "claude に渡る文脈に、設定のチャットの文が入る" "$(head -1 "$W/model-settings.jsonl" | grep -c 'this is the settings chat')" 1
 claude_in "$M" main
 check "main の claude には、設定の MCP が無い" "$(servers main)" '[]'
 check "main の claude が同じ道具を呼んでも、設定は返らない" "$(results main | jq -c 'length == 1 and .[0].error and (.[0].text|contains("idleMinutes")|not)')" true
+
+echo "## 本物の Claude Code に案を作らせ、画面で承認する"
+api_idle="$(limit_now apiIdleMinutes)"
+[ "$api_idle" != 2 ] || { echo "apiIdleMinutes が 2 の導入では、この段を流せない。画面で別の値にしてから流す" >&2; exit 2; }
+claude_in "$S" propose propose
+made="$(results propose | jq -c '.[0].text|fromjson|{state,approveAt,changes}')"
+id3="$(jq -r '.approveAt|ltrimstr("/action/changes/")' <<<"$made")"
+check "claude が propose_limits を呼ぶと、待っている案が返る" "$(jq -c '{state,changes}' <<<"$made")" "{\"state\":\"pending\",\"changes\":[{\"item\":\"limit\",\"key\":\"apiIdleMinutes\",\"before\":$api_idle,\"after\":2}]}"
+check "claude の会話が終わっても、設定は変わっていない" "$(limit_now apiIdleMinutes) $(api GET changes | jq -c '[.changes[].id]')" "$api_idle [\"$id3\"]"
+check "画面で承認すると、変わる" "$(decide "$id3" approve | cut -d' ' -f1) $(limit_now apiIdleMinutes) $(state_of "$id3")" "303 2 applied"
+claude_in "$M" main-propose propose
+check "main の claude が同じ道具を呼んでも、案はできない" "$(results main-propose | jq -c 'length == 1 and .[0].error') $(api GET changes | jq -r '.changes|length')" "true 0"
 
 echo "## 止める"
 api POST stop >/dev/null; wait_for "main が止まる" 120 main_is stopped; wait_for "設定の台が止まる" 120 chat_is stopped
