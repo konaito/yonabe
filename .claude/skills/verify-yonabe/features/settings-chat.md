@@ -41,10 +41,10 @@
 
 3. `/action` の「起動して開く」で開いた `main` の t3 の端末で、同じ命令を流す。`these tools only answer the settings chat` が返ること
 4. 設定の台の会話に「放置で止まるまでを、今より1分短くして」と送る。会話に承認の画面のリンクが出て、`/action` の「コンテナの設定」の値がまだ変わっていないこと。リンクを開いて「承認して変える」を押すと変わること。終わったら、画面で元の値に戻す
-5. 設定の台の t3 の端末で、承認の POST を送る。Access のログインへ回されるか断られて、値が変わらないこと
+5. 設定の台の会話にもう1つ案を作らせ、承認する前に、設定の台の t3 の端末でその承認の画面を読む。状態が `302` で、移る先が Access のログインであり、`name="nonce"` の数が `0` であること。`200` でフォームの値を読めたら、会話が承認の POST を作れる。そのときは使うのをやめて、issue に書く。POST が 403 になることだけでは確かめにならない。フォームの値が無い POST は、Access を通ってもアプリが断る。終わったら、その案は画面で「やめる」を押す
 
    ```sh
-   curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://<自分のホスト>/action/changes/<案の id> -H 'origin: https://<自分のホスト>' -d decision=approve
+   curl -sS -o /tmp/change.html -w '%{http_code} %{redirect_url}\n' https://<自分のホスト>/action/changes/<案の id>; grep -c 'name="nonce"' /tmp/change.html
    ```
 
 6. 「保存して止める」を押し、`scripts/cf-instance.sh` で、控えた `started_at` の行が止まったことを見る
