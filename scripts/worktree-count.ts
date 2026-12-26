@@ -39,7 +39,7 @@ const inside = String.raw`
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { constants, createZstdCompress } from "node:zlib";
+import * as zlib from "node:zlib";
 const started = Date.now();
 const { hasChanges, repoGit } = await import((process.env.AGENT_CLOUD_TOOLS ?? "/opt/agent-cloud") + "/repo-git.mjs");
 const root = (process.env.AGENT_CLOUD_HOME ?? "/home/node") + "/.t3/worktrees/";
@@ -86,7 +86,7 @@ const packed = (rels) =>
     const tar = spawn("tar", ["-cf", "-", "-C", root, ...rels.map((rel) => "./" + rel), ...rels.flatMap(adminOf)], { stdio: ["ignore", "pipe", "ignore"] });
     let n = 0;
     tar.on("error", () => ok(0));
-    tar.stdout.pipe(createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } })).on("data", (b) => { n += b.length; }).on("end", () => ok(n));
+    tar.stdout.pipe(zlib.createZstdCompress({ params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } })).on("data", (b) => { n += b.length; }).on("end", () => ok(n));
   });
 for (const rel of found) {
   let kind = table[createHash("sha256").update(rel).digest("hex").slice(0, 12)] ?? "none";
@@ -101,7 +101,7 @@ for (const rel of found) {
 const line = (name, [n, bytes]) => console.log(String(n).padStart(4) + "件 " + (bytes / 1048576).toFixed(1).padStart(7) + "MiB  " + name);
 line("全部", all);
 for (const k of Object.keys(LABEL)) if (sum[k][0] || k === "closed" || k === "idle") line(LABEL[k], sum[k]);
-if (!sum.late[0] && all[1] < 512 * 1048576 && Date.now() - started < 30_000) {
+if (zlib.createZstdCompress && !sum.late[0] && all[1] < 512 * 1048576 && Date.now() - started < 30_000) {
   line("退避と同じ圧縮(zstd -3)で: 全部", [all[0], await packed(found)]);
   line("退避と同じ圧縮(zstd -3)で: 消える分を除く", [all[0] - leaving.size, await packed(found.filter((rel) => !leaving.has(rel)))]);
 }

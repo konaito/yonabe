@@ -310,6 +310,16 @@ const byId = (...xs: Session[]) => new Map(xs.map((x) => [x.threadId, x]));
 const sync = (list: ThreadList, prev: Map<string, Session>, details: Record<string, T3Thread> = {}, runs: Record<string, RunLink> = {}) =>
   syncedSessions({ list, details, prev, now, runOf: (id) => runs[id] });
 
+test("settledAt の無い前の版の行は、t3 の一覧が前と同じでも1回だけ書き直し、最後に動いた時刻を入れる（#5）", () => {
+  const before = session({ threadId: "a", pr: null, updatedAt: now - 8 * DAY });
+  const same = { threadId: "a", projectId: "p", title: before.title, status: before.status, createdAt: iso(before.createdAt), updatedAt: iso(before.updatedAt), link: `https://x.example.com${before.threadPath}`, settled: true, settledAt: iso(now - 15 * DAY) };
+  expect(idleIds(before)).toEqual([]);
+  const first = sync(listed([same]), byId(before));
+  expect(first).toEqual([{ ...before, settledAt: now - 15 * DAY }]);
+  expect(idleIds(...first)).toEqual(["a"]);
+  expect(sync(listed([same]), byId(...first))).toEqual([]);
+});
+
 test("一覧と前の控えから、書き直す行だけを返す。一覧を最後まで読めたときだけ、見えなくなった行に印を付ける", () => {
   const a = session({ threadId: "a" });
   const b = session({ threadId: "b" });
