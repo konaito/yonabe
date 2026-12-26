@@ -18,7 +18,7 @@ trap 'rm -f "$input"' EXIT
 cat > "$input"
 agent_context
 fail() {
-  echo "action: $1" >&2
+  echo "action app: $1" >&2
   exit 1
 }
 if [ "$AGENT" = 1 ] && [ -n "$RUN_FILE" ]; then

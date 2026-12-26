@@ -78,7 +78,7 @@ action の画面で過去のセッションを一覧し、開き直せるよう�
 
 | 対象 | 上限 | 超えたとき |
 | --- | --- | --- |
-| `items` の中の文字列1つ | 65,536文字 | 残りを切り、`(cut by action)` を足す。id を `dropped` に入れる |
+| `items` の中の文字列1つ | 65,536文字 | 残りを切り、`(cut by the action app)` を足す。id を `dropped` に入れる |
 | 1会話の `items` | JSON で2MiB | 古い項目を写さず、id を `dropped` に入れる |
 | 1会話の `view` | JSON で2,097,152文字 | 古い行を外し、id を `dropped` に入れる |
 | T3 Code の snapshot の答え | 8MiB | その会話を写さない。前の写しは残る |

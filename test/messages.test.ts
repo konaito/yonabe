@@ -146,3 +146,69 @@ test("枠が無くて会話の台を起こせないときの文は、画面に�
   expect(en).not.toContain("Stop one on the action page");
   expect(ja).not.toContain("action の画面でどれかを止める");
 });
+
+// 名前だけの action は、Claude Code には普通の語に読める（#122）。エージェントに渡す英語の文では、製品を the action app、/action の画面を the action page と書く。
+// 道具の名前（action-env）、道（/action）、ブランチ（action/…）、リンクの表示（[action](/action)）、引用符で囲んだ名前（"action"）は、前後の記号で名前だと分かるので通す
+const NAME = /(?<![\w$./=<>{-])action(?![\w/=<>}@-]|\.\w|\s*[=;])/g;
+const KINDS = /^ (?:app|page)\b/;
+function nameAlone(line: string): string[] {
+  const found: string[] = [];
+  for (const m of line.matchAll(NAME)) {
+    const before = line.slice(0, m.index);
+    const after = line.slice(m.index + m[0].length);
+    if (KINDS.test(after)) continue;
+    const inSentence = /[A-Za-z]+ $/.test(before) || (/[A-Za-z]+, $/.test(before) && after.startsWith(",")) || /^ [a-z]{2,}/.test(after);
+    const atHead = /(?:^|["'`])$/.test(before) && /^: [A-Za-z$]/.test(after);
+    if (inSentence || atHead) found.push(line.slice(Math.max(0, m.index - 40), m.index + 40).trim());
+  }
+  return found;
+}
+
+test("名前だけの action を見つける決まりは、文の中の名前に当たり、道具の名前、道、表示には当たらない（#122）", () => {
+  const alone = [
+    "Only action opens repositories.",
+    "never mention moving, switching, action, or what will happen next",
+    "is done right after you choose it, by action, so do not start on it",
+    "Answer questions about how this action is set up",
+    '"action: this host is not relayed\\n"',
+    "`action: ${text}\\n`",
+    "action: no project is chosen for this conversation yet.",
+    'echo "action: $1" >&2',
+    "this tool is only for Claude Code conversations in action.",
+    "action asks the owner for the values",
+    '"[hidden by action]"',
+    "Blocked by the action guard: ",
+    "requested through the action API.",
+    "saved for this repository in the action web UI",
+  ];
+  const named = [
+    "Only the action app opens repositories.",
+    "action app: this host is not relayed",
+    "send them to the action page (/action).",
+    "The Markdown link [action](/action) on its own line.",
+    "run `action-env need NAME...` with the names only",
+    "git push -u origin action/issue-12-abcd",
+    'clientInfo: { name: "action", version: "1" }',
+    "action.config.json (limits.containers), then deploy again",
+    "with the mcp__action-settings__ tools",
+    "const [cmd, group, action] = pos;",
+    "if (action === undefined) return;",
+    'mcpTool(token, "t3_pending_request", { action: "read", threadId })',
+  ];
+  for (const s of alone) expect([s, nameAlone(s).length > 0]).toEqual([s, true]);
+  for (const s of named) expect([s, nameAlone(s)]).toEqual([s, []]);
+});
+
+test("エージェントに渡す英語の文は、製品を the action app、画面を the action page と書く（#122）", () => {
+  // 人に見せる文（lib/messages.ts、設定の前に出る lib/access.ts）と、古い名前を受ける lib/legacy-names.ts は見ない
+  const forPeople = ["lib/messages.ts", "lib/access.ts", "lib/legacy-names.ts"];
+  const files = sourceFiles("lib", "routes", "middleware", "durable-objects", "container").filter((f) => !forPeople.includes(f));
+  expect(files.length).toBeGreaterThan(30);
+  const left: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(join(import.meta.dir, "..", f), "utf8");
+    const code = /\.(ts|mjs|js)$/.test(f) ? new Bun.Transpiler({ loader: "ts" }).transformSync(src) : src.replace(/(^|\s)#.*$/gm, "$1");
+    for (const l of code.split("\n")) for (const hit of nameAlone(l)) left.push(`${f}: ${hit}`);
+  }
+  expect(left).toEqual([]);
+});

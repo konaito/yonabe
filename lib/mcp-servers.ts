@@ -130,7 +130,7 @@ export const runsFor = (runs: ActiveRun[], from: EgressFrom): ActiveRun[] => (fr
  * 同じコンテナの中の要求からは、スレッドと run を見分けられない。そのコンテナで run が動いている間は、run に許したサーバだけを通す
  */
 export function refuseMcp(s: McpServer, runs: ActiveRun[], tool: string | null): string | null {
-  if (runs.length && !s.runs) return `action: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the action page.`;
-  if (tool !== null && !s.tools.some((t) => t.name === tool && t.allowed)) return `action: the tool "${tool}" of the MCP server "${s.name}" is not allowed. The owner can allow it on the action page.`;
+  if (runs.length && !s.runs) return `action app: the MCP server "${s.name}" is closed while an API run is active, because it is not allowed for API runs. Try again after the run ends, or allow it for API runs on the action page.`;
+  if (tool !== null && !s.tools.some((t) => t.name === tool && t.allowed)) return `action app: the tool "${tool}" of the MCP server "${s.name}" is not allowed. The owner can allow it on the action page.`;
   return null;
 }

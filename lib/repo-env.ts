@@ -132,11 +132,11 @@ export const envReadyText = (names: string[]) =>
  * 名前は checkName を通ったものだけが来る
  */
 export function needsEnvComment(r: Pick<Run, "id" | "branch" | "repo">, names: string[]): string {
-  return `Claude Code on action needs repository environment variables that are not set (run ${r.id}, branch ${r.branch}):
+  return `Claude Code on the action app needs repository environment variables that are not set (run ${r.id}, branch ${r.branch}):
 
 ${names.map((n) => `- \`${n}\``).join("\n")}
 
-The owner can set them on the action page, under Repository environment variables for ${r.repo}. When all of them are saved, action continues this run in the same session.
+The owner can set them on the action page, under Repository environment variables for ${r.repo}. When all of them are saved, the action app continues this run in the same session.
 
 Values are never written here.`;
 }

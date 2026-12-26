@@ -107,8 +107,8 @@ for m in "$INIT" "$LIST" "$(call get_settings)" "$(call get_credentials)"; do
   check "main からの ${what}は断る。HTTP は 200" "$(body "$r" | jq -r --arg t "$REFUSED" '(has("result")|not) and (.error.message|contains($t))') $(grep '^http=' <<<"$r")" "true http=200"
 done
 ext() { docker exec -i -u node "$1" curl -sS -m 30 -X POST https://mcp-gateway.internal/no-such-server -H 'content-type: application/json' --data-binary "$LIST" | jq -r .error.message; }
-check "設定の台からは、外部の MCP の中継も使えない" "$(ext "$S")" "action: external MCP servers are closed in the settings chat. Use them from another conversation."
-check "main からの外部の MCP の中継は、今までどおり登録を見て答える" "$(ext "$M")" "action: no such MCP server. It may have been removed on the action page."
+check "設定の台からは、外部の MCP の中継も使えない" "$(ext "$S")" "action app: external MCP servers are closed in the settings chat. Use them from another conversation."
+check "main からの外部の MCP の中継は、今までどおり登録を見て答える" "$(ext "$M")" "action app: no such MCP server. It may have been removed on the action page."
 check "外から、架空のホストを名乗っても入れない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/_action/settings" -H 'host: mcp-gateway.internal' -H 'content-type: application/json' -d "$LIST")" 403
 outside="$(curl -sS -w '\nhttp=%{http_code}\n' -X POST "$URL/_action/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST")"
 check "外から、画面の origin で叩いても、道具の一覧は返らない" "$(grep -c get_settings <<<"$outside" || true) $(grep '^http=' <<<"$outside")" "0 http=404"

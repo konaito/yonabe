@@ -159,7 +159,7 @@ test("案の道具が断るときは、道具のエラーとして英語の理�
   const { b, calls } = backend(c);
   const high = (await ask(SETTINGS_UNIT, "tools/call", { name: "propose_limits", arguments: { idleMinutes: 31 } }, b)).body.result;
   expect(high.isError).toBe(true);
-  expect(JSON.parse(high.content[0].text).error).toBe("action: The settings chat can raise idleMinutes to 30 at most, twice the value in the config file. To go higher, enter it on the action page.");
+  expect(JSON.parse(high.content[0].text).error).toBe("action app: The settings chat can raise idleMinutes to 30 at most, twice the value in the config file. To go higher, enter it on the action page.");
   const secret = "ghp_" + "a".repeat(36);
   const before = calls.length;
   const extra = await ask(SETTINGS_UNIT, "tools/call", { name: "propose_limits", arguments: { idleMinutes: 25, token: secret } }, b);
@@ -169,7 +169,7 @@ test("案の道具が断るときは、道具のエラーとして英語の理�
   const model = await ask(SETTINGS_UNIT, "tools/call", { name: "propose_default_model", arguments: { model: secret } }, b);
   expect(JSON.stringify(model.body)).not.toContain(secret);
   const missing = (await ask(SETTINGS_UNIT, "tools/call", { name: "get_change", arguments: { id: "chg_" + "0".repeat(24) } }, b)).body.result;
-  expect(JSON.parse(missing.content[0].text).error).toBe("action: There is no such settings change.");
+  expect(JSON.parse(missing.content[0].text).error).toBe("action app: There is no such settings change.");
   expect([kept.list, kept.set]).toEqual([[], []]);
 });
 

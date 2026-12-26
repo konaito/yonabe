@@ -181,7 +181,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | GraphQLのmutation | 許した名前で、入力のrepoに属するidが全部その台のrepoのものなら付ける |
 | ほかの道（`/repositories/<id>`、`/search/…`、`/user/repos`、`/orgs/…`、`/gists`など） | 付けない |
 
-範囲の外の読みは、目印を消して送る。公開のrepoは値なしで読める。非公開のrepoには、GitHubが404を返す。値なしの要求は、GitHubのIPごとの上限（1時間60回）に当たりうる。範囲の外の書き込みには、Workerが403と`action: this container only changes <owner/repo> on GitHub`を返す。どちらの場合も、Workers Logsに`egress narrowed: <台のid> <method> <ホスト><道>`の1行を出す。mutationを断ったときは、道の後ろにmutationの名前を出す。idの読めない要求に値を付けたときは、`egress unscoped: <method> <ホスト><道>`を出す。本番で`null`になるのは、古いコンテナと、Sandboxの名前を読めなかったときだけの見込みである。
+範囲の外の読みは、目印を消して送る。公開のrepoは値なしで読める。非公開のrepoには、GitHubが404を返す。値なしの要求は、GitHubのIPごとの上限（1時間60回）に当たりうる。範囲の外の書き込みには、Workerが403と`action app: this container only changes <owner/repo> on GitHub`を返す。どちらの場合も、Workers Logsに`egress narrowed: <台のid> <method> <ホスト><道>`の1行を出す。mutationを断ったときは、道の後ろにmutationの名前を出す。idの読めない要求に値を付けたときは、`egress unscoped: <method> <ホスト><道>`を出す。本番で`null`になるのは、古いコンテナと、Sandboxの名前を読めなかったときだけの見込みである。
 
 **GraphQL。** ghは、ほとんどの操作をGraphQLで行う。PRを作る`createPullRequest`は、repoを名前でなくnode id（`repositoryId`）で指す（gh 2.107.0の`api/queries_pr.go`）。本文の文字列からは、どのrepoへの操作かが決まらない。
 

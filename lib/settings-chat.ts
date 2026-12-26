@@ -35,13 +35,13 @@ export type ToolResult = { ok: true; value: Record<string, unknown> } | { ok: fa
 export const CALLS_PER_MINUTE = 60;
 const PAGE = "the action page (/action)";
 /** 設定の台から外部の MCP の中継へ送った要求に返す。設定の台の会話は list_mcp_servers でサーバの名前を読めるので、名前を置かないだけでは届く */
-export const EXTERNAL_MCP_CLOSED = "action: external MCP servers are closed in the settings chat. Use them from another conversation.";
+export const EXTERNAL_MCP_CLOSED = "action app: external MCP servers are closed in the settings chat. Use them from another conversation.";
 /** URL のクエリには鍵が入っていることがある。画面には出すが、モデルには渡さない */
 const withoutQuery = (url: string) => {
   const u = new URL(url);
   return u.search ? `${u.origin}${u.pathname}?…` : url;
 };
-export const NOT_THE_SETTINGS_CHAT = `action: these tools only answer the settings chat. Open it with "Open the settings chat" on ${PAGE}.`;
+export const NOT_THE_SETTINGS_CHAT = `action app: these tools only answer the settings chat. Open it with "Open the settings chat" on ${PAGE}.`;
 
 export type Credentials = {
   claude: { kind: string; savedAt: number } | null;
@@ -73,21 +73,21 @@ export class SettingsDesk {
     if (!fromSettingsUnit(from)) return { ok: false, error: NOT_THE_SETTINGS_CHAT };
     const now = Date.now();
     if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
-    if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, error: `action: too many calls to the settings tools (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
+    if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, error: `action app: too many calls to the settings tools (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
     if (tool === "get_settings") return { ok: true, value: await this.settings() };
     if (tool === "list_mcp_servers") return { ok: true, value: { servers: (await this.source.servers()).map((s) => ({ ...s, url: withoutQuery(s.url) })), changeOn: PAGE } };
     if (tool === "get_credentials") return { ok: true, value: await this.credentials() };
     if (tool === "get_status") return { ok: true, value: publicStatus(await this.source.status(), await this.source.model()) };
     if (isProposeTool(tool)) {
       const r = await this.changes.propose(tool, args);
-      return r.ok ? { ok: true, value: { ...changeValue(r.view), approveAt: r.view.path, next: NEXT } } : { ok: false, error: `action: ${render(r.error, "en")}.` };
+      return r.ok ? { ok: true, value: { ...changeValue(r.view), approveAt: r.view.path, next: NEXT } } : { ok: false, error: `action app: ${render(r.error, "en")}.` };
     }
     if (tool === "get_change") {
       const id = typeof args === "object" && args !== null ? (args as { id?: unknown }).id : null;
       const v = typeof id === "string" ? await this.changes.view(id) : null;
-      return v ? { ok: true, value: changeValue(v) } : { ok: false, error: `action: ${render({ code: "change_not_found" }, "en")}.` };
+      return v ? { ok: true, value: changeValue(v) } : { ok: false, error: `action app: ${render({ code: "change_not_found" }, "en")}.` };
     }
-    return { ok: false, error: `action: the settings tools have no tool named "${tool.slice(0, 64)}".` };
+    return { ok: false, error: `action app: the settings tools have no tool named "${tool.slice(0, 64)}".` };
   }
 
   private async settings() {

@@ -119,10 +119,10 @@ export class McpRegistry implements GatewayStore {
     const now = Date.now();
     if (tool !== null) {
       if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
-      if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, reason: `action: too many MCP calls (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
+      if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, reason: `action app: too many MCP calls (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
     }
     const s = await this.get(name);
-    if (!s) return { ok: false, reason: "action: no such MCP server. It may have been removed on the action page." };
+    if (!s) return { ok: false, reason: "action app: no such MCP server. It may have been removed on the action page." };
     const runs = await this.activeRuns();
     const reason = refuseMcp(s, runsFor(runs, from), tool);
     const call = tool === null ? null : crypto.randomUUID();

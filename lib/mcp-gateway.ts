@@ -30,13 +30,13 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 const isId = (v: unknown): v is Id => typeof v === "string" || (typeof v === "number" && Number.isInteger(v));
 const enc = new TextEncoder();
 
-const refused = (status: number, text: string, headers: Record<string, string> = {}) => new Response(`action: ${text}\n`, { status, headers });
+const refused = (status: number, text: string, headers: Record<string, string> = {}) => new Response(`action app: ${text}\n`, { status, headers });
 /** 断るときも HTTP は 200 にする。401 と 403 を返すと、Claude Code はそのサーバを認証待ちにする */
 const rpcError = (id: Id | null, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
 export function rebuild(m: unknown): { body: Json; id: Id | null; tool: string | null } | Response {
-  if (!isObject(m)) return rpcError(null, -32600, "action: send one JSON-RPC message at a time", 400);
-  if (m.id !== undefined && !isId(m.id)) return rpcError(null, -32600, "action: invalid JSON-RPC id", 400);
+  if (!isObject(m)) return rpcError(null, -32600, "action app: send one JSON-RPC message at a time", 400);
+  if (m.id !== undefined && !isId(m.id)) return rpcError(null, -32600, "action app: invalid JSON-RPC id", 400);
   const id = m.id ?? null;
   const params = isObject(m.params) ? m.params : {};
   const make = (p?: Json, tool: string | null = null) => ({ body: { jsonrpc: "2.0", ...(id === null ? {} : { id }), method: m.method as string, ...(p ? { params: p } : {}) }, id, tool });
@@ -47,13 +47,13 @@ export function rebuild(m: unknown): { body: Json; id: Id | null; tool: string |
   }
   if (m.method === "initialize") {
     const v = params.protocolVersion;
-    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return rpcError(id, -32602, "action: invalid protocolVersion");
+    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return rpcError(id, -32602, "action app: invalid protocolVersion");
     return make({ protocolVersion: v, capabilities: {}, clientInfo: CLIENT_INFO });
   }
   if (m.method === "ping") return make();
   if (m.method === "tools/list") return make(typeof params.cursor === "string" ? { cursor: params.cursor } : {});
   if (m.method === "tools/call") {
-    if (!isToolName(params.name)) return rpcError(id, -32602, "action: invalid tool name");
+    if (!isToolName(params.name)) return rpcError(id, -32602, "action app: invalid tool name");
     const progress = isObject(params._meta) && isId(params._meta.progressToken) ? { _meta: { progressToken: params._meta.progressToken } } : {};
     return make({ name: params.name, arguments: isObject(params.arguments) ? params.arguments : {}, ...progress }, params.name);
   }
@@ -90,7 +90,7 @@ export async function readText(body: ReadableStream<Uint8Array> | null, max: num
 
 const failed = (m: Json) => m.error !== undefined || (isObject(m.result) && m.result.isError === true);
 /** 上流が認証のヘッダをそのまま返しても、トークンをコンテナに入れない */
-const serialize = (m: Json, token: string) => JSON.stringify(m).replaceAll(token, "[hidden by action]");
+const serialize = (m: Json, token: string) => JSON.stringify(m).replaceAll(token, "[hidden by the action app]");
 
 type Finish = (outcome: McpCall["outcome"], bytes: number) => void;
 
@@ -131,7 +131,7 @@ function relayEvents(body: ReadableStream<Uint8Array>, g: Extract<McpGrant, { ok
             return c.close();
           }
           parser.feed(dec.decode(value, { stream: true }));
-          if (broken) throw new Error("action: the MCP server sent an event that is too large");
+          if (broken) throw new Error("action app: the MCP server sent an event that is too large");
         }
         c.enqueue(enc.encode(out.join("")));
         out = [];
@@ -170,7 +170,7 @@ export async function gateway(req: Request, from: EgressFrom, store: GatewayStor
     message = r;
   }
   const id = message?.id ?? null;
-  const fail = (text: string) => (id === null ? refused(502, text) : rpcError(id, -32000, `action: ${text}`));
+  const fail = (text: string) => (id === null ? refused(502, text) : rpcError(id, -32000, `action app: ${text}`));
 
   let g = await store.mcpOpen(name, message?.tool ?? null, from);
   if (!g.ok) return id === null ? new Response(null, { status: message ? 202 : 405 }) : rpcError(id, -32000, g.reason);
