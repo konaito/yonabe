@@ -19,6 +19,7 @@
 | 1本の会話に見せる画面 | [joined-chat.md](joined-chat.md) | `scripts/chat-check.sh` が「全部通った」。本物のターンで、地の文が出て、「戻す」で元の会話に戻る |
 | repo ごとの環境変数 | [repo-env.md](repo-env.md) | `scripts/repo-env-check.sh` が全部 ok。needs-env で終えた run が、画面で値を保存した後に同じスレッドで続いて PR を出す |
 | No project から repo を選んで始める、戻す | [project-link.md](project-link.md) | `scripts/project-link-check.sh` が PASS。1文で別の repo の会話が始まり、戻すと対象が止まって元の会話だけが残る |
+| 設定のチャット | [settings-chat.md](settings-chat.md) | `scripts/settings-chat-check.sh` が PASS。設定の台からは設定を読め、`main` のコンテナと外からは断られる |
 | 導入と消し方 | [install.md](install.md) | 導入前と消した後の一覧に、試験の名前も自分のイメージも残らない |
 
 機能を足したり、ボタンの名前を変えたりしたら、ここと各ファイルを直す（`/pstack:maintain-verification-skill`）。

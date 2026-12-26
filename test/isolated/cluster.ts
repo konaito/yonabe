@@ -84,6 +84,8 @@ export type Box = {
   starts: unknown[];
   /** container/task.mjs が run ごとに置く状態。コンテナが落ちると無くなる */
   tasks: Record<string, Task>;
+  /** 命令に最後に渡した環境変数。managed settings の MCP の drop-in は "mcp" */
+  given: Map<string, Record<string, string>>;
 };
 /** 偽の container/task.mjs が覚える1件。launch は start に渡った YONABE_TASK */
 export type Task = {
@@ -101,7 +103,7 @@ let ids = 0;
 const freshHome = (): Home => ({ environment: `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`, threads: {}, repos: [], claude: {} });
 export function boxOf(id: string): Box {
   let b = boxes.get(id);
-  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [], starts: [], tasks: {} }));
+  if (!b) boxes.set(id, (b = { id, up: false, home: freshHome(), boots: 0, runFiles: {}, log: [], tmp: new Map(), fail: new Set(), during: new Map(), envNeed: [], starts: [], tasks: {}, given: new Map() }));
   return b;
 }
 /** コンテナが落ちる。保存していないホームは無くなる */
@@ -121,6 +123,7 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     b.log.push("boot");
   }
   b.log.push(name);
+  b.given.set(line.includes("50-yonabe-mcp.json") ? "mcp" : name, envs);
   const failure = [...b.fail].find((f) => f === name || f.startsWith(`${name}: `));
   if (failure) throw new Error(failure === name ? `${name} failed` : failure);
   await b.during.get(name)?.();

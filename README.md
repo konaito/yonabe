@@ -20,6 +20,7 @@ Yonabe is an unofficial tool. It is not affiliated with, endorsed by, or support
 - Takes requests [over MCP](#using-it-from-claude-over-mcp), for example from Claude Code on your computer
 - Keeps [environment variables for each repository](#environment-variables-for-each-repository), and continues a run when you save the one it was missing
 - Lets Claude Code in the container use [external MCP servers](#external-mcp-servers) you add on the page. Their tokens stay outside the container
+- Answers questions about the current settings [in a chat](#settings-chat)
 - Saves the workspace, encrypted, to your own R2 bucket, and restores it on the next start
 - Stops by itself: after 15 idle minutes, after 6 hours in a row, and at 40 hours a month. You can [change these limits on the page](#changing-limits-on-the-page)
 - Lets in only the email addresses you choose, through Cloudflare Access
@@ -187,6 +188,18 @@ Both work like this:
 - **Recent tool calls** shows the server, tool, time and result size of the last 100 calls, not their arguments or results
 
 Conversations that started before you added a server do not see it. Start a new one. Details, in Japanese: [docs/07-mcp-gateway.md](docs/07-mcp-gateway.md).
+
+### Settings chat
+
+Press **Open the settings chat** on `/action` to open a chat for questions about the settings. Write something like "After how many minutes does it stop?" or "Which tools of the GitHub MCP server are allowed?", and Claude Code reads the current values and answers.
+
+- It can read the limits, such as the time before a stop, the default model, the MCP servers with their allowed tools, and which kinds of keys and tokens are saved. It cannot read the values of keys and tokens
+- Do not paste keys or tokens into the chat. The chat cannot store them, and a pasted value stays in the conversation history. Enter them in the fields on `/action`
+- The settings chat runs in a container of its own. Only chats in that container can use the tools that read the settings. Other chats and API runs cannot
+- That container counts toward the container limit and the monthly hours too. It stops after the same idle time as your other chats
+- That container gets no external MCP servers, no GitHub token and no repository environment variables. Ask for work in a repository in your usual chats
+
+Details, in Japanese: [docs/11-settings-chat.md](docs/11-settings-chat.md).
 
 ### Fixing an issue through the API
 

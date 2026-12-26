@@ -24,7 +24,7 @@ export const LEDGER_KEYS: readonly LedgerKey[] = ["apiKey", "githubRev", "mcpRev
 /** 台帳が台に置かせる値。トークンは目印だけで、値は入らない（lib/egress.ts） */
 export type Payload =
   | { what: "github"; github: Parameters<Container["applyGitHub"]>[0] }
-  | { what: "mcp"; names: string[] }
+  | { what: "mcp"; names: string[]; /** 設定の台に置く、設定のチャットの MCP（docs/11） */ settings?: true }
   | { what: "env"; repos: { repo: string; vars: Record<string, string> }[]; clear: boolean; strict: boolean };
 export type Pushed = Payload["what"];
 
@@ -112,7 +112,7 @@ export class Box {
   private put(p: Payload): Promise<void> {
     const run = this.queue.then(async () => {
       if (p.what === "github") await this.container.applyGitHub(p.github);
-      else if (p.what === "mcp") await this.container.applyMcp(p.names);
+      else if (p.what === "mcp") await this.container.applyMcp(p.names, p.settings === true);
       else {
         if (p.clear) await this.container.clearRepoEnv();
         for (const r of p.repos) await this.container.putRepoEnv(r.repo, r.vars);

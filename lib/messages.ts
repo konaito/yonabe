@@ -163,6 +163,10 @@ const ERRORS = {
     "Up to {max} containers can run at once, and {running} are running: {main} for conversations without a project, {runs} for API runs and {chats} for repository conversations. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
     "同時に動かせるコンテナは{max}台までで、いまはプロジェクトの無い会話の台{main}台と、API の run の台{runs}台と、repo の会話の台{chats}台の、合わせて{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
   ],
+  settings_chat_container_limit: [
+    "Up to {max} containers can run at once, and {running} are running. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
+    "同時に動かせるコンテナは{max}台までで、いまは{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
+  ],
   repo_month_limit: [
     "This month's container hours have reached the limit ({hours} hours). Raise the container hours per month in the container settings on this page, or wait until next month",
     "今月のコンテナの時間が上限（{hours}時間）に届いています。この画面の「コンテナの設定」で1か月の時間を増やすか、来月まで待ってください",
@@ -332,6 +336,12 @@ const HTML = {
   start: ["Start and open", "起動して開く"],
   open: ["Open", "開く"],
   stop: ["Save and stop", "保存して止める"],
+  chat_title: ["Settings chat", "設定のチャット"],
+  chat_note: [
+    "Ask about the settings of this Yonabe in a conversation: the limits, the default model, the MCP servers, and which keys and tokens are saved. It runs in its own container, which counts toward the container limit and this month's hours and stops after a while without a turn. Do not paste keys or tokens into the chat. Enter them on this page.",
+    "この Yonabe の設定を、会話でたずねられます。上限、既定のモデル、MCP のサーバ、保存してある鍵とトークンの種類が分かります。専用のコンテナで動き、同時に動かせる台数と今月の時間に数えます。ターンが無ければ、しばらくして止まります。鍵とトークンはチャットに貼らず、この画面の欄に入れてください。",
+  ],
+  chat_open: ["Open the settings chat", "設定のチャットを開く"],
   history: ["History", "履歴"],
   history_note: [
     "You can see the list while Yonabe is stopped. Press a session to open it. Yonabe starts first if needed.",
@@ -609,6 +619,9 @@ const SCRIPT = {
   failed: ["Failed ({status})", "失敗しました（{status}）"],
   status_failed: ["Could not read the state. If you have been signed out, reload this page", "状態を読めませんでした。ログインが切れていれば、このページを読み込み直してください"],
   run_containers: ["Containers working on API runs: {count}", "API の run で動いているコンテナ: {count}台"],
+  chat_starting: ["Starting the container for the settings chat. The chat opens when it is ready", "設定のチャットのコンテナを起こしています。起きたら開きます"],
+  chat_stopped: ["The container for the settings chat stopped before it was ready. Press the button again in a few minutes", "設定のチャットのコンテナが、起きる前に止まりました。数分待ってから、もう一度押してください"],
+  chat_slow: ["It is taking a long time. Reload this page and press the button again", "時間がかかっています。このページを読み込み直して、もう一度押してください"],
   starting_for: ["{sec}s elapsed", "{sec}秒経ちました"],
   turn_active: ["A turn is running", "ターンが動いています"],
   stops_at: ["Stops at {time} unless a turn starts", "{time} までにターンが始まらなければ止まります"],

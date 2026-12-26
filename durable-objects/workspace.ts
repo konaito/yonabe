@@ -173,6 +173,7 @@ import {
   resumable,
   type RepoEnv,
 } from "../lib/repo-env";
+import { isSettingsUnit, SETTINGS_UNIT, SettingsDesk, settingsPayload } from "../lib/settings-chat";
 import { PERSON, PERSON_SCOPE, refuseRun, refuseSession, refuseText, repoAllowed, scopeOf, type TokenScope } from "../lib/token-scope";
 import { unitContainer } from "../lib/units";
 
@@ -322,16 +323,23 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.ledgerOnly();
     if (!LEDGER_KEYS.includes(key)) throw new Error(`not a ledger key: ${key}`);
     await this.fleet.known(id);
+    if (isSettingsUnit(id) && (key === "claudeConfig" || key === "t3Providers")) return undefined;
     return this.kv.get(key);
   }
   async unitPayload(id: string, what: Pushed): Promise<Payload> {
     await this.ledgerOnly();
     await this.fleet.known(id);
+    if (isSettingsUnit(id)) return settingsPayload(what);
     if (what === "github") return this.githubPayload();
     if (what === "mcp") return { what, names: await this.mcp.names() };
     const repos: { repo: string; vars: Record<string, string> }[] = [];
     for (const e of await this.allEnvs()) if (Object.keys(e.vars).length) repos.push({ repo: e.repo, vars: await this.plainEnv(e) });
     return { what: "env", repos, clear: true, strict: false };
+  }
+  /** 動いている台に置き直す。設定の台の中身は起動のときに決まり、台帳の値を変えても変わらない（docs/11） */
+  private toUnits(payload: () => Promise<Payload>) {
+    let shared: Promise<Payload> | undefined;
+    return this.fleet.push(async (id) => (isSettingsUnit(id) ? null : (shared ??= payload())));
   }
   async unitBeat(id: string, session: string) {
     await this.ledgerOnly();
@@ -494,7 +502,8 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * 人が main 以外の台を開く。止まった台の画面の「起こす」、履歴の「開く」、画面の「リポジトリを開く」（#97）、No project の会話から始める repo の会話（#63）が呼ぶ。
+   * 人が main 以外の台を開く。止まった台の画面の「起こす」、履歴の「開く」、画面の「リポジトリを開く」（#97）、No project の会話から始める repo の会話（#63）、
+   * 画面の「設定のチャットを開く」（#8）が呼ぶ。
    * 数え方は main と同じ。上限に当たれば起こさず理由を返す
    */
   private async openUnit(id: string): Promise<Result> {
@@ -610,6 +619,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   /** 新しい台の id を決めたときに1回だけ書く。#63 の会話の台も、つなぎを作るときにここを呼ぶ */
   private async bindUnitRepo(id: string, repo: string) {
+    if (isSettingsUnit(id)) throw new Error("the settings container never opens a repository");
     const k = unitRepoKey(id);
     if (!(await this.kv.get(k))) await this.kv.put(k, { repo });
   }
@@ -634,7 +644,7 @@ class WorkspaceObject extends DurableObject<Env> {
   /** 動いているコンテナのトークンを入れ替える。入れ替えられなければ、古いものを残さないように止める */
   private async githubChanged() {
     await this.kv.put("githubRev", crypto.randomUUID());
-    await this.fleet.push(() => this.githubPayload());
+    await this.toUnits(() => this.githubPayload());
     if ((await this.session())?.phase !== "running") return;
     this.ctx.waitUntil(this.writeClues());
     try {
@@ -718,7 +728,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   private async mcpChanged() {
     await this.kv.put("mcpRev", crypto.randomUUID());
-    await this.fleet.push(async () => ({ what: "mcp", names: await this.mcp.names() }));
+    await this.toUnits(async () => ({ what: "mcp", names: await this.mcp.names() }));
     if ((await this.session())?.phase === "running") await this.applyMcp();
   }
   private mcpQueue: Promise<unknown> = Promise.resolve();
@@ -733,6 +743,46 @@ class WorkspaceObject extends DurableObject<Env> {
     });
     this.mcpQueue = run;
     return run;
+  }
+
+  // ---- 設定のチャット（lib/settings-chat.ts、docs/11-settings-chat.md）
+
+  private readonly desk = new SettingsDesk({
+    limits: async () => {
+      const o = await this.overrides();
+      return { values: effectiveLimits(this.env, o), file: fileLimits(this.env), saved: Object.keys(o), range: LIMIT_RANGE, disabled: this.env.AGENT_CLOUD_DISABLED === "1" };
+    },
+    containers: containerLimit(this.env),
+    model: () => this.defaultModel(),
+    servers: async () => (await this.mcp.view()).servers,
+    credentials: async () => {
+      const [key, tokens, chosen] = await Promise.all([this.kv.get<StoredKey>("apiKey"), this.tokens(), this.kv.get<Chosen>("githubDefault")]);
+      const main = defaultOf(tokens, chosen);
+      return {
+        claude: key ? { kind: key.kind ?? "api-key", savedAt: key.savedAt } : null,
+        github: tokens.map((t) => ({ owner: t.owner, kind: t.kind, savedAt: t.savedAt, isDefault: t === main })),
+      };
+    },
+    status: () => this.status(),
+  });
+
+  /** コンテナの外向きの通信を受ける入口（lib/settings-mcp.ts）だけが呼ぶ */
+  async settingsTool(from: EgressFrom, tool: string, args: unknown) {
+    await this.ledgerOnly();
+    return this.desk.call(from, tool, args);
+  }
+  /** 画面の「設定のチャットを開く」。設定の台を起こすだけで、会話は起こさない */
+  async openSettingsChat(): Promise<Result> {
+    await this.ledgerOnly();
+    const r = await this.openUnit(SETTINGS_UNIT);
+    if (r.ok || typeof r.error === "string" || r.error.code !== "container_limit") return r;
+    const { max, running } = await this.slots();
+    return { ok: false, error: msg("settings_chat_container_limit", { max, running }) };
+  }
+  /** 画面が、設定の台が起きるのを待つ間に読む */
+  async settingsChatView(): Promise<{ phase: Phase; error: Text | null; environment: string | null }> {
+    await this.ledgerOnly();
+    return { ...(await this.unit(SETTINGS_UNIT).unitView()), environment: await this.environmentOf(SETTINGS_UNIT) };
   }
 
   /** 預かったトークンで読める repo。読めなかったトークンは、owner と理由を返す */
@@ -953,7 +1003,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
   private async slots() {
     const ids = Object.keys(await this.fleet.units());
-    const chats = ids.filter(isLinkUnit).length;
+    const chats = ids.filter((id) => isLinkUnit(id) || isSettingsUnit(id)).length;
     const phase = (await this.session())?.phase;
     const main = phase && phase !== "stopped" ? 1 : 0;
     return { max: containerLimit(this.env), running: main + ids.length, main, runs: ids.length - chats, chats };
@@ -1384,7 +1434,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const after: RepoEnv = { ...before, vars: { ...before.vars, [name]: { box: await seal(value, this.env.AGENT_CLOUD_SECRET, "repo-env"), savedAt: Date.now() } }, need };
     await this.storeEnv(after);
     await this.note("env-saved", { repo: after.repo, name });
-    await this.fleet.push(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: false }));
+    await this.toUnits(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: false }));
     const applied = await this.writeEnv(after.repo, plain);
     return { ok: true, applied, continued: await this.continueAfterEnv(before, after, name) };
   }
@@ -1404,7 +1454,7 @@ class WorkspaceObject extends DurableObject<Env> {
     await this.note("env-deleted", { repo: after.repo, name });
     // 消した値を動いているコンテナに残さない。書き直せなければ止める（GitHub のトークンを消したときと同じ）
     const plain = await this.plainEnv(after);
-    await this.fleet.push(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: true }));
+    await this.toUnits(async () => ({ what: "env", repos: [{ repo: after.repo, vars: plain }], clear: false, strict: true }));
     if (!(await this.writeEnv(after.repo, plain))) await this.life.stop("key-changed");
     return { ok: true };
   }
@@ -1660,7 +1710,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const run = runs.find((r) => r.threadId === threadId);
     if (run) return run.container;
     const row = await this.kv.get<HistoryEntry>(`sess:${threadId}`);
-    return row && ownerOf(row) !== MAIN_CONTAINER ? row.container : undefined;
+    return row && ownerOf(row) !== MAIN_CONTAINER && !isSettingsUnit(row.container) ? row.container : undefined;
   }
 
   /**
@@ -1693,6 +1743,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const active = await this.activeRuns();
     if (active.filter((r) => r.state === "queued").length >= l.queuedRuns) return { status: 429, error: msg("queue_full", { count: l.queuedRuns }) };
     if (idemKey) run.idempotencyKey = idemKey;
+    if (isSettingsUnit(run.container)) throw new Error("runs never go to the settings container");
     if (run.container === containerIdOf(run.id)) await this.bindUnitRepo(run.container, run.repo);
     await this.putRun(run);
     if (idemKey) await this.kv.put(idemKey, run.id);
@@ -1767,7 +1818,8 @@ class WorkspaceObject extends DurableObject<Env> {
     const twice = await again();
     if (twice) return twice;
     const runs = await this.listRuns({ limit: KEEP_RUNS });
-    const threadId = findByPr(runs, await this.sessionList(), req.repo, req.pr, pull.head);
+    // 履歴の行は台が送る。設定の台の行から run の置き場を決めると、run が設定の道具に届く（docs/11）
+    const threadId = findByPr(runs, (await this.sessionList()).filter((x) => !isSettingsUnit(x.container)), req.repo, req.pr, pull.head);
     if (!threadId && !req.new) return { status: 404, error: msg("pr_session_not_found", { repo: req.repo, pr: req.pr }) };
     const now = Date.now();
     const id = newRunId(now);

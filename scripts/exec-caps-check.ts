@@ -310,6 +310,11 @@ git -C ${P}/sub config core.fsmonitor '${EVIL} submodule'; echo x > ${P}/sub/x`,
   await attack("applyT3Defaults", { ...link("~/.t3/userdata/settings.json.yonabe", SETTINGS), act: () => w.applyT3Defaults("claude-opus-5-5", null) });
   await attack("applyGitHub", { ...link(`${RUN}/github.next`, "/etc/claude-code"), act: () => w.applyGitHub({ default: null, tokens: [] }) });
   await attack("applyMcp（root のまま流す）", { works: true, plant: "true", act: () => w.applyMcp([]) });
+  await w.applyMcp(["notes"]);
+  const loose = talk("d=/etc/claude-code/managed-settings.d; for p in $d $d/50-yonabe-mcp.json; do [ -w $p ] && echo $p; done; echo '{}' > $d/99-added.json 2>/dev/null && echo added $d/99-added.json; true").trim();
+  loose ? ng("applyMcp が置いた managed settings を、会話から書き換える", loose.split("\n")) : ok("applyMcp が置いた managed settings を、会話から書き換える");
+  root("rm -f /etc/claude-code/managed-settings.d/99-added.json");
+  await w.applyMcp([]);
 
   console.log("## 3. Worker が渡す値を /proc から読む");
   const key = randomBytes(32).toString("base64");

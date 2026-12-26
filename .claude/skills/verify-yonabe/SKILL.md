@@ -63,6 +63,7 @@ bun run check       # 未ログインが全部断られる
 | `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |
 | `scripts/mcp-gateway-check.sh` | 手元だけ。外部の MCP の中継を、登録から消すまで通しで見る（`features/mcp-gateway.md`） |
 | `scripts/mcp-oauth-check.sh [画像の置き場]` | 手元だけ。OAuth でログインする外部の MCP を、偽のサービスを相手に「つなぐ」から消すまで通しで見る。vite も自分で起こす（`features/mcp-oauth.md`） |
+| `scripts/settings-chat-check.sh [置き場]` | 手元だけ。設定のチャットの台を起こし、その台の中からは設定を読め、`main` の中と外からは読めないことを見る。本物の Claude Code も偽のモデルで動かす。鍵は要らず、課金されない（`features/settings-chat.md`） |
 | `scripts/project-link-check.sh` | 手元の Docker だけ。No project の会話の hook と道具、t3 の文書に無い `/ws` の口を見る。t3 の版を上げるときは必ず流す（`features/project-link.md`） |
 | `scripts/codex-hook-check.sh` | 手元の Docker だけ。本物の Codex と t3 を偽のモデルで動かし、`/etc/codex/requirements.toml` の hook が `pull_request_merge` を止めることを見る。権限が Auto の会話で、コマンドがサンドボックスの中で動き、歯止めが付くことも見る。t3 か Codex の版を上げるときは必ず流す（docs/09 の「歯止め」） |
 | `scripts/routing-check.sh [置き場]` | 手元の Docker と agent-browser。t3 を2台起こし、要求の行き先の決め方、t3 より先に動くスクリプト、止まった台の画面を見る。モデルは偽物で、課金されない。t3 の版を上げるときと、`lib/routing.ts`、`lib/relay.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js` を変えたときに流す |

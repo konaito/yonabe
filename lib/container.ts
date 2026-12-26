@@ -10,6 +10,7 @@ import { EGRESS_CA } from "./egress-intercept";
 import { dropCaps, type Hide } from "./exec-caps";
 import { archiveFailure, type Head, saysNoThread } from "./links";
 import { managedMcp } from "./mcp-servers";
+import { settingsManagedMcp } from "./settings-chat";
 import { AppError, msg, textOf } from "./messages";
 import type { ThreadCopy } from "./transcript";
 import { askedOf, holdingTasks, type Asked } from "./runs";
@@ -152,13 +153,15 @@ export function containerOf(id: string) {
 
   /**
    * 登録した MCP を、managed settings の drop-in で Claude Code に渡す。歯止めの入った managed-settings.json は書き換えない。
-   * 次に始まる claude から効く。/etc は退避に入らないので、起こすたびに置き直す。登録が無ければ、ファイルを置かない
+   * 次に始まる claude から効く。/etc は退避に入らないので、起こすたびに置き直す。登録が無ければ、ファイルを置かない。
+   * 設定の台には、外部の MCP の名前を置かず、設定のチャットの MCP だけを置く（docs/11）。
+   * exec の umask が 0 の実行環境がある（手元の docker exec）。置き場を作る前に umask を決めないと、会話が置き場に自分の drop-in を足せる
    */
-  const applyMcp = (names: string[]) =>
-    run(["sh", "-c", 'd=/etc/claude-code/managed-settings.d; f=$d/50-yonabe-mcp.json; if [ -z "$YONABE_MCP" ]; then rm -f "$f"; exit; fi; mkdir -p "$d" && umask 022 && printf "%s\\n" "$YONABE_MCP" > "$f.tmp" && mv "$f.tmp" "$f"'], {
+  const applyMcp = (names: string[], settings = false) =>
+    run(["sh", "-c", 'umask 022; d=/etc/claude-code/managed-settings.d; f=$d/50-yonabe-mcp.json; if [ -z "$YONABE_MCP" ]; then rm -f "$f"; exit; fi; mkdir -p "$d" && chmod 755 "$d" && printf "%s\\n" "$YONABE_MCP" > "$f.tmp" && mv "$f.tmp" "$f"'], {
       timeoutMs: 30_000,
       user: "root",
-      env: { YONABE_MCP: names.length ? JSON.stringify(managedMcp(names)) : "" },
+      env: { YONABE_MCP: settings ? JSON.stringify(settingsManagedMcp()) : names.length ? JSON.stringify(managedMcp(names)) : "" },
     });
 
   // ---- repo ごとの環境変数

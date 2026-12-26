@@ -41,7 +41,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 本番では、`node`のexecもrootと同じcapabilityを持って始まる。t3とその子からは`container/start-t3.sh`が、Workerのコマンドからは`lib/container.ts`の`run()`が外す（docs/03）。手元のDockerはどのexecにも持たせないので、権限が関わる変更は、`scripts/prod-shape.sh`で本番の形を作って試す
 - コンテナのコマンドは`run()`だけから流す。`user: "root"`か`hide: "values"`を足すときは、会話が書き換えられるコードを動かさないことを確かめ、docs/03の表と`test/container.test.ts`を直す。repoの中でgitを流すときは`container/repo-git.mjs`を使う。この3つと`container/sandbox-shim.sh`を変えたときは`bun scripts/exec-caps-check.ts <イメージ>`を流す
 - repoを開くのはDurable Objectだけで、APIのrunはalarmの中の`lib/run-driver.ts`、画面の「リポジトリを開く」（`openRepo`、`lib/repo-job.ts`）とNo projectの会話は、専用の台のalarmの中の`lib/box.ts`の`linkTick`が開く。`main`でcloneするのは、`main`に置いてあるrunだけである。1台の中ではalarmの中で順に動き、同時にcloneしない
-- APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておくので、`limits.containers`の最小は2である。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。人が台を起こすのは、同じファイルの`openUnit`だけにする（止まった台の画面の「起こす」と、履歴の「開く」。#58。画面の「リポジトリを開く」。#97。No projectの会話から始めるrepoの会話。#63）。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。`main`で動くrunは、`main`にある会話への続きと、前の版が`main`に並べたものだけである（#96）
+- APIのrunは会話ごとに専用のコンテナで動く（docs/10の「runの台」）。1台は`main`のために空けておくので、`limits.containers`の最小は2である。runの台を起こすのは`durable-objects/workspace.ts`の`dispatchRuns`だけにする。人が台を起こすのは、同じファイルの`openUnit`だけにする（止まった台の画面の「起こす」と、履歴の「開く」。#58。画面の「リポジトリを開く」。#97。No projectの会話から始めるrepoの会話。#63。画面の「設定のチャットを開く」。#8）。コンテナの操作は台が自分のalarmで行い、記録、GitHub、次の手の判断は台帳が行う。`main`で動くrunは、`main`にある会話への続きと、前の版が`main`に並べたものだけである（#96）
 - 止める条件（15分、6時間、月40時間、2台）を変えるときは`lib/limits.ts`と`test/limits.test.ts`を一緒に直す
 - alarm、タイマー、再試行、ループ、SQLを足すか変えたら、`CONTRIBUTING.ja.md`の「課金が止まらなくなる書き方」を確かめる
 - コンテナの歯止め（既定のブランチへのpush、force push、マージ、トークンの表示などを止める）はコマンドを見るだけで、回り道がある。値は読めなくても、中継を通してトークンの権限で操作できる。文書とREADMEでそう書き、GitHubのブランチの保護と、repoを絞ったfine-grainedのトークンを勧める
@@ -53,6 +53,14 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
 - コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
 - OAuthでログインする外部のMCPは`lib/mcp-sign-in.ts`と`lib/mcp-oauth.ts`が扱う。更新は呼び出しのときだけ、サーバごとに1つずつ行う。同じrefresh tokenを2回送ると、ログインごと取り消すサービスがある
+
+## 設定のチャット
+
+- 決まりは`docs/11-settings-chat.md`にある。設定を読む道具のMCPは、専用の台`settings`のClaude Codeにだけ渡す。台の見分けは`lib/settings-chat.ts`の`isSettingsUnit`の1か所にする
+- 設定のMCPの入口は、コンテナの外向きの通信を受ける`middleware/00.egress.ts`だけにする。`routes/`に置かない。要求を出したコンテナが`settings`でなければ、`lib/settings-mcp.ts`と台帳の両方で断る
+- 設定の台には、外部のMCP、GitHubのトークンの目印、repoの環境変数、`main`の`~/.claude`の写しを渡さない。台に配るものを足すときは、`settingsPayload`と`unitRead`を直す。run、つなぎ、repoを設定の台に置かない
+- 道具は、鍵とトークンの値を返さず、受けない。値を入れるのは`/action`の欄だけにする
+- `lib/settings-chat.ts`、`lib/settings-mcp.ts`、`container/project-hook.sh`の設定のチャットの文を変えたときは、`scripts/settings-chat-check.sh`を流す
 
 ## No projectの会話からrepoを選ぶ
 

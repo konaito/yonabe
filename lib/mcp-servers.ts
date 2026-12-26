@@ -55,8 +55,8 @@ export const PRESETS = [
 export const presetScope = (url: string): string | null => PRESETS.find((p) => p.url === url)?.scope ?? null;
 
 export const SERVER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
-/** t3 が渡す MCP と、Claude Code が予約している名前（code.claude.com/docs/en/mcp） */
-const RESERVED = new Set(["t3-code", "workspace", "claude-in-chrome", "computer-use", "claude-preview", "claude-browser"]);
+/** t3 が渡す MCP、Claude Code が予約している名前（code.claude.com/docs/en/mcp）、設定のチャットの MCP（lib/settings-chat.ts の SETTINGS_MCP_NAME） */
+const RESERVED = new Set(["t3-code", "workspace", "claude-in-chrome", "computer-use", "claude-preview", "claude-browser", "yonabe-settings"]);
 const TOOL = /^[A-Za-z0-9_.\-/]{1,128}$/;
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 
