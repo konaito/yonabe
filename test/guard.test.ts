@@ -458,7 +458,7 @@ describe("Claude Code の作業の全部（画面のスレッド）", () => {
   for (const [name, c] of BLOCKED) {
     test(`止める: ${name}`, () => {
       const r = hook(fix(c));
-      expect(r.err).toContain("Blocked by the action guard");
+      expect(r.err).toContain("Blocked by the action app guard");
       expect(r.code).toBe(2);
     });
   }
@@ -473,7 +473,7 @@ describe("run のスレッド（/runs/mcp_run-1 がある）", () => {
   for (const [name, c] of [...RUN_BLOCKED, ...RUN_LABELS, ...BLOCKED.slice(0, 5)]) {
     test(`止める: ${name}`, () => {
       const r = hook(fix(c), RUN);
-      expect(r.err).toContain("Blocked by the action guard");
+      expect(r.err).toContain("Blocked by the action app guard");
       expect(r.code).toBe(2);
     });
   }
@@ -489,7 +489,7 @@ describe("gh のラッパーから（node guard.mjs gh …）", () => {
     for (const a of [["pr", "merge", "3"], ["pr", "review", "3", "--approve"], ["auth", "token"], ["auth", "status", "--show-token"], ["x-ext"], ["repo", "edit", "--visibility", "public"], ["api", "-X", "PUT", "repos/a/b/pulls/1/merge"]]) {
       const r = ghMode(a);
       expect([a.join(" "), r.code]).toEqual([a.join(" "), 2]);
-      expect(r.err).toContain("Blocked by the action guard");
+      expect(r.err).toContain("Blocked by the action app guard");
     }
   });
   test("通す: PR の作成、読むもの、gh auth status", () => {
@@ -525,7 +525,7 @@ describe("t3 のラッパーから（node guard.mjs t3 …）", () => {
     ]) {
       const r = t3Mode(a);
       expect([a.join(" "), r.code]).toEqual([a.join(" "), 2]);
-      expect(r.err).toContain("Blocked by the action guard");
+      expect(r.err).toContain("Blocked by the action app guard");
     }
   });
   test("通す: 作業に要る命令、読むだけの list、使い方と版の表示", () => {
@@ -554,7 +554,7 @@ describe("Codex の PreToolUse の hook から（node guard.mjs codex）", () =>
     ] as const) {
       const r = codex(tool, input);
       expect([tool, r.code]).toEqual([tool, 2]);
-      expect(r.err).toContain("Blocked by the action guard");
+      expect(r.err).toContain("Blocked by the action app guard");
     }
   });
   test("通す: t3 のほかの道具、ほかのサーバ、シェル", () => {

@@ -5,5 +5,5 @@ node /opt/agent-cloud/hooks/guard.mjs
 rc=$?
 [ "$rc" = 0 ] && exit 0
 [ "$rc" = 2 ] && exit 2
-echo "action guard: blocked because the guard failed (exit $rc)" >&2
+echo "action app guard: blocked because the guard failed (exit $rc)" >&2
 exit 2

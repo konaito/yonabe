@@ -51,7 +51,7 @@ function access(url: URL, method: string): Access {
 
 const lower = (s: string) => s.toLowerCase();
 const changes = (repo: string | null) =>
-  repo ? `action: this container only changes ${repo} on GitHub\n` : "action: this container has no GitHub repository to change\n";
+  repo ? `action app: this container only changes ${repo} on GitHub\n` : "action app: this container has no GitHub repository to change\n";
 
 /** 目印の付いた GitHub への要求を、台の範囲で決める。body は settingsChange が読んだ GraphQL の本文 */
 export async function narrow(req: Request, body: string | undefined, scope: Scope, nodeRepos: NodeRepos): Promise<Narrowed> {

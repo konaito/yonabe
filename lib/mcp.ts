@@ -48,7 +48,7 @@ function server(backend: RunsBackend & MetaBackend, who: Caller, origin: string,
   const failed = (error: Text, run?: object): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify({ ...errorBody(error, lang), ...(run ? { run } : {}) }) }], isError: true });
   const s = new McpServer(
     { name: "action", version: "1.0.0" },
-    { instructions: "action runs Claude Code in the owner's Cloudflare account. create_run sends a GitHub issue to it and returns at once. The run works for up to about 30 minutes and opens a pull request. Use get_run to see its state, pull request and error. list_sessions, get_session and get_status only read: past sessions, the container, and usage limits." },
+    { instructions: "The action app runs Claude Code in the owner's Cloudflare account. create_run sends a GitHub issue to it and returns at once. The run works for up to about 30 minutes and opens a pull request. Use get_run to see its state, pull request and error. list_sessions, get_session and get_status only read: past sessions, the container, and usage limits." },
   );
   s.registerTool(
     "create_run",

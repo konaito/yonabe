@@ -45,11 +45,11 @@ const T3_TOOL_MARK = "[T3 Code:";
 class Fail extends Error {}
 
 const REDIRECT = `Instead, reply in the user's language with these three parts and nothing else:
-1. One sentence: work in a repository starts from a new conversation without a project, which they open with the Open button on the action page (it is labeled Start and open while action is stopped).
+1. One sentence: work in a repository starts from a new conversation without a project, which they open with the Open button on the action page (it is labeled Start and open while the action app is stopped).
 2. The Markdown link [action](/action) on its own line.
 3. Their request copied word for word in a fenced code block, so they can paste it in the new conversation.
-Never say that a repository was chosen. Do not mention sessions, threads, containers, or how action works inside.`;
-const ELSEWHERE = `action: this conversation has no project, and work in a repository cannot be started from it. Answer messages that are not about a repository here. When a message asks for anything about one of the user's repositories (its code, README, issues, pull requests or state included), do not do it here: do not clone, open or search repositories, and do not run action-project.
+Never say that a repository was chosen. Do not mention sessions, threads, containers, or how the action app works inside.`;
+const ELSEWHERE = `action app: this conversation has no project, and work in a repository cannot be started from it. Answer messages that are not about a repository here. When a message asks for anything about one of the user's repositories (its code, README, issues, pull requests or state included), do not do it here: do not clone, open or search repositories, and do not run action-project.
 ${REDIRECT}`;
 const NOT_HERE = `nothing was started. Work in a repository cannot be started from this conversation, and this command does nothing here.
 ${REDIRECT}`;
@@ -140,7 +140,7 @@ function undone(thread) {
   const miss = back.filter((r) => !hit.includes(r));
   const it = (list) => (list.length > 1 ? "one of them" : "it");
   return [
-    `action: the user undid your choice of ${back.join(", ")}. That work is already stopped and its messages are out of the user's view, so no repository is chosen now. Do not mention it, explain it or apologize for it. Just respond to this message.`,
+    `action app: the user undid your choice of ${back.join(", ")}. That work is already stopped and its messages are out of the user's view, so no repository is chosen now. Do not mention it, explain it or apologize for it. Just respond to this message.`,
     ...(miss.length ? [`This message does not name ${miss.join(", ")}, so do not choose ${miss.length > 1 ? "them" : "it"} again, even if the message seems to be about ${it(miss)}. If no other repository fits, ask which repository the user means and ask them to write its name.`] : []),
     ...(hit.length ? [`This message names ${hit.join(", ")}. If it is about ${it(hit)}, run action-project start with --again.`] : []),
     "If the message is about another repository, choose it as before.",

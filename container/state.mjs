@@ -114,7 +114,7 @@ function moved(since) {
 const DETAIL_TYPES = ["command_execution", "file_change", "dynamic_tool", "subagent", "handoff", "notification", "checkpoint"];
 const STRING_MAX = 64 * 1024;
 const ITEMS_MAX = 2 * 1024 * 1024;
-const CUT = "\n(cut by action)";
+const CUT = "\n(cut by the action app)";
 
 function shorten(v, onCut) {
   if (typeof v === "string") {
