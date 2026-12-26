@@ -34,6 +34,7 @@ import {
   feedbackPrompt,
   findByPr,
   hasFeedback,
+  idleSince,
   idleWorktrees,
   ingest,
   inMain,
@@ -2525,7 +2526,7 @@ class WorkspaceObject extends DurableObject<Env> {
     const r = await this.tryPruneIdle(x, users, busy).catch((e) => ({ removed: false, reason: message(e) }));
     if (!r) return;
     await this.putSession(r.removed || r.reason === "missing" ? { ...x, worktreeRemoved: true } : { ...x, worktreeIdle: { at: Date.now(), reason: r.reason ?? "unknown" } });
-    if (r.removed) await this.note("worktree-pruned", { thread: x.threadId, idleDays: Math.floor((Date.now() - x.updatedAt) / 86_400_000) });
+    if (r.removed) await this.note("worktree-pruned", { thread: x.threadId, idleDays: Math.floor((Date.now() - idleSince(x)) / 86_400_000) });
   }
   /** 控えは古いことがある（まだ詳しく読んでいない会話など）ので、消す直前に、同じ worktree を使う会話を t3 で読み直す。動いていたら null */
   private async tryPruneIdle(x: HistoryEntry, users: HistoryEntry[], busy: Set<string>): Promise<{ removed: boolean; reason?: string } | null> {

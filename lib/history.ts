@@ -33,6 +33,8 @@ export type Session = {
   worktreeKept?: string;
   /** 動いていない worktree を片付けようとして残した時刻と理由。IDLE_WORKTREE_MS たつまで、もう試さない */
   worktreeIdle?: { at: number; reason: string };
+  /** t3 が Settled の会話に付ける時刻。自動の Settled では、最後に動いた時刻が入る。Settled でなければ無い */
+  settledAt?: number;
   /** GitHub で PR の状態を最後に確かめた時刻 */
   prCheckedAt?: number;
   /** この会話を持つ台の id。入口の台（main）の行と、この項目より前に書いた行には無い */
@@ -60,6 +62,8 @@ export type T3Thread = {
   worktreePath?: string | null;
   pullRequests?: { repository?: string; number?: number; url?: string; state?: string }[];
   parentThreadId?: string | null;
+  settled?: boolean;
+  settledAt?: string | null;
 };
 
 const ms = (s: string | undefined, fallback: number) => {
@@ -87,6 +91,7 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
   const worktreePath = t.worktreePath !== undefined ? t.worktreePath ?? null : prev?.worktreePath ?? null;
   const updatedAt = ms(t.updatedAt, prev?.updatedAt ?? now);
   const still = prev !== undefined && worktreePath === prev.worktreePath && updatedAt === prev.updatedAt;
+  const settledAt = t.settled === undefined ? (prev && updatedAt === prev.updatedAt ? prev.settledAt : undefined) : t.settled ? ms(t.settledAt ?? undefined, NaN) : undefined;
   return {
     threadId: t.threadId,
     title: (t.title ?? prev?.title ?? "").slice(0, 200),
@@ -106,6 +111,7 @@ export function sessionOf(t: T3Thread, repoOf: (projectId: string) => string | n
     ...(still && prev.worktreeRemoved ? { worktreeRemoved: true } : {}),
     ...(still && prev.worktreeKept ? { worktreeKept: prev.worktreeKept } : {}),
     ...(still && prev.worktreeIdle ? { worktreeIdle: prev.worktreeIdle } : {}),
+    ...(settledAt !== undefined && Number.isFinite(settledAt) ? { settledAt } : {}),
     ...(prev?.prCheckedAt ? { prCheckedAt: prev.prCheckedAt } : {}),
   };
 }
@@ -371,8 +377,14 @@ export const IDLE_WORKTREE_MS = 14 * 24 * 3_600_000;
 /** t3 0.1.16 のスレッドの状態のうち、ターンが終わっているもの。知らない状態は動いているかもしれないので入れない */
 const ENDED = new Set(["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"]);
 
+/**
+ * 会話が最後に動いた時刻。t3 0.1.16 は、動かない会話を自動で Settled にするとき（既定は7日後）に updatedAt を今の時刻に進め、
+ * settledAt に最後に動いた時刻を書く。続きを送ると Settled を外すので、Settled の間は早いほうを取る
+ */
+export const idleSince = (s: Pick<Session, "updatedAt" | "settledAt">) => Math.min(s.updatedAt, s.settledAt ?? Infinity);
+
 const resting = (s: Session, busy: Set<string>, now: number) =>
-  s.pr?.state !== "open" && ENDED.has(s.status) && !busy.has(s.threadId) && now - Math.max(s.updatedAt, s.worktreeIdle?.at ?? 0) >= IDLE_WORKTREE_MS;
+  s.pr?.state !== "open" && ENDED.has(s.status) && !busy.has(s.threadId) && now - Math.max(idleSince(s), s.worktreeIdle?.at ?? 0) >= IDLE_WORKTREE_MS;
 
 /** 長く動いていない会話の worktree で、開いた PR の無いもの。同じ worktree を使う会話が1つでも当たらなければ入れない */
 export function idleWorktrees(list: Session[], busy: Set<string>, now: number): Session[] {
