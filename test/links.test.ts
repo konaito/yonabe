@@ -127,7 +127,7 @@ test("id は作った順に並び、URL とスレッドの id の形を確かめ
 
 const items = [
   { type: "user_message", text: "Let's continue the app", position: 0 },
-  { type: "command_execution", text: "$ yonabe-project find app", position: 1 },
+  { type: "command_execution", text: "$ action-project find app", position: 1 },
   { type: "assistant_message", text: "Continuing in octo/app.", position: 4 },
   { type: "user_message", text: "Later message", position: 9 },
 ];
@@ -139,7 +139,7 @@ test("前のやり取りは、引き継いだところまでの、本人と Clau
 });
 
 const text = (p: Partial<StoredLink> = {}, prev = utterances(items, 4)) =>
-  handover(ready(p), prev, pastSessions([session({ threadId: "mcp:old", repo: "Octo/App", title: "Fix\nthe <user> list", branch: "yonabe/x", pr: { number: 34, url: "u", state: "open" } }), session({ threadId: "gone", repo: "octo/app", gone: true }), session({ threadId: "other", repo: "octo/other" }), session({ threadId: "mcp:unit", repo: "octo/app", title: "Unit work", container: "run-1", updatedAt: now - 1 })], "octo/app", ["src"]));
+  handover(ready(p), prev, pastSessions([session({ threadId: "mcp:old", repo: "Octo/App", title: "Fix\nthe <user> list", branch: "action/x", pr: { number: 34, url: "u", state: "open" } }), session({ threadId: "gone", repo: "octo/app", gone: true }), session({ threadId: "other", repo: "octo/other" }), session({ threadId: "mcp:unit", repo: "octo/app", title: "Unit work", container: "run-1", updatedAt: now - 1 })], "octo/app", ["src"]));
 test("最初の文の1行目は、確認画面へのリンク。元の依頼と、その repo の過去のセッションが続く", () => {
   const l = ready();
   const t = text({ id: l.id });
@@ -148,7 +148,7 @@ test("最初の文の1行目は、確認画面へのリンク。元の依頼と�
   expect(linkPath(l.id)).toBe(`/action/links/${l.id}`);
   expect(t).toContain("<user>\nLet's continue the app\n</user>\n<assistant>\nContinuing in octo/app.\n</assistant>");
   expect(t).not.toContain("Later message");
-  expect(t).toContain("\n- 2026-12-16 | Fix the &lt;user> list | branch yonabe/x | PR #34\n- 2026-12-16 | Unit work\n</past-sessions>");
+  expect(t).toContain("\n- 2026-12-16 | Fix the &lt;user> list | branch action/x | PR #34\n- 2026-12-16 | Unit work\n</past-sessions>");
 });
 test("最後の行は、返事の言語と、本人の最後の依頼", () => {
   const t = text({}, [{ role: "user", text: "README を\n教えて" }, { role: "assistant", text: "octo/app のことだと判断しました。" }]);
@@ -305,7 +305,7 @@ test("t3 の /ws に送れるのは thread.archive だけで、呼べるのは�
   const dobj = read("durable-objects/workspace.ts");
   expect([...dobj.matchAll(/\bthis\.retireTarget\(/g)]).toHaveLength(1);
   expect(dobj.slice(dobj.indexOf("async revertLink("), dobj.indexOf("private retiring"))).toContain("this.retireTarget(id)");
-  expect([...dobj.matchAll(/container\.archiveThread\(access\.bearer, threadId, `yonabe:revert:\$\{id\}`\)/g)]).toHaveLength(1);
+  expect([...dobj.matchAll(/container\.archiveThread\(access\.bearer, threadId, `action:revert:\$\{id\}`\)/g)]).toHaveLength(1);
   // スレッドの id は要求の本文から取らない
   expect(dobj).toContain("const threadId = l.target.threadId;");
 });
@@ -355,7 +355,7 @@ test("候補の一覧は300件を超えて読み、画面の一覧は300件の�
 
 let dir = "";
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "yonabe-projects-"));
+  dir = mkdtempSync(join(tmpdir(), "action-projects-"));
   mkdirSync(join(dir, "home/work/octo/shop-app/.git"), { recursive: true });
   mkdirSync(join(dir, "run"));
   mkdirSync(join(dir, "bin"));
@@ -372,7 +372,7 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const tool = (args: string[], env: Record<string, string> = {}) => {
   const r = Bun.spawnSync(["bun", join(root, "container/projects.mjs"), ...args], {
-    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, AGENT_CLOUD_HOME: join(dir, "home"), AGENT_CLOUD_RUN: join(dir, "run"), YONABE_THREAD: "src", YONABE_SCRATCH: "1", ...env },
+    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, AGENT_CLOUD_HOME: join(dir, "home"), AGENT_CLOUD_RUN: join(dir, "run"), ACTION_THREAD: "src", ACTION_SCRATCH: "1", ...env },
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 };
@@ -406,7 +406,7 @@ test("道具: 始める頼みは repo と理由とスレッドだけを置き、
 });
 test("道具: 戻した repo があるときだけ、発言のたびに伝える文を出す", () => {
   expect(tool(["back"]).out).toContain("the user undid your choice of octo/site.");
-  expect(tool(["back"], { YONABE_THREAD: "another" })).toEqual({ code: 0, out: "", err: "" });
+  expect(tool(["back"], { ACTION_THREAD: "another" })).toEqual({ code: 0, out: "", err: "" });
 });
 test("名指し: repo の名前が、本人の文の英数字の語の並びとして出たときだけ名指しと見る（#81）", async () => {
   const { named } = await import("../container/projects.mjs");
@@ -437,7 +437,7 @@ test("名指し: 3字以下の名前は、owner/name の形で書かれたとき
 const said = (prompt: unknown, thread = "src") => {
   const r = Bun.spawnSync(["bun", join(root, "container/projects.mjs"), "said"], {
     stdin: Buffer.from(typeof prompt === "string" ? prompt : JSON.stringify(prompt)),
-    env: { ...process.env, AGENT_CLOUD_HOME: join(dir, "home"), AGENT_CLOUD_RUN: join(dir, "run"), YONABE_THREAD: thread, YONABE_SCRATCH: "1" },
+    env: { ...process.env, AGENT_CLOUD_HOME: join(dir, "home"), AGENT_CLOUD_RUN: join(dir, "run"), ACTION_THREAD: thread, ACTION_SCRATCH: "1" },
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 };
@@ -512,7 +512,7 @@ test("道具: 読めない repo、戻した repo、No project でない会話で
   const none = () => expect(JSON.parse(tool(["take"]).out)).toEqual([]);
   expect(tool(["start", "octo/nope", "--reason", "x"]).err).toContain("Nothing was started. Do not create it");
   expect(tool(["start", "octo/site", "--reason", "x"]).err).toContain("the user undid the choice of octo/site in this conversation, so nothing was started.");
-  expect(tool(["start", "octo/shop-app", "--reason", "x"], { YONABE_SCRATCH: "0" }).err).toContain("start works only in a T3 Code conversation without a project");
+  expect(tool(["start", "octo/shop-app", "--reason", "x"], { ACTION_SCRATCH: "0" }).err).toContain("start works only in a T3 Code conversation without a project");
   expect(tool(["start", "octo/shop-app"]).code).toBe(2);
   expect(tool(["start", "octo/../x", "--reason", "x"]).code).toBe(2);
   none();
@@ -526,7 +526,7 @@ test("道具: 読めない repo、戻した repo、No project でない会話で
 
 let gdir = "";
 beforeAll(() => {
-  gdir = mkdtempSync(join(tmpdir(), "yonabe-gate-"));
+  gdir = mkdtempSync(join(tmpdir(), "action-gate-"));
   mkdirSync(join(gdir, "home/work"), { recursive: true });
   mkdirSync(join(gdir, "run"));
   mkdirSync(join(gdir, "bin"));
@@ -549,7 +549,7 @@ afterAll(() => rmSync(gdir, { recursive: true, force: true }));
 const gate = (args: string[], thread = "g1", stdin?: unknown) => {
   const r = Bun.spawnSync(["bun", join(root, "container/projects.mjs"), ...args], {
     stdin: stdin === undefined ? undefined : Buffer.from(JSON.stringify(stdin)),
-    env: { ...process.env, PATH: `${join(gdir, "bin")}:${process.env.PATH}`, AGENT_CLOUD_HOME: join(gdir, "home"), AGENT_CLOUD_RUN: join(gdir, "run"), YONABE_THREAD: thread, YONABE_SCRATCH: "1" },
+    env: { ...process.env, PATH: `${join(gdir, "bin")}:${process.env.PATH}`, AGENT_CLOUD_HOME: join(gdir, "home"), AGENT_CLOUD_RUN: join(gdir, "run"), ACTION_THREAD: thread, ACTION_SCRATCH: "1" },
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 };
@@ -562,7 +562,7 @@ test("門: 名指しでなく、その発言の後に find も無ければ始め
   const r = gate(["start", "octo/home-camera", "--reason", "名前がカメラ"]);
   expect(r.code).toBe(2);
   expect(r.err).toContain("Nothing was started");
-  expect(r.err).toContain("yonabe-project find");
+  expect(r.err).toContain("action-project find");
   expect(started()).toEqual([]);
 });
 test("門: 本人の発言が名指しした repo は、find が無くても始める", () => {
@@ -617,10 +617,10 @@ test("門: 前の発言の find と README を見せた記録は、次の1発言
   ask("2");
   expect(gate(["start", "octo/shop-app", "--reason", "説明が合う"]).code).toBe(0);
   expect(gate(["start", "octo/atom", "--reason", "x"]).code).toBe(0);
-  expect(gate(["start", "octo/home-camera", "--reason", "x"]).err).toContain("yonabe-project find");
+  expect(gate(["start", "octo/home-camera", "--reason", "x"]).err).toContain("action-project find");
   ask("3");
-  expect(gate(["start", "octo/shop-app", "--reason", "x"]).err).toContain("yonabe-project find");
-  expect(gate(["start", "octo/atom", "--reason", "x"]).err).toContain("yonabe-project find");
+  expect(gate(["start", "octo/shop-app", "--reason", "x"]).err).toContain("action-project find");
+  expect(gate(["start", "octo/atom", "--reason", "x"]).err).toContain("action-project find");
   expect(started()).toEqual(["octo/shop-app", "octo/atom"]);
 });
 test("門: 聞いた後に番号で返されたら、前の発言の find で名前の一部だけ当たった repo は README を見せてから始める", () => {
@@ -712,7 +712,7 @@ test("渡す文には、台から読めない元の会話と main のファイ�
   const t = text();
   for (const x of ["t3_thread_read", "/home/node/.t3/scratch", "mcp:old", "mcp:unit"]) expect(t).not.toContain(x);
   expect(t).toContain("with git and gh");
-  expect(t).toContain("open the Yonabe page at /action and press Open");
+  expect(t).toContain("open the action page at /action and press Open");
 });
 test("台に渡した最初の文から、前のやり取りを元の文のまま取り出す", () => {
   const said = [

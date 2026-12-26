@@ -13,7 +13,7 @@ const { seal } = await import("../lib/crypto");
 type Container = import("../lib/container").Container;
 
 const root = join(import.meta.dir, "..");
-const dir = mkdtempSync(join(tmpdir(), "yonabe-backup-"));
+const dir = mkdtempSync(join(tmpdir(), "action-backup-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const gnuTar = Bun.spawnSync(["tar", "--version"]).stdout.toString().includes("GNU tar");
 if (!gnuTar && process.env.CI) throw new Error("GNU tar is required in CI");

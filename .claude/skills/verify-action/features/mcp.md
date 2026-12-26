@@ -33,12 +33,12 @@ env -u RUNS_TOKEN_FILE -u MCP_ACCESS_FILE MCP_OAUTH_FILE=<同じファイル> bu
 | ヘッダ方式 | `call list_runs` | 終了コード0と `runs` |
 | 読むだけの道具 | `call get_status`、`call list_sessions`、`call get_session` | どれも終了コード0。`get_status` の `container.phase` が `scripts/cloud.sh status` の `phase` と同じで、呼ぶ前後で変わらない。結果に `sk-ant-`、`ghp_`、`github_pat_`、`yon_`、`/home/node` が無い。無い `threadId` は終了コード1 |
 | セッションの絞り | 許す repo を1つにしたトークンで `call list_sessions`。`scripts/cloud.sh history` から選んだ、範囲の外の `threadId` で `call get_session` | `total` が画面の履歴より少なく、`repos` が許した repo だけ。範囲の外は終了コード1と `api_token_out_of_scope` |
-| 本物の Claude Code | 空のディレクトリで `claude mcp add --transport http …` と `claude mcp get yonabe` | `✔ Connected` |
+| 本物の Claude Code | 空のディレクトリで `claude mcp add --transport http …` と `claude mcp get action` | `✔ Connected` |
 | OAuth | `oauth` の後の `call list_runs` | 終了コード0と `runs`。サービストークンと yon_ は使わない |
 | 断り方 | `raw` を、値なし、サービストークンだけ、違う yon_ で流す | どれも 401 |
 
 ## 片付け
 
-- `claude mcp remove yonabe` で、設定に残った値を消す
+- `claude mcp remove action` で、設定に残った値を消す
 - 画面の「API トークン」で試験のトークンを消し、`raw` が 401 になることを見る
 - `MCP_OAUTH_FILE=… bun scripts/mcp.ts revoke` で取り消し、数秒おいて `raw` が 401 になることを見てから、ファイルを消す

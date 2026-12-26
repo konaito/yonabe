@@ -77,7 +77,7 @@
           }),
         socket: async () => {
           const r = await socket(`${wsUrl}?q=%20a+b`);
-          return r.path === "?q=%20a+b&yonabe-env=ENV" && r.chosen === "" && r.kind;
+          return r.path === "?q=%20a+b&action-env=ENV" && r.chosen === "" && r.kind;
         },
         protocols: async () => (await socket(wsUrl, ["p1", "p2"])).chosen === "p1" && (await socket(new URL(wsUrl), "p3")).chosen === "p3",
         otherHost: async () => (await other()) === "ok" && (await other({ method: "POST", body: "x" })) === "ok",

@@ -11,13 +11,13 @@ SCRIPT=$(bun -e 'import { T3_DEFAULTS_SCRIPT } from "./lib/t3-settings"; process
 C=""
 on_exit '[ -n "$C" ] && docker rm -f "$C" >/dev/null 2>&1 || true'
 
-one() { # <ラベル> <イメージ> <Yonabe の既定を書くか>
-  C="yonabe-measure-$$-$RANDOM"
+one() { # <ラベル> <イメージ> <action の既定を書くか>
+  C="action-measure-$$-$RANDOM"
   docker run -d --platform linux/amd64 --name "$C" "$2" >/dev/null
   docker exec -u 0 "$C" sh -c 'mkdir -p /etc/cloudflare/certs && touch /etc/cloudflare/certs/cloudflare-containers-ca.crt'
   docker exec "$C" mkdir -p /tmp/agent-cloud
   if [ "$3" = yes ]; then
-    docker exec -e YONABE_T3_DEFAULTS_SCRIPT="$SCRIPT" "$C" node -e 'eval(process.env.YONABE_T3_DEFAULTS_SCRIPT)' /home/node/.t3/userdata/settings.json claude-opus-5-5 "" >/dev/null
+    docker exec -e ACTION_T3_DEFAULTS_SCRIPT="$SCRIPT" "$C" node -e 'eval(process.env.ACTION_T3_DEFAULTS_SCRIPT)' /home/node/.t3/userdata/settings.json claude-opus-5-5 "" >/dev/null
   fi
   local open
   open=$(docker exec "$C" sh -c 't0=$(date +%s%N); /opt/agent-cloud/start-t3.sh >/dev/null; i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 1500 ] && exit 1; sleep 0.1; done; echo $(( ($(date +%s%N) - t0) / 1000000 ))') || open=null

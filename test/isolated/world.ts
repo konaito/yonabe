@@ -4,7 +4,7 @@ import { mock } from "bun:test";
 import { Hono } from "hono";
 import { seal } from "../../lib/crypto";
 
-export const HOST = "https://yonabe.example.com";
+export const HOST = "https://action.example.com";
 const SECRET = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
 export type Waiting = { head: Record<string, unknown>; items: Record<string, unknown>[]; requests: Record<string, unknown[]> };

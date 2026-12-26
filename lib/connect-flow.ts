@@ -1,8 +1,8 @@
 // 「つなぐ」を押したブラウザと、サービスから戻ってきたブラウザが同じかを、Cookie で確かめる。
-// 同じでないと、ほかの人に送った同意の URL から、その人のアカウントがこの Yonabe につながる
+// 同じでないと、ほかの人に送った同意の URL から、その人のアカウントがこの action につながる
 import { isBrowserId, newBrowserId, PENDING_MS } from "./mcp-sign-in";
 
-const COOKIE = "yonabe-connect";
+const COOKIE = "action-connect";
 export const callbackUrl = (request: string) => new URL("/action/oauth/callback", request).href;
 
 export function browserOf(cookies: string | null | undefined): string | null {

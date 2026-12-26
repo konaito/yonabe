@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OAuth でログインする MCP のサーバを、画面の「つなぐ」からコンテナの中の道具の呼び出しまで通す（docs/07-mcp-gateway.md）。
 # 認可サーバと MCP のサーバは scripts/fake-oauth.ts の偽物で、外のサービスには何も送らない。Claude の鍵は要らない。
-# 偽物は2つ動かす。Yonabe が自分を登録する Notion の形と、ID と secret を貼る Google の形である
+# 偽物は2つ動かす。action が自分を登録する Notion の形と、ID と secret を貼る Google の形である
 #
 #   scripts/mcp-oauth-check.sh [画像の置き場]
 #
@@ -12,8 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 OUT="${1:-}"; [ -z "$OUT" ] || mkdir -p "$OUT"
-[ -f .env ] || { echo ".env が無い。AGENT_CLOUD_SECRET と DEV_NO_AUTH=1 を書く（.claude/skills/verify-yonabe/SKILL.md の「手元」）" >&2; exit 2; }
-NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
+[ -f .env ] || { echo ".env が無い。AGENT_CLOUD_SECRET と DEV_NO_AUTH=1 を書く（.claude/skills/verify-action/SKILL.md の「手元」）" >&2; exit 2; }
+NAME="$(node -e 'try{console.log(require("./action.config.json").name)}catch{console.log("action")}')"
 WORK="$(mktemp -d)"
 SESSION="mcp-oauth-$$"
 free_port() { local p="$1"; while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; do p=$((p + 1)); done; echo "$p"; }
@@ -65,7 +65,7 @@ not_shown() { # <名前> <探す値>
 # workerd は、認証局とサーバを1枚で兼ねた証明書を EkuError で断るので、分けて作る
 printf 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:mcp.127.0.0.1.nip.io\nextendedKeyUsage=serverAuth\n' > "$WORK/leaf.cnf"
 {
-  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Yonabe check CA" -keyout "$WORK/ca.key" -out "$WORK/ca.pem"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=action check CA" -keyout "$WORK/ca.key" -out "$WORK/ca.pem"
   openssl req -newkey rsa:2048 -nodes -subj "/CN=mcp.127.0.0.1.nip.io" -keyout "$WORK/key.pem" -out "$WORK/leaf.csr"
   openssl x509 -req -in "$WORK/leaf.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" -CAcreateserial -days 2 -extfile "$WORK/leaf.cnf" -out "$WORK/cert.pem"
 } 2> "$WORK/openssl.log"
@@ -103,7 +103,7 @@ for _ in $(seq 150); do phase="$(api GET status | jq -r .phase)"; [ "$phase" = r
 [ "$phase" = running ] || { echo "起動しない: $(api GET status | jq -c '{phase,lastError}')" >&2; exit 2; }
 C="$(docker ps --format '{{.Names}}' | grep -E "^workerd-[0-9a-f]+-${NAME}-[A-Za-z]+Sandbox-[0-9a-f]+$" | head -1)"
 [ -n "$C" ] || { echo "コンテナが見つからない（名前に ${NAME} を含むもの）" >&2; exit 2; }
-check "コンテナの設定は、架空のホストの URL だけ" "$(docker exec "$C" cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json | jq -c '.managedMcpServers["oauth-check"]')" "{\"type\":\"http\",\"url\":\"$GW\"}"
+check "コンテナの設定は、架空のホストの URL だけ" "$(docker exec "$C" cat /etc/claude-code/managed-settings.d/50-action-mcp.json | jq -c '.managedMcpServers["oauth-check"]')" "{\"type\":\"http\",\"url\":\"$GW\"}"
 rpc() { docker exec -i -u node "$C" curl -sS -m 60 -X POST "$GW" -H 'content-type: application/json' --data-binary @- <<<"$1"; }
 tool() { rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{}}}" | jq -r '.result.content[0].text // .error.message'; }
 check "tools/list は許した道具だけ" "$(rpc '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -c '[.result.tools[].name]')" '["fake-search","fake-fetch"]'
@@ -121,7 +121,7 @@ values="$(curl -sS --cacert "$WORK/ca.pem" "$FAKE/control?values=1" | jq -r '.va
 check "探す値がある（access、refresh、使い終わった refresh）" "$(( $(wc -l <<<"$values") >= 3 ))" 1
 hits=""; while read -r v; do hits+="$(printf '%s\n' "$v" | scripts/container-scan.sh "$C")"; done <<<"$values"
 check "コンテナのファイルにもプロセスにも無い" "$hits" ""
-MARK="yonabe-scan-control-$RANDOM$RANDOM"; docker exec -u node "$C" sh -c "echo $MARK > /tmp/i7-control"
+MARK="action-scan-control-$RANDOM$RANDOM"; docker exec -u node "$C" sh -c "echo $MARK > /tmp/i7-control"
 check "同じ探し方で、置いた目印は見つかる（対照）" "$(printf '%s\n' "$MARK" | scripts/container-scan.sh "$C")" /tmp/i7-control
 not_shown "API の応答とページにも無い" "$values"
 
@@ -142,7 +142,7 @@ echo "## 消す"
 press '#mcp-list li[data-server=oauth-check] button[data-action=delete]'; until_js '!document.querySelector("#mcp-list li[data-server=oauth-check]")'; shot 6-deleted
 check "サービスの側のログインも取り消す" "$(fake | jq -c '[.revoked,.grants[-1].dead]')" '[1,true]'
 check "消すと、すぐ断る" "$(tool fake-search | grep -c 'no such MCP server')" 1
-in_settings() { docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null || echo {}' | jq '.managedMcpServers // {} | has("oauth-check")'; }
+in_settings() { docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-action-mcp.json 2>/dev/null || echo {}' | jq '.managedMcpServers // {} | has("oauth-check")'; }
 for _ in $(seq 10); do [ "$(in_settings)" = false ] && break; sleep 1; done
 check "コンテナの設定からも消える" "$(in_settings)" false
 

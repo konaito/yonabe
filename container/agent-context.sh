@@ -115,13 +115,13 @@ github_repo_of() {
 }
 
 # 入口（main）のコンテナなら 0 で返る。No project の会話から repo を始める頼みは main だけが拾うので、Worker は main 以外の台の t3 に
-# YONABE_ENTRANCE=0 を渡す（#71）。祖先の claude の environ から読み、コマンドが自分の環境変数を消しても変わらないようにする。
+# ACTION_ENTRANCE=0 を渡す（#71）。祖先の claude の environ から読み、コマンドが自分の環境変数を消しても変わらないようにする。
 # 祖先に claude が無ければ、自分の環境変数を見る。agent_context を呼んだ後に使う
 at_entrance() {
   if [ -n "$AGENT_PID" ]; then
-    _ac_e=$(tr '\0' '\n' 2>/dev/null < "/proc/$AGENT_PID/environ" | sed -n 's/^YONABE_ENTRANCE=//p' | head -n 1)
+    _ac_e=$(tr '\0' '\n' 2>/dev/null < "/proc/$AGENT_PID/environ" | sed -n 's/^ACTION_ENTRANCE=//p' | head -n 1)
   else
-    _ac_e=${YONABE_ENTRANCE:-}
+    _ac_e=${ACTION_ENTRANCE:-}
   fi
   [ "$_ac_e" != 0 ]
 }
@@ -129,15 +129,15 @@ at_entrance() {
 # 設定のチャットの台（docs/11）なら 0 で返る。Worker が root で置く managed settings の drop-in に、設定のチャットの MCP の名前があるかで見る。
 # この名前は画面から登録できず（lib/mcp-servers.ts の RESERVED）、ファイルは会話から書き換えられない
 at_settings() {
-  grep -q '"yonabe-settings"' /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null
+  grep -q '"action-settings"' /etc/claude-code/managed-settings.d/50-action-mcp.json 2>/dev/null
 }
 
-# Claude Code 専用の道具（yonabe-env、yonabe-project）の入口で呼ぶ。Codex と Antigravity CLI のスレッドの id は、
+# Claude Code 専用の道具（action-env、action-project）の入口で呼ぶ。Codex と Antigravity CLI のスレッドの id は、
 # コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるので断る。agent_context を呼んだ後に使う
 claude_only() {
   case "$AGENT_KIND" in
     codex|agy)
-      echo "$1: this tool is only for Claude Code conversations in Yonabe. It does nothing in Codex or Antigravity CLI conversations." >&2
+      echo "$1: this tool is only for Claude Code conversations in action. It does nothing in Codex or Antigravity CLI conversations." >&2
       exit 2 ;;
   esac
 }

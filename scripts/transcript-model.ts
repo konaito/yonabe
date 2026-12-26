@@ -18,8 +18,8 @@ const PLANS: Record<string, Block[]> = {
   ],
   ask: [use("AskUserQuestion", { questions: [ask("Which color?", "Red", "Blue"), ask("Which size?", "Small", "Large")] }), say("Got the answer.")],
   approve: [use("Bash", { command: "touch approved.txt", description: "needs approval" }), say("Approved.")],
-  settings: [use("mcp__yonabe-settings__get_settings", {}), say("Read the settings.")],
-  propose: [use("mcp__yonabe-settings__propose_limits", { apiIdleMinutes: 2 }), say("Proposed. Nothing has changed yet.")],
+  settings: [use("mcp__action-settings__get_settings", {}), say("Read the settings.")],
+  propose: [use("mcp__action-settings__propose_limits", { apiIdleMinutes: 2 }), say("Proposed. Nothing has changed yet.")],
 };
 /**
  * Claude Code は MCP のサーバにつなぎ終える前に最初の要求を送ることがある。つなぎ終えると、道具の名前を tools か、後から読み込める道具の知らせに入れる。

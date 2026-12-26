@@ -1,11 +1,11 @@
-// repo が .yonabe/tasks.json で宣言した決まった命令を走らせる台本（#92、docs/04）。Worker の Durable Object が node の利用者の exec で呼ぶ。
-//   node task.mjs start <run>   YONABE_TASK（JSON）の命令を、run ごとの git worktree で切り離して走らせ、すぐ戻る。2回目は走らせない
+// repo が .action/tasks.json で宣言した決まった命令を走らせる台本（#92、docs/04）。Worker の Durable Object が node の利用者の exec で呼ぶ。
+//   node task.mjs start <run>   ACTION_TASK（JSON）の命令を、run ごとの git worktree で切り離して走らせ、すぐ戻る。2回目は走らせない
 //   node task.mjs read <run>    状態と、伏せた出力の末尾を1行の JSON で出す
 //   node task.mjs stop <run>    動いていれば組ごと止めて終わりの状態を書き、worktree を消す。状態と末尾は残す
 //   node task.mjs clean <run>   動いていれば止め、置き場ごと消す。何度呼んでもよい
 //
 // Worker の exec は開いたまま待たない（#57）。命令は監督のプロセス（supervise）が見張り、状態をファイルに書く。
-// 値（YONABE_TASK の中身と env の値）は、伏せる前の出力も含め、ファイルにも標準出力にも標準エラーにも出さない。
+// 値（ACTION_TASK の中身と env の値）は、伏せる前の出力も含め、ファイルにも標準出力にも標準エラーにも出さない。
 // run() は標準エラーの末尾をエラーの文に載せるので、失敗は決まった文で返す
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, chmodSync, statSync, writeFileSync } from "node:fs";
@@ -52,10 +52,10 @@ function parseTask(raw) {
   try {
     t = JSON.parse(raw ?? "");
   } catch {
-    throw new Fail("YONABE_TASK is not valid JSON");
+    throw new Fail("ACTION_TASK is not valid JSON");
   }
-  if (!t || typeof t !== "object" || Array.isArray(t)) throw new Fail("YONABE_TASK must be a JSON object");
-  if (Object.keys(t).some((k) => !KEYS.has(k))) throw new Fail("YONABE_TASK has an unknown key");
+  if (!t || typeof t !== "object" || Array.isArray(t)) throw new Fail("ACTION_TASK must be a JSON object");
+  if (Object.keys(t).some((k) => !KEYS.has(k))) throw new Fail("ACTION_TASK has an unknown key");
   const { repo, commit, cwd = ".", argv, timeoutSec, env = {}, redact = null } = t;
   if (typeof repo !== "string" || !repo.startsWith("/") || repo.includes("\0")) throw new Fail("repo must be an absolute path");
   if (typeof commit !== "string" || !COMMIT.test(commit)) throw new Fail("commit must be 40 lowercase hex digits");
@@ -208,9 +208,9 @@ async function settleLost(at, s, extra = {}) {
 
 function start(run) {
   const deadline = Date.now() + START_DEADLINE_MS;
-  const raw = process.env.YONABE_TASK;
+  const raw = process.env.ACTION_TASK;
   // repoGit は自分の環境変数を git に渡す
-  delete process.env.YONABE_TASK;
+  delete process.env.ACTION_TASK;
   const task = parseTask(raw);
   const repo = repoOf(task.repo);
   mkdirSync(TASKS, { recursive: true, mode: 0o700 });
@@ -233,7 +233,7 @@ function start(run) {
     }
     cwdIn(at, task.cwd);
     writeState(at, { ...EMPTY, state: "running", startedAt: Date.now(), child: null });
-    const sup = spawn(process.execPath, [SELF, "supervise", run], { detached: true, stdio: "ignore", cwd: "/", env: { ...process.env, YONABE_TASK: raw } });
+    const sup = spawn(process.execPath, [SELF, "supervise", run], { detached: true, stdio: "ignore", cwd: "/", env: { ...process.env, ACTION_TASK: raw } });
     if (!sup.pid) throw new Fail("could not start the supervisor");
     sup.unref();
     writeFileSync(`${at}/pid`, String(sup.pid), { mode: 0o600 });
@@ -348,8 +348,8 @@ function tailOf(buf, overflowed, final, needles) {
 }
 
 async function supervise(run) {
-  const raw = process.env.YONABE_TASK;
-  delete process.env.YONABE_TASK;
+  const raw = process.env.ACTION_TASK;
+  delete process.env.ACTION_TASK;
   const at = placeOf(run);
   let stopped = false;
   let child = null;

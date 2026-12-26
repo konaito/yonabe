@@ -31,8 +31,8 @@ const CLAUDE_CONFIG_FILE = `${DIR}/claude-config.bin`;
 const CLAUDE_CONFIG_IN = `${DIR}/claude-config-in.bin`;
 
 /**
- * envNeed は、コンテナの中の Claude が yonabe-env need で知らせた名前（container/repo-env.mjs take の出力）。
- * projectStarts は、yonabe-project start の頼み（container/projects.mjs takeStarts の出力）。
+ * envNeed は、コンテナの中の Claude が action-env need で知らせた名前（container/repo-env.mjs take の出力）。
+ * projectStarts は、action-project start の頼み（container/projects.mjs takeStarts の出力）。
  * codexAuthAt は、Codex のログインのファイルを最後に書いた時刻で、無ければ null。この3つは古いイメージには無い。
  * latestTurnAt は、t3 の記録の一番新しいターンの依頼か終わりの時刻。前の版のイメージと、ターンの無いコンテナは返さない（#72）
  */
@@ -119,7 +119,7 @@ export function containerOf(id: string) {
    * CA は起動のたびに作られるので、イメージには焼けない。無ければ intercept が登録されていないので、起動を止める
    */
   const trustEgressCa = () =>
-    run(["sh", "-c", 'test -s "$1" && cp "$1" /usr/local/share/ca-certificates/yonabe-egress.crt && update-ca-certificates >/dev/null', "sh", EGRESS_CA], {
+    run(["sh", "-c", 'test -s "$1" && cp "$1" /usr/local/share/ca-certificates/action-egress.crt && update-ca-certificates >/dev/null', "sh", EGRESS_CA], {
       timeoutMs: 60_000,
       user: "root",
     });
@@ -129,10 +129,10 @@ export function containerOf(id: string) {
    */
   /**
    * No project の会話から repo を始める頼みを拾うのは main だけなので、main 以外の台では t3 とその子の claude に入口でない印を渡し、
-   * yonabe-project と project-hook.sh に断らせる（#71）。印が無ければ入口として動く
+   * action-project と project-hook.sh に断らせる（#71）。印が無ければ入口として動く
    */
   const startT3 = (auth: ClaudeAuth | null, entrance = true) =>
-    run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { YONABE_ENTRANCE: "0" }) }, hide: false });
+    run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { ACTION_ENTRANCE: "0" }) }, hide: false });
   const stopT3 = () => run(["/opt/agent-cloud/stop-t3.sh"], { timeoutMs: 60_000 });
   const waitForT3 = () =>
     run(["sh", "-c", "i=0; until curl -sf -o /dev/null --max-time 2 http://localhost:3780/; do i=$((i+1)); [ $i -gt 600 ] && { tail -c 400 /tmp/agent-cloud/t3.log >&2; exit 1; }; sleep 0.2; done"], { timeoutMs: 150_000 });
@@ -158,10 +158,10 @@ export function containerOf(id: string) {
    * exec の umask が 0 の実行環境がある（手元の docker exec）。置き場を作る前に umask を決めないと、会話が置き場に自分の drop-in を足せる
    */
   const applyMcp = (names: string[], settings = false) =>
-    run(["sh", "-c", 'umask 022; d=/etc/claude-code/managed-settings.d; f=$d/50-yonabe-mcp.json; if [ -z "$YONABE_MCP" ]; then rm -f "$f"; exit; fi; mkdir -p "$d" && chmod 755 "$d" && printf "%s\\n" "$YONABE_MCP" > "$f.tmp" && mv "$f.tmp" "$f"'], {
+    run(["sh", "-c", 'umask 022; d=/etc/claude-code/managed-settings.d; f=$d/50-action-mcp.json; if [ -z "$ACTION_MCP" ]; then rm -f "$f"; exit; fi; mkdir -p "$d" && chmod 755 "$d" && printf "%s\\n" "$ACTION_MCP" > "$f.tmp" && mv "$f.tmp" "$f"'], {
       timeoutMs: 30_000,
       user: "root",
-      env: { YONABE_MCP: settings ? JSON.stringify(settingsManagedMcp()) : names.length ? JSON.stringify(managedMcp(names)) : "" },
+      env: { ACTION_MCP: settings ? JSON.stringify(settingsManagedMcp()) : names.length ? JSON.stringify(managedMcp(names)) : "" },
     });
 
   // ---- repo ごとの環境変数
@@ -185,7 +185,7 @@ export function containerOf(id: string) {
     JSON.parse(
       await run(["node", "/opt/agent-cloud/task.mjs", "start", a.run], {
         timeoutMs: 180_000,
-        env: { YONABE_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact }) },
+        env: { ACTION_TASK: JSON.stringify({ repo: a.repo, commit: a.commit, cwd: a.cwd, argv: a.argv, timeoutSec: a.timeoutSec, env: a.env, redact: a.redact }) },
         hide: false,
       }),
     );
@@ -215,20 +215,20 @@ export function containerOf(id: string) {
   // MCP の t3_project_update は、外から発行できるトークンでは断られる（docs/04）。t3 の SQLite には触らない。
   // 同じファイルの providerInstances に、Codex と Antigravity を止めておく設定を書く（lib/t3-settings.ts、docs/09）
   /**
-   * t3 の既定のモデルを model にする。欄が空のときと、前に Yonabe が入れた値（prev）のままのときだけ書く。
+   * t3 の既定のモデルを model にする。欄が空のときと、前に action が入れた値（prev）のままのときだけ書く。
    * Codex と Antigravity は、欄が無いときだけ止める。人が t3 の設定で選んだ値は、どちらも上書きしない。今ある会話のモデルは変わらない
    */
   const applyT3Defaults = async (model: string, prev: string | null, providers?: T3Providers): Promise<{ written: boolean; current: string | null; disabled: string[]; enabled?: string[] }> =>
     JSON.parse(
       await run([...T3_DEFAULTS_ARGV, T3_SETTINGS, model, prev ?? "", ...(providers ? [JSON.stringify(providers)] : [])], {
         timeoutMs: 30_000,
-        env: { YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT },
+        env: { ACTION_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT },
         hide: false,
       }),
     );
   /** main の Codex と Antigravity の有効の値。会話の台に写す（#63）。ほかの欄は読み出さない */
   const readT3Providers = async (): Promise<T3Providers> => {
-    const v: unknown = JSON.parse(await run([...T3_PROVIDERS_ARGV, T3_SETTINGS], { timeoutMs: 30_000, env: { YONABE_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT }, hide: false }));
+    const v: unknown = JSON.parse(await run([...T3_PROVIDERS_ARGV, T3_SETTINGS], { timeoutMs: 30_000, env: { ACTION_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT }, hide: false }));
     if (!isT3Providers(v)) throw new AppError(msg("t3_settings_unreadable"));
     return { codex: v.codex, antigravity: v.antigravity };
   };
@@ -389,7 +389,7 @@ export function containerOf(id: string) {
 
   /** t3 の MCP を読むだけのトークン。subject が mcp-client でないと /mcp は受けない */
   const issueMcpToken = async () =>
-    (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "yonabe-runs", "--token-only"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
+    (await run(["t3", "auth", "session", "issue", "--subject", "mcp-client", "--scope", "orchestration:read", "--ttl", "30d", "--label", "action-runs", "--token-only"], { timeoutMs: 120_000, hide: "t3Token" })).trim();
 
   async function mcpPost(token: string, body: unknown, session?: string) {
     const sb = await openSandbox();
@@ -419,7 +419,7 @@ export function containerOf(id: string) {
   }
 
   async function mcpTool(token: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const init = await mcpPost(token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "yonabe", version: "1" } } });
+    const init = await mcpPost(token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "action", version: "1" } } });
     const { msg: reply } = await mcpPost(token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, init.session ?? undefined);
     const failed = (reason: string | undefined) => new AppError(reason ? msg("t3_mcp_error", { tool: name, reason: reason.slice(0, 300) }) : msg("t3_mcp_failed", { tool: name }));
     if (reply.error) throw failed(reply.error.message);
@@ -488,7 +488,7 @@ export function containerOf(id: string) {
     );
 
   /** 会話の発言を頭から読む。1000件まで */
-  /** 会話の最初の本人の発言を、切らずに読む。Yonabe が渡した文を読むので、大きさは handover の上限で決まる。10回で打ち切る */
+  /** 会話の最初の本人の発言を、切らずに読む。action が渡した文を読むので、大きさは handover の上限で決まる。10回で打ち切る */
   async function firstMessage(token: string, threadId: string): Promise<string | null> {
     const r = (await mcpTool(token, "t3_thread_read", { threadId, view: "messages", afterPosition: -1, limit: 1, runLimit: 1, maxCharsPerItem: ITEM_MAX })) as { items: Message[] };
     const first = r.items.find((i) => i.type === "user_message");

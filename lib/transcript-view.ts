@@ -141,7 +141,7 @@ function guestView(t: Transcript, share: string) {
   return {
     shareId: share,
     title: t.title,
-    guestName: "Yonabe",
+    guestName: "action",
     expiresAt: new Date(Date.now() + RECONNECT_MS).toISOString(),
     messages: [],
     model: { driver: DRIVERS.find((d) => d === instanceId) ?? null, name: typeof model === "string" && model.trim() ? model.trim() : "-" },

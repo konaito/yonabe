@@ -14,7 +14,7 @@ No project の会話から対象の repo の会話が始まったときに、t3 
 口の応答をブラウザの中で差し替えるので、GitHub も本物のつながりも要らない。会話は本物を2つ使う。
 
 ```sh
-C=$(docker ps --format '{{.Names}}' | grep "$(jq -r .name yonabe.config.json)" | grep -v proxy)
+C=$(docker ps --format '{{.Names}}' | grep "$(jq -r .name action.config.json)" | grep -v proxy)
 scripts/cloud.sh project && scripts/cloud.sh new && scripts/cloud.sh turn 'Say hi.'      # demo を用意する
 printf '[Project changed to octo/app](/action/links/l_check)\n\nWrite 20 short numbered paragraphs about unit tests. Do not use tools.' |
   docker exec -i -u node "$C" sh -c 'cd ~/work/demo && t3 thread start ~/work/demo - --title check --provider claudeAgent --model claude-haiku-5-5 --json' | tail -1 | jq -r .threadId
@@ -28,9 +28,9 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 1. `/action` の「開く」を押す。`nav ol .lucide-message-square-dashed` があり、入力欄にフォーカスがある
 2. `scripts/cloud.sh send '<試験用の repo の名前> の README に何が書いてあるか教えて'`
-3. `[data-yonabe=starting]` が出て、その後ページを読み込み直して対象の会話の道に移り、`[data-yonabe=changed]` が出る。送る前に `window` に置いた印が消えていれば、読み込み直している。送る前に入力欄に書いた文は、移った先の入力欄に付いてくる（#63）
-4. `[data-yonabe=back]` を押すと `.yonabe-dialog` が開く。`[data-yonabe=cancel]` で閉じて、何も変わらない
-5. 入力欄に文を書いてから、もう一度 `[data-yonabe=back]`、`[data-yonabe=confirm]`。元の会話が開き、書いた文とフォーカスが入力欄にある。`GET /action/api/links` の `hidden` からその会話が消える
+3. `[data-action-part=starting]` が出て、その後ページを読み込み直して対象の会話の道に移り、`[data-action-part=changed]` が出る。送る前に `window` に置いた印が消えていれば、読み込み直している。送る前に入力欄に書いた文は、移った先の入力欄に付いてくる（#63）
+4. `[data-action-part=back]` を押すと `.action-dialog` が開く。`[data-action-part=cancel]` で閉じて、何も変わらない
+5. 入力欄に文を書いてから、もう一度 `[data-action-part=back]`、`[data-action-part=confirm]`。元の会話が開き、書いた文とフォーカスが入力欄にある。`GET /action/api/links` の `hidden` からその会話が消える
 6. 同じ会話で別の repo を頼む。そちらの地の文が出る
 7. スクリプトが無いときの戻り方。対象の会話の HTML を `fetch` で取り（差し込まれない）、`document.write` で書き込む。最初の発言の `button[aria-expanded=false]` を押して開き、`a[href*="/action/links/"]` を押す。新しいタブの確認画面で `form button[type=submit]` を押すと、元の会話が出る
 8. `scripts/cloud.sh repo <既にある repo>`。No project を使った後でも、その repo の下書きに着く
@@ -39,7 +39,7 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 ## 移るまでの時間を測る
 
-`/#no-project` を開いてから `scripts/cloud.sh switch '<文>'` を流す。1行の JSON に、送ってから対象の画面に `[data-yonabe=changed]` が出るまでの秒数（`sendToVisible`）と、つなぎが `ready` になってから出るまでの秒数（`readyToVisible`）が出る。見るのは0.25秒ごとで、`readyToVisible` には画面が2秒ごとに問い合わせる分の待ちも入る。前と後を比べるときは、同じコンテナで `client/chat.js` だけを入れ替え、交互に5回ずつ流す。
+`/#no-project` を開いてから `scripts/cloud.sh switch '<文>'` を流す。1行の JSON に、送ってから対象の画面に `[data-action-part=changed]` が出るまでの秒数（`sendToVisible`）と、つなぎが `ready` になってから出るまでの秒数（`readyToVisible`）が出る。見るのは0.25秒ごとで、`readyToVisible` には画面が2秒ごとに問い合わせる分の待ちも入る。前と後を比べるときは、同じコンテナで `client/chat.js` だけを入れ替え、交互に5回ずつ流す。
 
 ## Gotchas
 

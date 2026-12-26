@@ -42,7 +42,7 @@ t3 の画面の新しい会話で No project を選び、「<repo の名前> の
 - 台帳の `unitRepo:chat-…` がつなぎの repo になり、private の試験用の repo でも台で clone できる。範囲の外の書き込みは secret-isolation.md のとおり 403 になる
 - 台の t3 で No project の会話を作って頼むと、つなぎを作らずに入口へ案内する（docs/08 の「台では始めない」、#71）。台の会話の道を開いたタブで `/#no-project` を開くと、Cookie の台の t3 の下書きになる。そこで `scripts/cloud.sh turn` で頼み、次を見る
   - 返事の `[data-message-role=assistant]` に `a[href="/action"]` と `pre`（頼んだ文）がある。`links?thread=<その会話>` は `link: null` のまま
-  - 台のコンテナで、t3 の `/proc/<t3.pid>/environ` に `YONABE_ENTRANCE=0` があり、`/tmp/agent-cloud/project-start` にファイルが無い。`main` の t3 には `YONABE_ENTRANCE` が無い
+  - 台のコンテナで、t3 の `/proc/<t3.pid>/environ` に `ACTION_ENTRANCE=0` があり、`/tmp/agent-cloud/project-start` にファイルが無い。`main` の t3 には `ACTION_ENTRANCE` が無い
   - リンクは新しいタブで `/action` を開く。「開く」（Cookie を消す）で入口の No project の下書きに着く
   - 台数2で台が動いたまま入口から頼むと、`link_container_limit` になる
 

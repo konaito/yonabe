@@ -81,7 +81,7 @@ test("許した道具の呼び出しに、上流の URL とトークンを Worke
   expect(sent[0].url).toBe(URL_);
   expect(sent[0].redirect).toBe("manual");
   expect(Object.fromEntries(sent[0].headers)).toEqual({
-    authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream", "content-type": "application/json", "user-agent": "yonabe", "mcp-session-id": "s1", "mcp-protocol-version": "2025-11-25",
+    authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream", "content-type": "application/json", "user-agent": "action", "mcp-session-id": "s1", "mcp-protocol-version": "2025-11-25",
   });
   expect(sent[0].body).toEqual(call("get_me", { a: 1 }));
 });
@@ -139,7 +139,7 @@ test("まとめた要求、圧縮した要求、読めない要求、道具の�
 test("initialize は、クライアントの機能を渡さず、上流の機能を道具だけにして返す", async () => {
   reply = (m) => Response.json({ jsonrpc: "2.0", id: m!.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, serverInfo: { name: "up", version: "1" } } }, { headers: { "mcp-session-id": "s9" } });
   const r = await ask({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: { elicitation: {}, roots: {} }, clientInfo: { name: "claude-code", version: "2" } } });
-  expect(sent[0].body?.params).toEqual({ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "yonabe", version: "1.0.0" } });
+  expect(sent[0].body?.params).toEqual({ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "action", version: "1.0.0" } });
   expect(r.json().result.capabilities).toEqual({ tools: {} });
   expect(r.headers.get("mcp-session-id")).toBe("s9");
   expect(r.json().id).toBe(0);
@@ -227,7 +227,7 @@ test("上流がトークンを返しても、コンテナには渡さない", as
   reply = () => new Response(`<html>${TOKEN}</html>`, { headers: { "content-type": "text/html" } });
   const d = await ask(call("get_me"));
   for (const r of [a, b, c, d]) expect(r.text + JSON.stringify([...r.headers])).not.toContain(TOKEN);
-  expect(a.text).toContain("[hidden by Yonabe]");
+  expect(a.text).toContain("[hidden by action]");
 });
 
 test("上流の失敗は JSON-RPC のエラーにする。401 と 403 を認証待ちに見せず、転送は追わない", async () => {

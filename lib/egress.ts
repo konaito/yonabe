@@ -12,8 +12,8 @@ import { narrow, githubNodeRepos, type NodeRepos, type Scope } from "./egress-sc
 import { isUnitId } from "./fleet";
 
 /** Worker の入口が中継の要求を見分ける印。外から来た要求には props が無い。前の版が起こしたコンテナも送ってくるので、値と形を変えない */
-export const EGRESS_PROP = "yonabeEgress";
-const CONTAINER_PROP = "yonabeContainer";
+export const EGRESS_PROP = "actionEgress";
+const CONTAINER_PROP = "actionContainer";
 const MAIN: typeof MAIN_CONTAINER = "main";
 
 /** 要求を出したコンテナの id。本番で Sandbox の名前を読めるかは確かめていないので、読めないときの null を残す（docs/10） */
@@ -39,13 +39,13 @@ const GITHUB_HOSTS = new Set<string>(["github.com", "api.github.com", "uploads.g
  * 頭と残りを分けて書くのは、test/no-private-values.test.ts の秘密の値の検査に当てないため
  */
 export const CLAUDE_PLACEHOLDER = {
-  "api-key": "sk-ant-api03-" + "yonabe-placeholder-the-worker-adds-the-real-key-0000000000",
-  "setup-token": "sk-ant-oat01-" + "yonabe-placeholder-the-worker-adds-the-real-token-000000000",
+  "api-key": "sk-ant-api03-" + "action-placeholder-the-worker-adds-the-real-key-0000000000",
+  "setup-token": "sk-ant-oat01-" + "action-placeholder-the-worker-adds-the-real-token-000000000",
 } as const;
 
 /** GitHub の目印。預かったトークンの owner を入れ、Worker がその owner のものを選ぶ。owner を決めないものは _any */
-export const githubPlaceholder = (owner: string | null) => `yonabe-github-placeholder-${owner?.toLowerCase() ?? "_any"}`;
-const GITHUB_PLACEHOLDER = /^yonabe-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0,38})$/;
+export const githubPlaceholder = (owner: string | null) => `action-github-placeholder-${owner?.toLowerCase() ?? "_any"}`;
+const GITHUB_PLACEHOLDER = /^action-github-placeholder-(_any|[a-z0-9][a-z0-9-]{0,38})$/;
 
 /** コンテナに渡す Claude の環境変数。値の代わりに目印を入れる */
 export const claudePlaceholderEnv = (a: Pick<ClaudeAuth, "kind"> | null): Record<string, string> =>
@@ -129,7 +129,7 @@ function swapGitHubAuth(value: string, tokenOf: (owner: string) => string | null
 export function authorize(req: Request, s: EgressSecrets, attach = s.scope === undefined): Request | Response {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || !(EGRESS_HOSTS as readonly string[]).includes(url.hostname) || (url.port && url.port !== "443")) {
-    return new Response("Yonabe: this host is not relayed\n", { status: 403 });
+    return new Response("action: this host is not relayed\n", { status: 403 });
   }
   const upstream = new URL(`https://${url.hostname}${url.pathname}${url.search}`);
   const headers = new Headers(req.headers);
@@ -145,10 +145,10 @@ export function authorize(req: Request, s: EgressSecrets, attach = s.scope === u
     const key = headers.get("x-api-key") === CLAUDE_PLACEHOLDER["api-key"];
     const token = headers.get("authorization") === `Bearer ${CLAUDE_PLACEHOLDER["setup-token"]}`;
     if ((key || token) && !CLAUDE_ROUTES.has(`${req.method} ${upstream.pathname}`)) {
-      return new Response("Yonabe: the saved Claude credential is only used for model requests from Claude Code\n", { status: 403 });
+      return new Response("action: the saved Claude credential is only used for model requests from Claude Code\n", { status: 403 });
     }
     if ((key || token) && MCP_BETA.test(headers.get("anthropic-beta") ?? "")) {
-      return new Response("Yonabe: MCP features of the Messages API are refused with the saved Claude credential\n", { status: 403 });
+      return new Response("action: MCP features of the Messages API are refused with the saved Claude credential\n", { status: 403 });
     }
     if (key) {
       if (s.claude?.kind === "api-key") headers.set("x-api-key", s.claude.value);
@@ -166,12 +166,12 @@ function atobIncludes(auth: string): boolean {
   const m = /^Basic\s+(\S+)$/i.exec(auth.trim());
   if (!m) return false;
   try {
-    return atob(m[1]).includes("yonabe-github-placeholder-");
+    return atob(m[1]).includes("action-github-placeholder-");
   } catch {
     return false;
   }
 }
-const hasGitHubPlaceholder = (auth: string) => auth.includes("yonabe-github-placeholder-") || atobIncludes(auth);
+const hasGitHubPlaceholder = (auth: string) => auth.includes("action-github-placeholder-") || atobIncludes(auth);
 
 // repo と organization の設定を変える操作。コンテナの中の歯止め（container/hooks/guard.mjs の API_SETTINGS と graphqlBlocked）と
 // 同じ範囲を、回り道のできない Worker でも断る。ブランチの保護と ruleset をコンテナの中から外せないので、GitHub の側の保護が効き続ける。
@@ -223,7 +223,7 @@ export async function relay(
   nodeRepos: (token: string, ids: string[]) => ReturnType<NodeRepos> = githubNodeRepos,
 ): Promise<Response> {
   const check = await settingsChange(req);
-  if (check.refuse) return new Response("Yonabe: changing repository or organization settings from the container is refused\n", { status: 403 });
+  if (check.refuse) return new Response("action: changing repository or organization settings from the container is refused\n", { status: 403 });
   const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
   const s = await secrets(from);
   const url = new URL(req.url);

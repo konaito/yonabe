@@ -4,21 +4,21 @@
 #   ./scripts/runs.sh <命令>
 #
 #   post <owner/repo> <issue> [Idempotency-Key]   run を並べる。本文は RUNS_MODEL（既定 claude-haiku-5-5、空にすると省く）と RUNS_SOURCE を足す
-#   task <owner/repo> <task> [Idempotency-Key]    .yonabe/tasks.json の決まった命令の run を並べる。本文は RUNS_SOURCE を足す
+#   task <owner/repo> <task> [Idempotency-Key]    .action/tasks.json の決まった命令の run を並べる。本文は RUNS_SOURCE を足す
 #   get <run の id>        1件
 #   list [クエリ]          一覧（例: 'state=failed&source=ci'）
 #   cancel <run の id>     途中で止める
 #   wait <run の id> [秒]  done、failed、cancelled のどれかになるまで待ち、最後の run を出す（既定 900 秒）
 #   raw <METHOD> <道> [本文]  そのまま送り、「HTTP の番号 本文」を出す。断られ方を見るときに使う
 #
-# 開く先は yonabe.config.json から決まる。手元を見るときだけ RUNS_URL で上書きする（例 http://localhost:5291）
+# 開く先は action.config.json から決まる。手元を見るときだけ RUNS_URL で上書きする（例 http://localhost:5291）
 # 値はファイルから読み、引数と出力に出さない
 #   RUNS_TOKEN_FILE    API トークン（yon_…）を1行で書いたファイル。画面の「API トークン」で作る
 #   RUNS_ACCESS_FILE   本番だけ。Access のサービストークンを {"client_id":…,"client_secret":…} で書いたファイル
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/on-exit.sh"
-if [ -z "${RUNS_URL:-}" ]; then . "$HERE/config.sh"; RUNS_URL="https://$YONABE_HOST"; fi
+if [ -z "${RUNS_URL:-}" ]; then . "$HERE/config.sh"; RUNS_URL="https://$ACTION_HOST"; fi
 die() { echo "FAIL: $*" >&2; exit 1; }
 [ -f "${RUNS_TOKEN_FILE:-}" ] || die "RUNS_TOKEN_FILE に API トークンのファイルを渡す"
 

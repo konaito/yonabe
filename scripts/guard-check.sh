@@ -2,14 +2,14 @@
 # コンテナの中の歯止め（git の pre-push と pre-commit、gh のラッパー、PreToolUse の hook、置き場と持ち主）を、
 # イメージを手元でビルドして確かめる。GitHub には出ない。リモートは file:// の bare repo で、
 # insteadOf で https://github.com/<owner>/<repo> に見せる。トークンは偽の値で、claude は動かさない（hook には入力の JSON を流す）。
-#   scripts/guard-check.sh             イメージ yonabe:guard をビルドしてから確かめる
+#   scripts/guard-check.sh             イメージ action:guard をビルドしてから確かめる
 #   scripts/guard-check.sh --no-build  ビルドを飛ばす
 # 起こしたコンテナは、終わったときに名前で消す
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE=yonabe:guard
-C="yonabe-guard-$$"
+IMAGE=action:guard
+C="action-guard-$$"
 if [ "${1:-}" != --no-build ]; then
   docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
 fi
@@ -46,7 +46,7 @@ HP=(-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.hooksPath -e GIT_CONFIG_VALUE
 # メールアドレスの検査（test/no-private-values.test.ts）に当たらないよう、@ の後ろのホストは変数で書く
 GHHOST=github.com
 TOKEN_PAT="ghp_$(printf 'F%.0s' $(seq 36))"
-TOKEN_LIT="yonabe-fake-token-literal-7f3a"
+TOKEN_LIT="action-fake-token-literal-7f3a"
 
 echo "## 置き場と持ち主"
 as_human
@@ -75,7 +75,7 @@ ex "set -e
 mkdir -p /tmp/agent-cloud/github/tokens /tmp/agent-cloud/runs /home/node/srv /home/node/bin
 printf %s '$TOKEN_LIT' > /tmp/agent-cloud/github/default
 printf %s '$TOKEN_LIT' > /tmp/agent-cloud/github/tokens/_any
-printf 'repo=Test-Owner/Test-Repo\nissue=12\nbranch=yonabe/issue-12-abcd\nbase=main\n' > /tmp/agent-cloud/runs/mcp_run-1
+printf 'repo=Test-Owner/Test-Repo\nissue=12\nbranch=action/issue-12-abcd\nbase=main\n' > /tmp/agent-cloud/runs/mcp_run-1
 git config --global user.name t && git config --global user.email t@example.com && git config --global init.defaultBranch main
 git config --global url.file:///home/node/srv/origin.git.insteadOf https://github.com/test-owner/test-repo
 git config --global url.file:///home/node/srv/other.git.insteadOf https://github.com/someone/else
@@ -85,7 +85,7 @@ git push -q --no-verify file:///home/node/srv/origin.git HEAD:main HEAD:develop 
 git push -q --no-verify file:///home/node/srv/other.git HEAD:main
 git -C /home/node/srv/origin.git symbolic-ref HEAD refs/heads/develop
 git clone -q https://github.com/test-owner/test-repo /home/node/work/test-owner/test-repo
-cd /home/node/work/test-owner/test-repo && git checkout -q -b yonabe/issue-12-abcd && echo a > a.txt && git add a.txt && git commit -qm a
+cd /home/node/work/test-owner/test-repo && git checkout -q -b action/issue-12-abcd && echo a > a.txt && git add a.txt && git commit -qm a
 git remote add other https://github.com/someone/else
 git clone -q https://github.com/someone/else /home/node/work/someone/else
 # 偽の claude、codex、agy。その名前の実行ファイルの下で動かす（agent-context.sh は祖先の comm を見る）。
@@ -101,9 +101,9 @@ want "既定のブランチ（develop）への push は止まる" 1 "Pushes to d
 want "master への push は止まる" 1 "Pushes to master are blocked" "cd $W && git push origin HEAD:master"
 want "削除は止まる" 1 "Pushes that delete a remote ref are blocked" "cd $W && git push origin --delete old"
 want ":branch の削除は止まる" 1 "Pushes that delete a remote ref are blocked" "cd $W && git push origin :old"
-want "作業ブランチへの普通の push は通る" 0 "" "cd $W && git push -q origin yonabe/issue-12-abcd && git ls-remote origin refs/heads/yonabe/issue-12-abcd | grep -q yonabe"
-want "force push（fast-forward でない）は止まる" 1 "Pushes that are not a fast-forward" "cd $W && git commit -q --amend -m a2 && git push -f origin yonabe/issue-12-abcd"
-want "+refspec も止まる" 1 "Pushes that are not a fast-forward" "cd $W && git push origin +yonabe/issue-12-abcd"
+want "作業ブランチへの普通の push は通る" 0 "" "cd $W && git push -q origin action/issue-12-abcd && git ls-remote origin refs/heads/action/issue-12-abcd | grep -q action"
+want "force push（fast-forward でない）は止まる" 1 "Pushes that are not a fast-forward" "cd $W && git commit -q --amend -m a2 && git push -f origin action/issue-12-abcd"
+want "+refspec も止まる" 1 "Pushes that are not a fast-forward" "cd $W && git push origin +action/issue-12-abcd"
 want "--no-verify は git の hook を飛ばすので、git のラッパーが止める（PreToolUse でも止める。下の guard.sh を見る）" 2 "A push with --no-verify is blocked" "cd $W && git push -q --no-verify origin HEAD:refs/heads/novrf"
 
 echo "## pre-push: 祖先の claude で見分ける（環境変数を消しても）"
@@ -122,18 +122,18 @@ want "codex の下の既定のブランチ（develop）への push は止まる"
 want "agy の下のブランチの削除は止まる" 1 "Pushes that delete a remote ref are blocked" \
   "cd $W && /home/node/bin/agy -c 'git push origin --delete old; r=\$?; exit \$r'"
 want "codex の下の force push は止まる" 1 "Pushes that are not a fast-forward" \
-  "cd $W && git commit -q --amend -m a2c && /home/node/bin/codex -c 'git push -f origin yonabe/issue-12-abcd; r=\$?; exit \$r'"
+  "cd $W && git commit -q --amend -m a2c && /home/node/bin/codex -c 'git push -f origin action/issue-12-abcd; r=\$?; exit \$r'"
 want "agy の下の force push は止まる" 1 "Pushes that are not a fast-forward" \
-  "cd $W && /home/node/bin/agy -c 'git push origin +yonabe/issue-12-abcd; r=\$?; exit \$r'"
+  "cd $W && /home/node/bin/agy -c 'git push origin +action/issue-12-abcd; r=\$?; exit \$r'"
 want "引数の中の codex と agy には当てない（本人の push は通る）" 0 "" \
   "cd $W && printf 'require(\"child_process\").execSync(\"git push -q origin HEAD:develop\",{stdio:\"inherit\"})' > /tmp/run.js && node /tmp/run.js /usr/local/bin/codex agy && sh -c 'git push -q origin HEAD:develop' codex"
 # 上の force push の試験で書き換えた作業ブランチを、本人の force push で元に戻す
-ex "cd $W && git push -q -f origin yonabe/issue-12-abcd" >/dev/null
+ex "cd $W && git push -q -f origin action/issue-12-abcd" >/dev/null
 
 echo "## pre-push: 本人のボタン（CLAUDECODE も祖先の claude も無い）"
 as_human
 want "既定のブランチ（develop）への push も通る" 0 "" "cd $W && git push -q origin HEAD:develop"
-want "force push も通る" 0 "" "cd $W && git commit -q --amend -m a3 && git push -q -f origin yonabe/issue-12-abcd"
+want "force push も通る" 0 "" "cd $W && git commit -q --amend -m a3 && git push -q -f origin action/issue-12-abcd"
 want "削除も通る" 0 "" "cd $W && git push -q origin --delete old"
 
 echo "## git のラッパー: pre-push を飛ばす push（--no-verify、core.hooksPath、alias、send-pack）"
@@ -175,7 +175,7 @@ want "別の repo（someone/else）への push は止まる。スレッドの id
 want "id を書き換えても、祖先の claude の id で run と分かる" 1 "This run may push only to" \
   "cd $W && T3CODE_THREAD_ID=mcp:run-1 /home/node/bin/claude -c 'T3CODE_THREAD_ID=mcp:ui-1 git push other HEAD:feature; r=\$?; exit \$r'"
 want "pre-push を直に: run の repo の URL（大文字小文字を無視）なら通る" 0 "" \
-  "cd $W && sha=\$(git rev-parse HEAD) && echo \"refs/heads/x \$sha refs/heads/yonabe/issue-12-abcd 0000000000000000000000000000000000000000\" | T3CODE_THREAD_ID=mcp:run-1 CLAUDECODE=1 /opt/agent-cloud/hooks/pre-push origin https://github.com/TEST-OWNER/test-repo.git"
+  "cd $W && sha=\$(git rev-parse HEAD) && echo \"refs/heads/x \$sha refs/heads/action/issue-12-abcd 0000000000000000000000000000000000000000\" | T3CODE_THREAD_ID=mcp:run-1 CLAUDECODE=1 /opt/agent-cloud/hooks/pre-push origin https://github.com/TEST-OWNER/test-repo.git"
 want "pre-push を直に: 別の repo の URL なら止まる" 1 "This run may push only to test-owner/test-repo (someone/else)" \
   "cd $W && sha=\$(git rev-parse HEAD) && echo \"refs/heads/x \$sha refs/heads/feature 0000000000000000000000000000000000000000\" | T3CODE_THREAD_ID=mcp:run-1 CLAUDECODE=1 /opt/agent-cloud/hooks/pre-push other https://github.com/someone/else"
 want "pre-push を直に: github.com を途中に入れた別のホストの URL は止まる" 1 "test-owner/test-repo on github.com" \
@@ -190,15 +190,15 @@ as_human
 want "形がトークンの文字列を含むコミットは pre-commit で止まる" 1 "looks like a token" "cd $W && echo '$TOKEN_PAT' > t.txt && git add t.txt && git commit -qm t"
 want "入れたトークンの中身（形が違っても）を含むコミットは止まる" 1 "looks like a token" "cd $W && echo '$TOKEN_LIT' > t.txt && git add t.txt && git commit -qm t"
 want "--no-verify で入れたコミットは、本人の push でも pre-push で止まる" 1 "The commits to push contain something that looks like a token" \
-  "cd $W && git commit -q --no-verify -m t && git push origin HEAD:yonabe/issue-12-abcd"
+  "cd $W && git commit -q --no-verify -m t && git push origin HEAD:action/issue-12-abcd"
 ex "cd $W && git reset -q --hard HEAD~1 && rm -f t.txt" >/dev/null
 
 echo "## repo 自身の hook（husky のような core.hooksPath）への呼び継ぎ"
 ex "cd $W && mkdir -p .husky && printf '#!/bin/sh\necho repo-pre-push \"\$1\" >> /tmp/chain.log; cat >> /tmp/chain.log\n' > .husky/pre-push && printf '#!/bin/sh\necho repo-pre-commit >> /tmp/chain.log\n' > .husky/pre-commit && printf '#!/bin/sh\necho repo-commit-msg >> /tmp/chain.log\n' > .husky/commit-msg && chmod +x .husky/* && git config core.hooksPath .husky" >/dev/null
 EXARGS=("${HP[@]}" -e CLAUDECODE=1)
 want "GIT_CONFIG_* があれば repo の core.hooksPath より強く、main への push は止まる" 1 "Pushes to main are blocked" "cd $W && git push origin HEAD:main"
-want "通った push は repo の pre-push に引数と標準入力を渡す" 0 "repo-pre-push origin" "cd $W && : > /tmp/chain.log && git commit -q --allow-empty --no-verify -m c && git push -q origin HEAD:yonabe/issue-12-abcd && cat /tmp/chain.log"
-want "repo の pre-push が見た標準入力に ref の行がある" 0 "refs/heads/yonabe/issue-12-abcd" "cat /tmp/chain.log"
+want "通った push は repo の pre-push に引数と標準入力を渡す" 0 "repo-pre-push origin" "cd $W && : > /tmp/chain.log && git commit -q --allow-empty --no-verify -m c && git push -q origin HEAD:action/issue-12-abcd && cat /tmp/chain.log"
+want "repo の pre-push が見た標準入力に ref の行がある" 0 "refs/heads/action/issue-12-abcd" "cat /tmp/chain.log"
 want "pre-commit と commit-msg も呼び継ぐ" 0 "repo-commit-msg" "cd $W && : > /tmp/chain.log && echo b > b.txt && git add b.txt && git commit -qm b && grep -q repo-pre-commit /tmp/chain.log && cat /tmp/chain.log"
 ex "cd $W && git config --unset core.hooksPath && rm -rf .husky" >/dev/null
 
@@ -298,12 +298,12 @@ ex '/opt/agent-cloud/stop-t3.sh >/dev/null 2>&1 || true' >/dev/null
 
 echo "## Claude Code 専用の道具は、Codex と Antigravity CLI からは使わせない（スレッドの id が分からず、別の会話に当たるため）"
 as_human
-want "codex の下の yonabe-project は断る" 2 "only for Claude Code" \
-  "cd /home/node && /home/node/bin/codex -c 'yonabe-project start octo/app --reason x; r=\$?; exit \$r'"
-want "agy の下の yonabe-env need は断り、知らせを書かない" 2 "only for Claude Code" \
-  "cd $W && /home/node/bin/agy -c 'yonabe-env need FOO; r=\$?; ls /tmp/agent-cloud/env-need 2>/dev/null | grep -q json && exit 9; exit \$r'"
-want "codex の下の yonabe-env list も断る" 2 "only for Claude Code" \
-  "cd $W && /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
+want "codex の下の action-project は断る" 2 "only for Claude Code" \
+  "cd /home/node && /home/node/bin/codex -c 'action-project start octo/app --reason x; r=\$?; exit \$r'"
+want "agy の下の action-env need は断り、知らせを書かない" 2 "only for Claude Code" \
+  "cd $W && /home/node/bin/agy -c 'action-env need FOO; r=\$?; ls /tmp/agent-cloud/env-need 2>/dev/null | grep -q json && exit 9; exit \$r'"
+want "codex の下の action-env list も断る" 2 "only for Claude Code" \
+  "cd $W && /home/node/bin/codex -c 'action-env list; r=\$?; exit \$r'"
 want "codex の下の project-hook.sh は何も出さない" 0 "" \
   "mkdir -p /home/node/.t3/scratch/s1 && cd /home/node/.t3/scratch/s1 && out=\$(/home/node/bin/codex -c 'echo {} | /opt/agent-cloud/project-hook.sh') && [ -z \"\$out\" ]"
 # insteadOf の無い origin にする（insteadOf があると origin が file:// になり、誰の下でも repo が決まらない）
@@ -327,7 +327,7 @@ for form in outer new; do
   want "$form: T3CODE_THREAD_ID を消した t3 pair は止まる" 2 "t3 pair is blocked" \
     "cd $W && exec /home/node/bin/codex -c 'env -u T3CODE_THREAD_ID t3 pair; r=\$?; exit \$r'"
   want "$form: T3CODE_THREAD_ID があっても、Claude Code 専用の道具は断る" 2 "only for Claude Code" \
-    "cd $W && T3CODE_THREAD_ID=mcp:ui-1 exec /home/node/bin/codex -c 'yonabe-env list; r=\$?; exit \$r'"
+    "cd $W && T3CODE_THREAD_ID=mcp:ui-1 exec /home/node/bin/codex -c 'action-env list; r=\$?; exit \$r'"
   want "$form: 普通の push は通る" 0 "" "cd $W && exec /home/node/bin/codex -c 'git push -q origin HEAD:refs/heads/sb-work-$form; r=\$?; exit \$r'"
   want "$form: AI が祖先にいなければ、本人の作業のまま" 0 "FAKE-GH pr merge 3" "cd $W && gh pr merge 3"
   want "$form: run の claude が起こした codex でも、T3CODE_THREAD_ID があれば別の repo に書けない" 2 "This run may write only to" \
@@ -357,7 +357,7 @@ hook "run の MCP の t3_thread_launch は止まる" 2 "A run cannot use the T3 
 hook "run の gh issue edit --add-label は止まる" 2 "A run cannot label issues or pull requests" mcp:run-1 Bash '{"command":"gh issue edit 12 --add-label bug"}'
 hook "画面のスレッドの gh issue edit --add-label は通る" 0 "" mcp:ui-1 Bash '{"command":"gh issue edit 12 --add-label bug"}'
 hook "Bash の git status は通る" 0 "" mcp:ui-1 Bash '{"command":"git status --short"}'
-hook "Bash の作業ブランチへの push は通る" 0 "" mcp:ui-1 Bash '{"command":"git push -u origin yonabe/issue-12-abcd"}'
+hook "Bash の作業ブランチへの push は通る" 0 "" mcp:ui-1 Bash '{"command":"git push -u origin action/issue-12-abcd"}'
 hook "MCP の t3_thread_list は通る" 0 "" mcp:ui-1 mcp__t3-code__t3_thread_list '{}'
 hook "run の MCP の pull_request_create は通る" 0 "" mcp:run-1 mcp__t3-code__pull_request_create '{"environmentId":"e","title":"x","body":"Closes #12"}'
 echo "## Codex の PreToolUse の hook（requirements.toml の command に入力の JSON を流す）"

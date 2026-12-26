@@ -217,7 +217,7 @@ const isIssueRun = (r: Run) => (r.kind ?? "issue") === "issue";
 /** 決まった命令の run が、命令の時間の上限を過ぎても終わりを読めないときに待つ分。台本が止めた後の見回り1回分 */
 const TASK_GRACE_MS = 2 * 60_000;
 const outputKey = (id: string) => `runOut:${id}`;
-/** YONABE_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
+/** ACTION_TASK は1つの環境変数で渡す。Linux は1つの環境変数を128KiB未満に限る（手元の Docker で 131072 バイトの exec が argument list too long で落ちた） */
 const TASK_LAUNCH_BYTES = 120 * 1024;
 export type CreateRunResult = { status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 429 | 503; run?: Run; error?: Text; retryAfter?: number };
 
@@ -1350,7 +1350,7 @@ class WorkspaceObject extends DurableObject<Env> {
       await this.stopTarget(threadId);
       const access = await this.access();
       if (!access) throw new AppError(msg("not_running"));
-      await container.archiveThread(access.bearer, threadId, `yonabe:revert:${id}`);
+      await container.archiveThread(access.bearer, threadId, `action:revert:${id}`);
       archive = { ok: true, at: Date.now() };
     } catch (e) {
       archive = { ok: false, at: Date.now(), reason: textOf(e) };
@@ -1518,7 +1518,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * コンテナの中の Claude が yonabe-env need で知らせた名前を、画面の「足りない変数」に足す。動いている run のスレッドなら、
+   * コンテナの中の Claude が action-env need で知らせた名前を、画面の「足りない変数」に足す。動いている run のスレッドなら、
    * repo はその run の記録から決め、run にも名前を残す（nextStep が needs-env で終える）。GitHub のトークンの無い owner の repo は捨てる
    */
   private async ingestEnvReports(raw: unknown, at: string = MAIN_CONTAINER) {
@@ -1689,7 +1689,7 @@ class WorkspaceObject extends DurableObject<Env> {
   }
 
   /**
-   * 決まった命令の run。既定のブランチの先頭の commit を読み、その commit の .yonabe/tasks.json を検査してから並べる。
+   * 決まった命令の run。既定のブランチの先頭の commit を読み、その commit の .action/tasks.json を検査してから並べる。
    * Claude の利用上限で断るのは、claude が true の task だけである
    */
   private async createTaskRun(req: TaskRequest, tokenId: string, scope: TokenScope, idemKey: string | null, again: () => Promise<CreateRunResult | null>): Promise<CreateRunResult> {
@@ -1866,7 +1866,7 @@ class WorkspaceObject extends DurableObject<Env> {
         id, repo: req.repo, issue: parent?.issue ?? session?.issue ?? req.pr, title: pull.title.slice(0, 200), source: req.source, model: req.model ?? parent?.model ?? null,
         state: "queued", createdAt: now, updatedAt: now,
         // 続きは元のスレッドのブランチ。新しく起こすときは、PR のブランチから切った別の名前にして、PR のブランチへ push させる
-        branch: threadId ? session?.branch ?? parent?.branch ?? pull.head : `yonabe/pr-${req.pr}-${id.slice(-6)}`,
+        branch: threadId ? session?.branch ?? parent?.branch ?? pull.head : `action/pr-${req.pr}-${id.slice(-6)}`,
         base: pull.base, turns: 0, answered: 0, nudged: 0, retries: 0, tokenId,
         kind: threadId ? "follow-up" : "pr", pr: req.pr, text: req.text, prNumber: req.pr, prUrl: pull.url, ...(threadId ? {} : { head: pull.head }),
         ...(threadId ? { threadId } : {}), ...(parent ? { parent: parent.id } : {}), container,

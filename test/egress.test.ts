@@ -28,8 +28,8 @@ test("コンテナに渡す値は目印だけで、預かった値の形の検�
   expect(claudePlaceholderEnv(null)).toEqual({});
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["api-key"])).toMatchObject({ kind: "api-key" });
   expect(parseClaudeAuth(CLAUDE_PLACEHOLDER["setup-token"])).toMatchObject({ kind: "setup-token" });
-  expect(githubPlaceholder(null)).toBe("yonabe-github-placeholder-_any");
-  expect(githubPlaceholder("Octo-Org")).toBe("yonabe-github-placeholder-octo-org");
+  expect(githubPlaceholder(null)).toBe("action-github-placeholder-_any");
+  expect(githubPlaceholder("Octo-Org")).toBe("action-github-placeholder-octo-org");
 });
 
 test("値を預けたときだけ、Worker が断る要求を Claude Code に送らせない設定を目印と一緒に渡す", () => {
@@ -37,7 +37,7 @@ test("値を預けたときだけ、Worker が断る要求を Claude Code に送
   expect(claudeLaunchEnv({ kind: "api-key" })).toEqual({ ANTHROPIC_API_KEY: CLAUDE_PLACEHOLDER["api-key"], ...quiet });
   expect(claudeLaunchEnv({ kind: "setup-token" })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_PLACEHOLDER["setup-token"], ...quiet });
   expect(claudeLaunchEnv(null)).toEqual({});
-  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { YONABE_ENTRANCE: "0" }) }, hide: false })');
+  expect(readFileSync("lib/container.ts", "utf8")).toContain('run(["/opt/agent-cloud/start-t3.sh"], { timeoutMs: 30_000, env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { ACTION_ENTRANCE: "0" }) }, hide: false })');
 });
 
 test("git の Basic の目印を、その owner のトークンに替える", () => {
@@ -64,7 +64,7 @@ test("目印でない認証は触らない。替えられない目印は消し�
   expect(own.headers.get("authorization")).toBe("token ghp_users_own_value");
   const none = out(authorize(req("https://api.github.com/user", { authorization: `token ${githubPlaceholder("x")}` }), { claude: null, github: [] }));
   expect(none.headers.get("authorization")).toBeNull();
-  const broken = out(authorize(req("https://api.github.com/user", { authorization: "token yonabe-github-placeholder-../../etc" }), secrets()));
+  const broken = out(authorize(req("https://api.github.com/user", { authorization: "token action-github-placeholder-../../etc" }), secrets()));
   expect(broken.headers.get("authorization")).toBeNull();
 });
 
@@ -220,13 +220,13 @@ test("中継は、要求を出したコンテナの id で値を読む。どの 
 });
 
 test("入口は props の印とコンテナの id だけを読む。印の無いものは中継に回さず、形の合わない id は不明にする", () => {
-  for (const props of [undefined, null, {}, { yonabeEgress: "1" }, { yonabeEgress: 2 }, { yonabeContainer: "main" }]) expect(egressFrom(props)).toBeNull();
-  expect(egressFrom({ yonabeEgress: 1 })).toEqual({ container: null });
-  for (const id of ["container:b1", "Main", "", "-a", "a".repeat(64), 1, null]) expect(egressFrom({ yonabeEgress: 1, yonabeContainer: id })).toEqual({ container: null });
+  for (const props of [undefined, null, {}, { actionEgress: "1" }, { actionEgress: 2 }, { actionContainer: "main" }]) expect(egressFrom(props)).toBeNull();
+  expect(egressFrom({ actionEgress: 1 })).toEqual({ container: null });
+  for (const id of ["container:b1", "Main", "", "-a", "a".repeat(64), 1, null]) expect(egressFrom({ actionEgress: 1, actionContainer: id })).toEqual({ container: null });
   expect(egressFrom(egressProps("main"))).toEqual({ container: "main" });
   expect(egressFrom(egressProps("b1"))).toEqual({ container: "b1" });
   expect(egressFrom(egressProps(undefined))).toEqual({ container: null });
-  expect(egressProps("b1")).toMatchObject({ yonabeEgress: 1 });
+  expect(egressProps("b1")).toMatchObject({ actionEgress: 1 });
 });
 
 test("目印の無い要求は、知っている道でも断らずにそのまま送る", async () => {
@@ -342,7 +342,7 @@ test("コンテナに GitHub のトークンと Claude の鍵の値を渡す道�
   expect(apply).toContain("githubPlaceholder(t.owner)");
   expect(apply).not.toContain("unseal");
   const c = readFileSync("lib/container.ts", "utf8");
-  expect(c).toContain('env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { YONABE_ENTRANCE: "0" }) }');
+  expect(c).toContain('env: { ...claudeLaunchEnv(auth), ...(entrance ? {} : { ACTION_ENTRANCE: "0" }) }');
   expect(c).not.toContain("claudeEnv(");
 });
 

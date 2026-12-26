@@ -9,7 +9,7 @@ const B = id("b");
 const ENTRY = id("e");
 const GONE = id("f");
 const known = new Set([A, B, ENTRY]);
-const HOST = "yonabe.example.com";
+const HOST = "action.example.com";
 const ORIGIN = `https://${HOST}`;
 const req = (path: string, headers: Record<string, string> = {}, init: RequestInit = {}) => new Request(ORIGIN + path, { ...init, headers });
 const ws = { upgrade: "websocket" };
@@ -72,7 +72,7 @@ test("t3 へ渡す要求に印を残さず、ほかのクエリ、ヘッダー�
   expect([up.method, await up.text()]).toEqual(["POST", "hi"]);
   const socket = withoutMark(req(`/ws?${ENV_QUERY}=${A}`, { ...ws, "sec-websocket-protocol": "p" }));
   expect([socket.url, ...socket.headers]).toEqual([`${ORIGIN}/ws`, ["sec-websocket-protocol", "p"], ["upgrade", "websocket"]]);
-  expect(withoutMark(req(`/ws?a=1&yonabe%2Denv=x&${ENV_QUERY}`, ws)).url).toBe(`${ORIGIN}/ws?a=1`);
+  expect(withoutMark(req(`/ws?a=1&action%2Denv=x&${ENV_QUERY}`, ws)).url).toBe(`${ORIGIN}/ws?a=1`);
   const plain = req("/api/x?q=%20a");
   expect(withoutMark(plain)).toBe(plain);
 });
@@ -244,7 +244,7 @@ test("道ごとの控えを使うのは「戻る」「進む」だけで、同�
 test("「戻る」の控えは、URL が environmentId を名指しする画面では残さない", async () => {
   const tab = browser().tab();
   for (let i = 0; i < 5; i++) await tab.load(`/${i % 2 ? A : B}/t${i}`);
-  expect([...tab.storage!.keys()]).toEqual(["yonabe-env"]);
+  expect([...tab.storage!.keys()]).toEqual(["action-env"]);
 });
 
 test("URL が名指しする画面では、控えと違っても読み込み直さず、控えを書き換える", async () => {
@@ -259,16 +259,16 @@ test("URL が名指しする画面では、控えと違っても読み込み直�
 });
 
 test("控えのコンテナがもう無ければ、読み込み直しは1回で止まり、開けたコンテナを控える", async () => {
-  const tab = browser().tab(new Map([["yonabe-env", GONE]]));
+  const tab = browser().tab(new Map([["action-env", GONE]]));
   await tab.load("/draft/d");
   expect(tab.loads).toEqual([ENTRY, ENTRY]);
   await tab.load("/draft/d");
   expect(tab.loads).toEqual([ENTRY, ENTRY, ENTRY]);
-  expect([tab.storage!.get("yonabe-env"), tab.storage!.has("yonabe-env-reloaded")]).toEqual([ENTRY, false]);
+  expect([tab.storage!.get("action-env"), tab.storage!.has("action-env-reloaded")]).toEqual([ENTRY, false]);
 });
 
 test("Cookie を置けないときも、読み込み直しは1回で止まる", async () => {
-  const tab = browser({ cookies: false }).tab(new Map([["yonabe-env", B]]));
+  const tab = browser({ cookies: false }).tab(new Map([["action-env", B]]));
   await tab.load("/draft/d");
   expect(tab.loads).toEqual([ENTRY, ENTRY]);
 });
@@ -276,11 +276,11 @@ test("Cookie を置けないときも、読み込み直しは1回で止まる", 
 test("控えを読めない、控えに書けない、控えの形が違うときは、読み込み直さずに印だけを付ける", async () => {
   const blocked = browser().tab(null);
   await blocked.load("/draft/d");
-  const lost = new Map([["yonabe-env", B]]);
+  const lost = new Map([["action-env", B]]);
   lost.set = () => lost;
   const readonly = browser().tab(lost);
   await readonly.load("/draft/d");
-  const odd = browser().tab(new Map([["yonabe-env", "x; Domain=example.com"]]));
+  const odd = browser().tab(new Map([["action-env", "x; Domain=example.com"]]));
   await odd.load("/draft/d");
   for (const tab of [blocked, readonly, odd]) {
     expect(tab.loads).toEqual([ENTRY]);
@@ -294,11 +294,11 @@ test("戻るで生き返った画面と、前に出たタブは、Cookie と控�
   await one.load(`/${A}/t`);
   for (const [type, e] of [["focus", {}], ["pageshow", { persisted: true }]] as const) {
     await two.load(`/${B}/t`);
-    one.storage!.set("yonabe-env", B);
+    one.storage!.set("action-env", B);
     one.fire("pageshow", { persisted: false });
     expect(one.jar()).toBe(`${ENV_COOKIE}=${B}`);
     one.fire(type, e);
-    expect([type, one.jar(), one.storage!.get("yonabe-env")]).toEqual([type, `${ENV_COOKIE}=${A}`, A]);
+    expect([type, one.jar(), one.storage!.get("action-env")]).toEqual([type, `${ENV_COOKIE}=${A}`, A]);
   }
 });
 

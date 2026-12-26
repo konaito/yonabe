@@ -36,7 +36,7 @@ const run = (p: Partial<Run> = {}): Run => ({
   createdAt: now - 60_000,
   updatedAt: now - 60_000,
   startedAt: now - 60_000,
-  branch: "yonabe/issue-12-123def",
+  branch: "action/issue-12-123def",
   base: "main",
   threadId: "mcp:t1",
   turns: 1,
@@ -55,7 +55,7 @@ test("名前は英数字と _ で、歯止めと中継の目印を上書きで�
   for (const reserved of [
     "PATH", "HOME", "GIT_CONFIG_COUNT", "GIT_CONFIG_VALUE_0", "GIT_DIR", "GH_TOKEN", "GH_HOST", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "T3CODE_THREAD_ID", "LD_PRELOAD", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "BASH_ENV", "ENV", "SHELL",
-    "AGENT_CLOUD_SECRET", "YONABE_X", "HTTPS_PROXY", "https_proxy", "SSL_CERT_FILE", "path",
+    "AGENT_CLOUD_SECRET", "ACTION_X", "HTTPS_PROXY", "https_proxy", "SSL_CERT_FILE", "path",
   ])
     expect([reserved, checkName(reserved)?.code]).toEqual([reserved, "env_name_reserved"]);
 });
@@ -156,7 +156,7 @@ test("値がそろって続ける run は、元が issue なら PR を確かめ�
   expect(nextStep(run({ kind: "follow-up", envNeeded: ["X"] }), ended, now, limits)).toMatchObject({ do: "fail", error: { kind: "needs-env" } });
 });
 
-test("issue へのコメントと続きの文は英語だけで、名前を並べ、値と Yonabe のホストを書かない", () => {
+test("issue へのコメントと続きの文は英語だけで、名前を並べ、値と action のホストを書かない", () => {
   const c = needsEnvComment(run(), ["DATABASE_URL", "API_KEY"]);
   expect(JA.test(c)).toBe(false);
   expect(c).toContain("`DATABASE_URL`");
@@ -170,15 +170,15 @@ test("issue へのコメントと続きの文は英語だけで、名前を並�
 
 test("run の依頼に、足りない変数を名前だけで知らせて PR を出さずに終える決まりがある", () => {
   const p = buildPrompt(run(), { title: "t", body: "b", author: "a", association: "OWNER", comments: [] });
-  expect(p).toContain("yonabe-env need");
+  expect(p).toContain("action-env need");
 });
 
 test("文の表に、足りない変数の run の文がある", () => {
   expect(Object.keys(TABLES.ERRORS)).toContain("run_needs_env");
 });
 
-test("コンテナの yonabe-env が断る名前は、Worker が断る名前と同じ", () => {
-  const sh = readFileSync(join(import.meta.dir, "..", "container", "yonabe-env.sh"), "utf8");
+test("コンテナの action-env が断る名前は、Worker が断る名前と同じ", () => {
+  const sh = readFileSync(join(import.meta.dir, "..", "container", "action-env.sh"), "utf8");
   const list = (v: string) => (new RegExp(`^${v}="([^"]*)"$`, "m").exec(sh)?.[1] ?? "").trim().split(/\s+/).filter(Boolean).sort();
   expect(list("RESERVED")).toEqual([...RESERVED_NAMES].sort());
   expect(list("RESERVED_PREFIX")).toEqual([...RESERVED_PREFIXES].sort());

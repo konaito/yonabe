@@ -9,7 +9,7 @@ import { relay, type RelayDeps } from "../lib/relay";
 import { CACHE_CLEARED_COOKIE, t3Version, type T3ClientLock } from "../lib/t3-client";
 import { assetsProblem, dockerfileVersion, MAX_FILES, outputProblem } from "../scripts/t3-client";
 
-const ORIGIN = "https://yonabe.example.com";
+const ORIGIN = "https://action.example.com";
 const EVIL = "ADV-CONTAINER";
 const ENV = [8, 4, 4, 4, 12].map((n) => "1".repeat(n)).join("-");
 const lock = JSON.parse(readFileSync(join(import.meta.dir, "../container/t3-client.json"), "utf8")) as T3ClientLock;
@@ -142,7 +142,7 @@ test("コンテナの答えのリダイレクトで、本物の画面の要求�
   const cases: [location: string, kept: boolean][] = [
     ["/action/api/stop", false],
     [`${ORIGIN}/action/api/settings`, false],
-    ["//yonabe.example.com/action/api/env", false],
+    ["//action.example.com/action/api/env", false],
     ["../action/api/stop", false],
     ["/settings", false],
     ["/api/runs", false],
@@ -189,7 +189,7 @@ test("Assets の画面のファイルの一覧（container/t3-client.json）は�
 });
 
 test("ビルドした Worker が、全部の道で Assets より先に動かないときと、画面のファイルを持たないときは、ビルドを止める", () => {
-  const dist = mkdtempSync(join(tmpdir(), "yonabe-dist-"));
+  const dist = mkdtempSync(join(tmpdir(), "action-dist-"));
   mkdirSync(join(dist, "ssr"), { recursive: true });
   mkdirSync(join(dist, "client/_t3"), { recursive: true });
   const write = (assets: unknown) => writeFileSync(join(dist, "ssr/wrangler.json"), JSON.stringify({ assets }));
@@ -204,7 +204,7 @@ test("ビルドした Worker が、全部の道で Assets より先に動かな�
 });
 
 test("void deploy が読む Build Output（.cloudflare/output）でも、同じ2つを確かめる", () => {
-  const out = mkdtempSync(join(tmpdir(), "yonabe-output-"));
+  const out = mkdtempSync(join(tmpdir(), "action-output-"));
   expect(outputProblem(out)).toBeNull();
   const w = join(out, "v1/workers/default");
   mkdirSync(join(w, "assets/_t3"), { recursive: true });
@@ -220,7 +220,7 @@ test("void deploy が読む Build Output（.cloudflare/output）でも、同じ2
 });
 
 test("release を落として広げる処理は、vite が動く Node でも動く（キャッシュが空の初めてのビルド）", async () => {
-  const work = mkdtempSync(join(tmpdir(), "yonabe-node-dl-"));
+  const work = mkdtempSync(join(tmpdir(), "action-node-dl-"));
   mkdirSync(join(work, "src/t3-0.0.0/client"), { recursive: true });
   writeFileSync(join(work, "src/t3-0.0.0/client/index.html"), INDEX);
   expect(Bun.spawnSync(["tar", "-czf", join(work, "t3.tar.gz"), "-C", join(work, "src"), "t3-0.0.0"]).exitCode).toBe(0);

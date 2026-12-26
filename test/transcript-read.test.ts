@@ -5,7 +5,7 @@ import { relay, type RelayDeps, type RelayInfo } from "../lib/relay";
 import type { Transcript } from "../lib/transcript";
 import { sharePath } from "../lib/transcript-view";
 
-const ORIGIN = "https://yonabe.example.com";
+const ORIGIN = "https://action.example.com";
 const id = (c: string) => [8, 4, 4, 4, 12].map((n) => c.repeat(n)).join("-");
 const MAIN = id("a");
 const UNIT = id("b");
@@ -86,7 +86,7 @@ test("止まった台と止まった main の会話を開くと、写しの画�
 test("写しの画面は Assets の index.html で、読むためのスクリプトだけを足す。台の印と会話のスクリプトは足さない", async () => {
   for (const env of [UNIT, MAIN]) {
     const s = setup();
-    const res = await s.go(page(guest(env), { cookie: `yonabe-env=${LIVE}` }));
+    const res = await s.go(page(guest(env), { cookie: `action-env=${LIVE}` }));
     const html = await res.text();
     expect([res.status, res.headers.get("location")]).toEqual([200, null]);
     expect(html).toContain("readTranscript(window,");
@@ -94,14 +94,14 @@ test("写しの画面は Assets の index.html で、読むためのスクリプ
     expect(html).not.toContain("pinEnvironment");
     expect(html).not.toContain("/action/chat.js");
     expect(html).not.toContain("alert(1)");
-    expect(res.headers.get("set-cookie") ?? "").not.toContain("yonabe-env=");
+    expect(res.headers.get("set-cookie") ?? "").not.toContain("action-env=");
     expect(s.touched()).toEqual([]);
   }
 });
 
 test("/api/guest は写しから答える。Cookie が動いている台を指していても、コンテナへ送らない", async () => {
   const s = setup();
-  const cookie = { headers: { cookie: `yonabe-env=${LIVE}` } };
+  const cookie = { headers: { cookie: `action-env=${LIVE}` } };
   expect((await s.go(call(ask(UNIT, "session"), cookie))).status).toBe(204);
   const res = await s.go(call(ask(UNIT, "stream", "&compactTurnItems=1"), cookie));
   expect([res.status, res.headers.get("content-type"), res.headers.get("x-content-type-options"), res.headers.get("cache-control")]).toEqual([200, "text/event-stream; charset=utf-8", "nosniff", "no-store"]);
@@ -218,8 +218,8 @@ test("main だけの導入で変わるのは、main が止まっていて、会�
 
 test("止まった台への fetch と /ws は、写しがあっても今までどおり断る", async () => {
   const s = setup();
-  expect((await s.go(call("/api/auth/session", { headers: { "x-yonabe-env": UNIT } }))).status).toBe(503);
-  expect((await s.go(new Request(`${ORIGIN}/ws?yonabe-env=${UNIT}`, { headers: { upgrade: "websocket" } }))).status).toBe(503);
+  expect((await s.go(call("/api/auth/session", { headers: { "x-action-env": UNIT } }))).status).toBe(503);
+  expect((await s.go(new Request(`${ORIGIN}/ws?action-env=${UNIT}`, { headers: { upgrade: "websocket" } }))).status).toBe(503);
   expect(s.calls).toEqual(["relayInfo", "relayInfo"]);
 });
 

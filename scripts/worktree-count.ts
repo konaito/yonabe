@@ -107,4 +107,4 @@ if (zlib.createZstdCompress && !sum.late[0] && all[1] < 512 * 1048576 && Date.no
 }
 console.log("終わり " + ((Date.now() - started) / 1000).toFixed(1) + "秒");
 `;
-console.log(`export GIT_OPTIONAL_LOCKS=0\nnode --input-type=module - <<'YONABE_COUNT'\nconst table = ${JSON.stringify(table)};${inside}YONABE_COUNT`);
+console.log(`export GIT_OPTIONAL_LOCKS=0\nnode --input-type=module - <<'ACTION_COUNT'\nconst table = ${JSON.stringify(table)};${inside}ACTION_COUNT`);

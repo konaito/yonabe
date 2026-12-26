@@ -78,7 +78,7 @@ createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, r
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
   const credential = `${headers.get("x-api-key") ?? ""} ${headers.get("authorization") ?? ""}`;
-  const auth = credential.includes("yonabe-placeholder") ? "placeholder" : credential.trim() ? "other" : "none";
+  const auth = credential.includes("action-placeholder") ? "placeholder" : credential.trim() ? "other" : "none";
   const entry = { host, method: req.method, path: url.pathname, query: url.search !== "", auth, beta: headers.get("anthropic-beta") ?? undefined };
   let r: Response;
   try {

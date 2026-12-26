@@ -19,7 +19,7 @@ const build = (lang: Lang, h = (key: Parameters<typeof html>[0]) => html(key, la
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Yonabe</title>
+<title>action</title>
 <style>
 :root {
   --background: #ffffff; --foreground: #09090b; --muted: #f4f4f5; --muted-foreground: #71717b;
@@ -90,7 +90,7 @@ details[open] summary { margin: 0 0 16px; }
 </head>
 <body>
 <main data-phase="loading">
-<h1>Yonabe</h1>
+<h1>action</h1>
 <section>
   <p class="state" id="state" role="status">${h("checking")}</p>
   <p class="sub" id="detail"></p>
@@ -332,14 +332,14 @@ const time = (ms) => new Date(ms).toLocaleString(LOCALE, { month: LOCALE === "ja
 const ownerName = (o) => o === null ? t("all_owners") : o;
 // Without an environmentId in the path, a t3 page goes to the container in the cookie and this tab's pin (lib/routing.ts). Clear them so that the entry opens, not the last conversation's container
 const openT3 = (path) => {
-  try { for (const k of ["yonabe-env", "yonabe-env-reloaded"]) sessionStorage.removeItem(k); } catch {}
-  document.cookie = "yonabe-env=; Path=/; Max-Age=0; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  try { for (const k of ["action-env", "action-env-reloaded"]) sessionStorage.removeItem(k); } catch {}
+  document.cookie = "action-env=; Path=/; Max-Age=0; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
   location.href = path;
 };
 // The draft has no environmentId in its path yet, so pin this tab and the cookie to the repository's own container
 const openIn = (env, path) => {
-  try { sessionStorage.setItem("yonabe-env", env); sessionStorage.removeItem("yonabe-env-reloaded"); } catch {}
-  document.cookie = "yonabe-env=" + env + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  try { sessionStorage.setItem("action-env", env); sessionStorage.removeItem("action-env-reloaded"); } catch {}
+  document.cookie = "action-env=" + env + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
   location.href = path;
 };
 let envRev = null;
@@ -433,7 +433,7 @@ function renderGitHub(tokens) {
 }
 const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const fineUrl = () => {
-  const q = new URLSearchParams({ name: "Yonabe", contents: "write", pull_requests: "write" });
+  const q = new URLSearchParams({ name: "action", contents: "write", pull_requests: "write" });
   const owner = $("gh-owner").value.trim();
   if (owner) q.set("target_name", owner);
   $("gh-fine").href = "https://github.com/settings/personal-access-tokens/new?" + q;

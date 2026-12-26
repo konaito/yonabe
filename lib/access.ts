@@ -44,9 +44,9 @@ export async function inspect(req: Request, env: AccessEnv, keys?: JWTVerifyGetK
   if (env.DEV_NO_AUTH === "1" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")) return { no: null, person: false };
   const team = env.CF_ACCESS_TEAM_DOMAIN ?? "";
   const aud = env.CF_ACCESS_AUD ?? "";
-  if (!TEAM_DOMAIN.test(team) || !AUD.test(aud)) return no(403, "Yonabe: Cloudflare Access is not configured, so every request is refused. Run `bun run setup`.");
+  if (!TEAM_DOMAIN.test(team) || !AUD.test(aud)) return no(403, "action: Cloudflare Access is not configured, so every request is refused. Run `bun run setup`.");
   const mcpAud = env.CF_ACCESS_MCP_AUD ?? "";
-  if (mcp && !AUD.test(mcpAud)) return no(403, "Yonabe: MCP is not set up. Add access.mcpAud to yonabe.config.json.");
+  if (mcp && !AUD.test(mcpAud)) return no(403, "action: MCP is not set up. Add access.mcpAud to action.config.json.");
   const token = req.headers.get("cf-access-jwt-assertion");
   if (!token) return no(401, "unauthorized");
   // runsAud の JWT を受けるのは /api/runs の経路だけ。ほかの経路では aud だけを受ける

@@ -159,7 +159,7 @@ test("案の道具が断るときは、道具のエラーとして英語の理�
   const { b, calls } = backend(c);
   const high = (await ask(SETTINGS_UNIT, "tools/call", { name: "propose_limits", arguments: { idleMinutes: 31 } }, b)).body.result;
   expect(high.isError).toBe(true);
-  expect(JSON.parse(high.content[0].text).error).toBe("Yonabe: The settings chat can raise idleMinutes to 30 at most, twice the value in the config file. To go higher, enter it on the Yonabe page.");
+  expect(JSON.parse(high.content[0].text).error).toBe("action: The settings chat can raise idleMinutes to 30 at most, twice the value in the config file. To go higher, enter it on the action page.");
   const secret = "ghp_" + "a".repeat(36);
   const before = calls.length;
   const extra = await ask(SETTINGS_UNIT, "tools/call", { name: "propose_limits", arguments: { idleMinutes: 25, token: secret } }, b);
@@ -169,7 +169,7 @@ test("案の道具が断るときは、道具のエラーとして英語の理�
   const model = await ask(SETTINGS_UNIT, "tools/call", { name: "propose_default_model", arguments: { model: secret } }, b);
   expect(JSON.stringify(model.body)).not.toContain(secret);
   const missing = (await ask(SETTINGS_UNIT, "tools/call", { name: "get_change", arguments: { id: "chg_" + "0".repeat(24) } }, b)).body.result;
-  expect(JSON.parse(missing.content[0].text).error).toBe("Yonabe: There is no such settings change.");
+  expect(JSON.parse(missing.content[0].text).error).toBe("action: There is no such settings change.");
   expect([kept.list, kept.set]).toEqual([[], []]);
 });
 
@@ -199,8 +199,8 @@ test("設定の台に置くのは設定の MCP だけ。GitHub のトークン�
 
 test("コンテナの hook は、設定の MCP の名前で設定の台を見分ける。名前を変えるときは3か所をそろえる", () => {
   for (const f of ["container/agent-context.sh", "scripts/project-link-check.sh", "scripts/settings-chat-check.sh"]) expect([f, readFileSync(join(root, f), "utf8").includes(`"${SETTINGS_MCP_NAME}`) || readFileSync(join(root, f), "utf8").includes(`\\"${SETTINGS_MCP_NAME}`)]).toEqual([f, true]);
-  expect(readFileSync(join(root, "container/agent-context.sh"), "utf8")).toContain(`grep -q '"${SETTINGS_MCP_NAME}"' /etc/claude-code/managed-settings.d/50-yonabe-mcp.json`);
-  expect(readFileSync(join(root, "lib/container.ts"), "utf8")).toContain("f=$d/50-yonabe-mcp.json");
+  expect(readFileSync(join(root, "container/agent-context.sh"), "utf8")).toContain(`grep -q '"${SETTINGS_MCP_NAME}"' /etc/claude-code/managed-settings.d/50-action-mcp.json`);
+  expect(readFileSync(join(root, "lib/container.ts"), "utf8")).toContain("f=$d/50-action-mcp.json");
   expect(readFileSync(join(root, "container/project-hook.sh"), "utf8")).toContain(`mcp__${SETTINGS_MCP_NAME}__`);
   for (const f of ["scripts/settings-chat-check.sh", "scripts/project-link-check.sh"]) expect([f, readFileSync(join(root, f), "utf8").includes(`https://mcp-gateway.internal${SETTINGS_MCP_PATH}`)]).toEqual([f, true]);
 });

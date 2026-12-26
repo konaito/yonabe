@@ -152,7 +152,7 @@ function historyRow(x: Record<string, unknown>): El {
   const env = {
     document: { documentElement: { lang: "en" }, hidden: true, getElementById: (id: string) => els.get(id) ?? null, querySelector: () => new El(), createElement: (tag: string) => new El(tag), addEventListener() {} },
     window: { addEventListener() {} },
-    location: { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/action", hash: "", href: "" },
+    location: { origin: "https://action.example.com", protocol: "https:", pathname: "/action", hash: "", href: "" },
     navigator: { language: "en-US" },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),

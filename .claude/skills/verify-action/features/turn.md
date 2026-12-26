@@ -9,7 +9,7 @@ t3 の画面で「New thread」を押し、文を入れて Enter。
 ## Driving it with scripts/cloud.sh
 - 初めてのコンテナでは先に `scripts/cloud.sh project`
 - `scripts/cloud.sh new && scripts/cloud.sh turn 'Replace the entire content of hello.txt with exactly one line: check-1. Reply with only: done'`
-- 「Changes」のボタンを押して差分を撮る。`agent-browser --session Yonabe-verify find role button click --name "Changes"`
+- 「Changes」のボタンを押して差分を撮る。`agent-browser --session action-verify find role button click --name "Changes"`
 - 並列は `scripts/measure-prod.sh parallel 4`。`completed` が 4、`failed` が 0、`maxActive` が 2 以上
 
 ## Gotchas

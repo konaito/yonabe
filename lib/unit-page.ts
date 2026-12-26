@@ -39,7 +39,7 @@ export function unitPage(env: string, phase: UnitPhase, lang: Lang): Response {
 <form>
 <button class="primary" type="button" id="start"${phase === "stopped" ? "" : " hidden"}>${esc(t.start)}</button>
 <button class="primary" type="button" id="reload" hidden>${esc(t.reload)}</button>
-<a class="button" href="/action">${esc(t.yonabe)}</a>
+<a class="button" href="/action">${esc(t.actionPage)}</a>
 </form>
 </main>
 <script nonce="${nonce}">(() => {
@@ -62,7 +62,7 @@ export function missingPage(lang: Lang): Response {
       `<main data-unit-phase="missing">
 <h1>${esc(t.missing)}</h1>
 <p>${esc(render(msg("environment_not_found"), lang))}</p>
-<p><a class="button primary" href="/action">${esc(t.yonabe)}</a></p>
+<p><a class="button primary" href="/action">${esc(t.actionPage)}</a></p>
 </main>
 `,
     ),

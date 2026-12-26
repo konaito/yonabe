@@ -17,6 +17,6 @@ case "$url" in
   */action/api/status) [ "$FAKE_CURL" = leak ] && api '{"phase":"running","note":"refresh-tok"}' || api '{"phase":"running"}' ;;
   */action)
     if [ "$FAKE_CURL" = page500 ]; then [ -n "$fail" ] && { echo "curl: (22) 500" >&2; exit 22; }; echo "<h1>500</h1>"; exit 0; fi
-    echo "<main id=yonabe></main>" ;;
+    echo "<main id=action></main>" ;;
   *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
 esac

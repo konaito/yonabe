@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root } from "./files";
 
-const dir = mkdtempSync(join(tmpdir(), "yonabe-count-"));
+const dir = mkdtempSync(join(tmpdir(), "action-count-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", AGENT_CLOUD_HOME: dir, AGENT_CLOUD_TOOLS: join(root, "container") };
 function run(argv: string[], input?: string) {

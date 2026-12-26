@@ -183,9 +183,9 @@ test("見つからない会話の画面は、スクリプトを持たず、履�
 test("/action から t3 を開くときは、タブの控えと Cookie を消して入口（main）を開く", async () => {
   const markup = page("en");
   const els = new Map([...markup.matchAll(/<[a-z]+[^>]* id="([^"]+)"[^>]*>/g)].map((m) => [m[1], new El(/ hidden>/.test(m[0]))]));
-  const storage = new Map([["yonabe-env", ENV], ["yonabe-env-reloaded", "1"], ["other", "x"]]);
+  const storage = new Map([["action-env", ENV], ["action-env-reloaded", "1"], ["other", "x"]]);
   const cookies: string[] = [];
-  const location = { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/action", hash: "", href: "https://yonabe.example.com/action" };
+  const location = { origin: "https://action.example.com", protocol: "https:", pathname: "/action", hash: "", href: "https://action.example.com/action" };
   const env = {
     document: {
       documentElement: { lang: "en" },
@@ -213,5 +213,5 @@ test("/action から t3 を開くときは、タブの控えと Cookie を消し
   expect(prevented).toBe(true);
   expect(location.href).toBe("/#no-project");
   expect([...storage.keys()]).toEqual(["other"]);
-  expect(cookies).toEqual(["yonabe-env=; Path=/; Max-Age=0; SameSite=Lax; Secure"]);
+  expect(cookies).toEqual(["action-env=; Path=/; Max-Age=0; SameSite=Lax; Secure"]);
 });
