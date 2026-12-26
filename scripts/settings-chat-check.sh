@@ -96,14 +96,20 @@ for m in "$INIT" "$LIST" "$(call get_settings)" "$(call get_credentials)"; do
   what="$(jq -r '.method + " " + (.params.name // "")' <<<"$m")"
   check "main からの ${what}は断る。HTTP は 200" "$(body "$r" | jq -r --arg t "$REFUSED" '(has("result")|not) and (.error.message|contains($t))') $(grep '^http=' <<<"$r")" "true http=200"
 done
+ext() { docker exec -i -u node "$1" curl -sS -m 30 -X POST https://mcp-gateway.internal/no-such-server -H 'content-type: application/json' --data-binary "$LIST" | jq -r .error.message; }
+check "設定の台からは、外部の MCP の中継も使えない" "$(ext "$S")" "Yonabe: external MCP servers are closed in the settings chat. Use them from another conversation."
+check "main からの外部の MCP の中継は、今までどおり登録を見て答える" "$(ext "$M")" "Yonabe: no such MCP server. It may have been removed on the Yonabe page."
 check "外から、架空のホストを名乗っても入れない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/_yonabe/settings" -H 'host: mcp-gateway.internal' -H 'content-type: application/json' -d "$LIST")" 403
-check "外から、画面の origin で叩いても答えない" "$(curl -sS -X POST "$URL/_yonabe/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST" | grep -c get_settings || true)" 0
+outside="$(curl -sS -w '\nhttp=%{http_code}\n' -X POST "$URL/_yonabe/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST")"
+check "外から、画面の origin で叩いても、道具の一覧は返らない" "$(grep -c get_settings <<<"$outside" || true) $(grep '^http=' <<<"$outside")" "0 http=404"
 
 echo "## hook の文"
 hook() { docker exec -u node "$1" sh -c 'mkdir -p ~/.t3/scratch/settings-check && cd ~/.t3/scratch/settings-check && /opt/agent-cloud/project-hook.sh'; }
-check "設定の台の No project の会話には、設定のチャットの文を入れる" "$(hook "$S" | grep -c 'this is the settings chat')" 1
-check "設定の台では、repo の選び方を伝えない" "$(hook "$S" | grep -c 'yonabe-project' || true)" 0
-check "main の会話には、設定のチャットの文を入れない" "$(hook "$M" | grep -c 'settings chat' || true)" 0
+in_settings="$(hook "$S")"; in_main="$(hook "$M")"
+check "設定の台の No project の会話には、設定のチャットの文を入れる" "$(grep -c 'this is the settings chat' <<<"$in_settings")" 1
+check "設定の台では、repo の選び方を伝えない" "$(grep -c 'yonabe-project' <<<"$in_settings" || true)" 0
+check "main の No project の会話には、今までどおり repo の選び方を入れる" "$(grep -c 'no project is chosen' <<<"$in_main")" 1
+check "main の会話には、設定のチャットの文を入れない" "$(grep -c 'settings chat' <<<"$in_main" || true)" 0
 
 echo "## 本物の Claude Code に呼ばせる（偽のモデル）"
 PORT=$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)')
@@ -130,6 +136,8 @@ check "main の claude が同じ道具を呼んでも、設定は返らない" "
 
 echo "## 止める"
 api POST stop >/dev/null; wait_for "main が止まる" 120 main_is stopped; wait_for "設定の台が止まる" 120 chat_is stopped
-check "「保存して止める」で、設定の台も止まる" "$(api GET settings-chat | jq -r .phase) $(containers | wc -l | tr -d ' ')" "stopped 0"
+check "「保存して止める」で、設定の台も止まる" "$(api GET settings-chat | jq -r .phase)" stopped
+left="$(docker ps --format '{{.Names}}')"
+check "コンテナが残っていない" "$(grep -cE "^workerd-[0-9a-f]+-${NAME}-[A-Za-z]+Sandbox-[0-9a-f]+$" <<<"$left" || true)" 0
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; fi
 finish "$bad"

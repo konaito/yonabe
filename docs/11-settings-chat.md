@@ -20,13 +20,15 @@
 
 | 渡さないもの | 渡さない理由 |
 | --- | --- |
-| 外部のMCPのサーバの名前 | 外部のサーバの道具の説明と結果は他人が書ける。設定を読む会話の文脈に入れない |
+| 外部のMCPのサーバ | 外部のサーバの道具の説明と結果は他人が書ける。設定を読む会話の文脈に入れない。名前を置かないだけでは、`list_mcp_servers`で読んだ名前へcurlで送れるので、中継も設定の台からの要求を断る（`McpRegistry.mcpOpen`） |
 | GitHubのトークンの目印 | 設定の会話はrepoを開かない。中継は、設定の台からGitHubへの要求にトークンを付けない |
 | repoの環境変数 | 同じ |
 | `main`の`~/.claude`の写し | 使う人が足したskill、plugin、hookを、設定の道具に届く会話で動かさない |
 | CodexとAntigravity CLIの有効の設定 | 設定のMCPを渡すのはClaude Codeだけである |
 
 起動のときに`unitPayload`と`unitRead`が台のidで分ける。台帳の値を変えたときの配り直し（`Fleet.push`）は、設定の台を飛ばす。設定の台のmanaged settingsのdrop-inには、設定のMCPの1件だけを書く（`lib/container.ts`の`applyMcp`）。
+
+hook（`container/agent-context.sh`の`at_settings`）は、このdrop-inに設定のMCPの名前があるかで、設定の台を見分ける。`applyMcp`は、置き場を作る前にumaskを022にする。手元の`docker exec`はumaskが0で、前の書き方では置き場が誰でも書ける形になり、会話が自分のdrop-inを足せた（`scripts/exec-caps-check.ts`の「applyMcp が置いた managed settings を、会話から書き換える」）。本番のexecのumaskは確かめていない。
 
 台数と時間の数え方は、人が開いたほかの台と同じである。
 
@@ -47,6 +49,7 @@
 | `get_status` | `main`の状態と次に止まる時刻、今月の時間、runの数、動いている専用の台の数 |
 
 - どの道具も、鍵とトークンの値を返さない。値を受ける引数も無い
+- `list_mcp_servers`は、URLのクエリを`?…`に替えて返す。クエリに鍵を入れるサーバがあるためである。画面には今までどおり全部を出す
 - 道具の呼び出しは1分に60回までである。数えるのは台帳のDurable Objectのメモリで、入れ替わると数え直す
 - セッションも、開いたままの購読も持たない。1回の要求に1回答えて終わる
 - 名前`yonabe-settings`は、画面から登録できない（`lib/mcp-servers.ts`の`RESERVED`）。道`/_yonabe/settings`は、登録できるサーバの名前の形に当たらない
@@ -82,7 +85,7 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 - 設定の台のコンテナの中からcurlで`initialize`、`tools/list`、`tools/call`を送ると答えが返った。`get_settings`の値は画面のAPIと同じで、画面で放置の分数を変えると、次の呼び出しで変えた値が返った
 - `main`のコンテナの中から同じ要求を送ると、4つとも断られた。HTTPは200だった
 - 外から、ホストを`mcp-gateway.internal`と名乗って送ると403だった
-- 設定の台で本物のClaude Codeを動かすと、initの`mcp_servers`に`yonabe-settings`が`managed`、`connected`で出た。偽のモデルが`get_settings`を呼ばせると、いまの値が道具の結果として返った。`main`で同じことをすると、サーバは無く、呼び出しは「No such tool available」になった
+- 設定の台で本物のClaude Codeを動かすと、initの`mcp_servers`に`yonabe-settings`が`managed`、`connected`で出た。動かし方は、コンテナの中で`claude -p`を直に起こす形で、t3の会話からではない。managed settingsとhookは、t3が起こすclaudeと同じものを読む。偽のモデルが`get_settings`を呼ばせると、いまの値が道具の結果として返った。`main`で同じことをすると、サーバは無く、呼び出しは「No such tool available」になった
 - `/yonabe`のボタンをブラウザで押すと、設定の台のt3のNo projectの下書きに移った
 
 ## 残っている危険
@@ -95,6 +98,8 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 
 - 本番のコンテナで、設定の台からの要求のpropsが`settings`と読めること。手元のDockerでは読めた。読めなければ、設定のMCPは全部の要求を断り、設定のチャットは道具を使えない
 - 本物のモデルが、hookの文のとおりに道具を使い、鍵を頼まないこと。手元では偽のモデルで流した
+- t3のNo projectの会話のターンから道具を呼ぶこと。手元にはClaudeの鍵を入れていないので、t3の画面からはターンを送っていない
+- 本番のexecのumask。0なら、この変更より前の版では、会話がmanaged settingsのdrop-inを足せる
 
 ## 前の版に戻す
 

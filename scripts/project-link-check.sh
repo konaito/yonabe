@@ -95,15 +95,15 @@ is "台からの頼みは、ファイルを置かない" "$files" ""
 
 echo "## 設定のチャットの台。Worker が root で置く managed settings の drop-in に、設定の MCP の名前がある形（docs/11）"
 MCP_FILE=/etc/claude-code/managed-settings.d/50-yonabe-mcp.json
-docker exec -u root "$C" sh -c "mkdir -p ${MCP_FILE%/*} && echo '{\"managedMcpServers\":{\"yonabe-settings\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/_yonabe/settings\"}}}' > $MCP_FILE"
+docker exec -u root "$C" sh -c "umask 022; mkdir -p ${MCP_FILE%/*} && echo '{\"managedMcpServers\":{\"yonabe-settings\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/_yonabe/settings\"}}}' > $MCP_FILE"
 out=$(unit "$S" t-1 "$HOOK")
 has "設定の台の No project の会話では、設定のチャットの文を伝える" "this is the settings chat" "$out"
 has "設定の台では、鍵とトークンを受けないよう伝える" "never accept one" "$out"
 lacks "設定の台では、repo の選び方を伝えない" "yonabe-project" "$out"
 is "設定の台では、発言のときに何も出さない" "$(unit "$S" t-2 "$PROMPT; echo end=\$?")" "end=0"
 has "設定の台からは repo を頼めない。終了コード2で終える" "exit=2" "$(unit "$S" t-1 "$START; echo exit=\$?")"
-is "設定の台の印は、node から書き換えられない" "$(ex "[ -w $MCP_FILE ] && echo writable; echo '{}' > $MCP_FILE 2>/dev/null; grep -c yonabe-settings $MCP_FILE")" "1"
-docker exec -u root "$C" sh -c "echo '{\"managedMcpServers\":{\"notes\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/notes\"}}}' > $MCP_FILE"
+is "設定の台の印は、node から書き換えられない" "$(ex "for p in ${MCP_FILE%/*} $MCP_FILE; do [ -w \$p ] && echo \$p; done; grep -c yonabe-settings $MCP_FILE")" "1"
+docker exec -u root "$C" sh -c "umask 022; echo '{\"managedMcpServers\":{\"notes\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/notes\"}}}' > $MCP_FILE"
 lacks "外部の MCP だけを置いた台では、設定のチャットの文を出さない" "settings chat" "$(unit "$S" t-1 "$HOOK")"
 docker exec -u root "$C" rm -f "$MCP_FILE"
 

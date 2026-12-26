@@ -32,6 +32,13 @@ export type ToolResult = { ok: true; value: Record<string, unknown> } | { ok: fa
 
 export const CALLS_PER_MINUTE = 60;
 const PAGE = "the Yonabe page (/yonabe)";
+/** 設定の台から外部の MCP の中継へ送った要求に返す。設定の台の会話は list_mcp_servers でサーバの名前を読めるので、名前を置かないだけでは届く */
+export const EXTERNAL_MCP_CLOSED = "Yonabe: external MCP servers are closed in the settings chat. Use them from another conversation.";
+/** URL のクエリには鍵が入っていることがある。画面には出すが、モデルには渡さない */
+const withoutQuery = (url: string) => {
+  const u = new URL(url);
+  return u.search ? `${u.origin}${u.pathname}?…` : url;
+};
 export const NOT_THE_SETTINGS_CHAT = `Yonabe: these tools only answer the settings chat. Open it with "Open the settings chat" on ${PAGE}.`;
 
 export type Credentials = {
@@ -58,7 +65,7 @@ export class SettingsDesk {
     if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
     if (++this.minute.calls > CALLS_PER_MINUTE) return { ok: false, error: `Yonabe: too many calls to the settings tools (${CALLS_PER_MINUTE} a minute). Wait a minute and try again.` };
     if (tool === "get_settings") return { ok: true, value: await this.settings() };
-    if (tool === "list_mcp_servers") return { ok: true, value: { servers: await this.source.servers(), changeOn: PAGE } };
+    if (tool === "list_mcp_servers") return { ok: true, value: { servers: (await this.source.servers()).map((s) => ({ ...s, url: withoutQuery(s.url) })), changeOn: PAGE } };
     if (tool === "get_credentials") return { ok: true, value: await this.credentials() };
     if (tool === "get_status") return { ok: true, value: publicStatus(await this.source.status(), await this.source.model()) };
     return { ok: false, error: `Yonabe: the settings tools have no tool named "${tool.slice(0, 64)}".` };

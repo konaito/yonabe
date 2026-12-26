@@ -5,7 +5,8 @@ import { monthOf } from "../../lib/limits";
 
 const { egressFrom, egressProps } = await import("../../lib/egress");
 const { settingsMcp } = await import("../../lib/settings-mcp");
-const { NOT_THE_SETTINGS_CHAT, SETTINGS_MCP_NAME, SETTINGS_MCP_PATH, SETTINGS_UNIT } = await import("../../lib/settings-chat");
+const { gateway } = await import("../../lib/mcp-gateway");
+const { EXTERNAL_MCP_CLOSED, NOT_THE_SETTINGS_CHAT, SETTINGS_MCP_NAME, SETTINGS_MCP_PATH, SETTINGS_UNIT } = await import("../../lib/settings-chat");
 type Backend = Parameters<typeof settingsMcp>[2];
 
 type Answer = { ok: boolean; error?: { code: string; args?: Record<string, unknown> } };
@@ -17,6 +18,7 @@ const ledger = node("main") as unknown as Backend & {
   openSession(thread: string): Promise<{ ok: boolean; unit?: true }>;
   egressSecrets(from: { container: string | null }): Promise<{ github: unknown[]; claude: unknown }>;
   setLimits(input: Record<string, number>): Promise<{ ok: boolean }>;
+  listMcp(): Promise<{ calls: unknown[] }>;
 };
 const UNIT = `container:${SETTINGS_UNIT}`;
 const TOKEN = "upstream-" + "t".repeat(24);
@@ -107,6 +109,31 @@ test("設定の MCP は、設定の台からの要求にだけ答える。main�
   await opened();
   expect((await ask(SETTINGS_UNIT, "get_settings")).value.limits.idleMinutes.value).toBe(15);
   for (const c of ["main", r.container, "chat-abc123", undefined]) expect([c, await ask(c, "get_settings")]).toEqual([c, { text: expect.any(String), value: undefined, refused: NOT_THE_SETTINGS_CHAT }]);
+});
+
+test("設定の台からは、外部の MCP の中継を使えない。上流へ送らず、呼び出しの記録も付けない。ほかの台は今までどおり通る", async () => {
+  await registered();
+  await mainUp();
+  await opened();
+  const sent: string[] = [];
+  const upstream = (async (_url: string, init: RequestInit) => {
+    const m = JSON.parse(String(init.body));
+    sent.push(m.method);
+    return Response.json({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "hello" }] } });
+  }) as unknown as typeof fetch;
+  const through = async (container: string | undefined, method: string) => {
+    const req = new Request("https://mcp-gateway.internal/notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: method === "tools/call" ? { name: "search", arguments: {} } : method === "initialize" ? { protocolVersion: "2025-11-25" } : {} }) });
+    const waiting: Promise<unknown>[] = [];
+    const res = await gateway(req, egressFrom(egressProps(container))!, ledger as never, (p) => void waiting.push(p), upstream);
+    const body = (await res.json()) as { result?: unknown; error?: { message: string } };
+    await Promise.all(waiting);
+    return body.result ? "ok" : body.error!.message;
+  };
+  for (const m of ["initialize", "tools/list", "tools/call"]) expect([m, await through(SETTINGS_UNIT, m)]).toEqual([m, EXTERNAL_MCP_CLOSED]);
+  expect(sent).toEqual([]);
+  expect((await ledger.listMcp()).calls).toEqual([]);
+  expect(await through("main", "tools/call")).toBe("ok");
+  expect(sent).toEqual(["tools/call"]);
 });
 
 test("道具は、保存した鍵とトークンの値を返さない。画面で変えた値は、次の呼び出しで読める", async () => {

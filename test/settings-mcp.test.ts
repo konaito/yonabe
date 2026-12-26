@@ -15,7 +15,10 @@ const source: SettingsSource = {
   limits: async () => ({ values: { ...file, idleMinutes: 20 }, file, saved: ["idleMinutes"], range: LIMIT_RANGE, disabled: false }),
   containers: 2,
   model: async () => null,
-  servers: async () => [{ name: "notes", url: "https://mcp.example.com/mcp", savedAt: 1, runs: false, tools: [{ name: "search", readOnly: true, allowed: true }], auth: "token", connected: true, problem: null, client: null }],
+  servers: async () => [
+    { name: "notes", url: "https://mcp.example.com/mcp", savedAt: 1, runs: false, tools: [{ name: "search", readOnly: true, allowed: true }], auth: "token" as const },
+    { name: "keyed", url: "https://mcp.example.com/mcp?api_key=in-the-query", savedAt: 2, runs: false, tools: [], auth: "token" as const },
+  ],
   credentials: async () => ({ claude: { kind: "api-key", savedAt: 5 }, github: [{ owner: null, kind: "classic", savedAt: 6, isDefault: true }] }),
   status: async () => ({ session: null, usage: { month: "2026-12", usedMs: 0, limitMs: 1 }, limits: { idleMs: 1, apiIdleMs: 1, maxSessionMs: 1 }, runs: { running: 0, queued: 0, limit: 2, queueLimit: 20 }, runContainers: 0, claudeHold: null }) as never,
 };
@@ -98,7 +101,9 @@ test("get_settings は、いまの値、設定ファイルの値、画面で変�
 
 test("list_mcp_servers と get_credentials は、値を返さない", async () => {
   const servers = (await ask(SETTINGS_UNIT, "tools/call", { name: "list_mcp_servers", arguments: {} })).body.result.structuredContent;
-  expect(servers.servers).toEqual([await source.servers().then((s) => s[0])]);
+  expect(servers.servers[0]).toEqual(await source.servers().then((s) => s[0]));
+  expect(servers.servers[1].url).toBe("https://mcp.example.com/mcp?…");
+  expect(JSON.stringify(servers)).not.toContain("in-the-query");
   const creds = (await ask(SETTINGS_UNIT, "tools/call", { name: "get_credentials", arguments: {} })).body.result.structuredContent;
   expect(creds.claude).toEqual({ kind: "api-key", savedAt: 5 });
   expect(creds.github).toEqual([{ owner: null, kind: "classic", savedAt: 6, isDefault: true }]);
@@ -127,6 +132,14 @@ test("設定の台に置くのは設定の MCP だけ。GitHub のトークン�
   expect(settingsPayload("github")).toEqual({ what: "github", github: { default: null, tokens: [] } });
   expect(settingsPayload("mcp")).toEqual({ what: "mcp", names: [], settings: true });
   expect(settingsPayload("env")).toEqual({ what: "env", repos: [], clear: true, strict: false });
+});
+
+test("コンテナの hook は、設定の MCP の名前で設定の台を見分ける。名前を変えるときは3か所をそろえる", () => {
+  for (const f of ["container/agent-context.sh", "scripts/project-link-check.sh", "scripts/settings-chat-check.sh"]) expect([f, readFileSync(join(root, f), "utf8").includes(`"${SETTINGS_MCP_NAME}`) || readFileSync(join(root, f), "utf8").includes(`\\"${SETTINGS_MCP_NAME}`)]).toEqual([f, true]);
+  expect(readFileSync(join(root, "container/agent-context.sh"), "utf8")).toContain(`grep -q '"${SETTINGS_MCP_NAME}"' /etc/claude-code/managed-settings.d/50-yonabe-mcp.json`);
+  expect(readFileSync(join(root, "lib/container.ts"), "utf8")).toContain("f=$d/50-yonabe-mcp.json");
+  expect(readFileSync(join(root, "container/project-hook.sh"), "utf8")).toContain(`mcp__${SETTINGS_MCP_NAME}__`);
+  for (const f of ["scripts/settings-chat-check.sh", "scripts/project-link-check.sh"]) expect([f, readFileSync(join(root, f), "utf8").includes(`https://mcp-gateway.internal${SETTINGS_MCP_PATH}`)]).toEqual([f, true]);
 });
 
 test("入口は外向きの通信の中継だけ。routes には置かず、外部の MCP の中継より先に見る", () => {

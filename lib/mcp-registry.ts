@@ -5,6 +5,7 @@ import type { EgressFrom } from "./egress";
 import { discoverTools } from "./mcp-discover";
 import type { GatewayStore } from "./mcp-gateway";
 import { CALLS_PER_MINUTE, KEEP_CALLS, MAX_SERVERS, mergeTools, publicServer, refuseMcp, runsFor, type ActiveRun, type McpCall, type McpGrant, type McpServer, type McpTool, type OAuthServer, type PublicServer, type TokenServer } from "./mcp-servers";
+import { EXTERNAL_MCP_CLOSED, isSettingsUnit } from "./settings-chat";
 import { McpSignIn, serverKey as keyOf, type Callback } from "./mcp-sign-in";
 import { msg, type Msg } from "./messages";
 
@@ -114,6 +115,7 @@ export class McpRegistry implements GatewayStore {
    * 道具の呼び出しは上流へ送る前に記録するので、中継が途中で切れても、呼んだことは残る
    */
   async mcpOpen(name: string, tool: string | null, from: EgressFrom): Promise<McpGrant> {
+    if (isSettingsUnit(from.container)) return { ok: false, reason: EXTERNAL_MCP_CLOSED };
     const now = Date.now();
     if (tool !== null) {
       if (now - this.minute.at >= 60_000) this.minute = { at: now, calls: 0 };
