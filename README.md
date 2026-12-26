@@ -107,14 +107,14 @@ You can do this at install time or later. Setup refuses a hostname that already 
 
 ## Use
 
-1. Open `https://<your address>/yonabe` and sign in with the code sent to your email
+1. Open `https://<your address>/action` and sign in with the code sent to your email
 2. Add your credentials (next section)
 3. Press **Start and open**. T3 Code opens in a new chat without a project when it is ready
 4. Press **Save and stop** when you are done, or leave it. It stops by itself
 
 In our measurements a start took 5 to 7 seconds. The first start after an install or update took from 9 to 111 seconds.
 
-The page at `/yonabe` and its messages are in English, or in Japanese when that is the first language in your browser. Messages inside the container and comments on issues are always in English.
+The page at `/action` and its messages are in English, or in Japanese when that is the first language in your browser. Messages inside the container and comments on issues are always in English.
 
 ### Starting from one chat
 
@@ -122,13 +122,13 @@ In a chat without a project, write what you want to work on, for example "contin
 
 If the repository is wrong, press **Go back** on that line. The session in that repository stops and leaves the list, and you are back in the first chat, which you can continue. Branches and pull requests that are already on GitHub stay.
 
-The page reloads when it moves to the session and when you go back. Text you were typing comes along. The session runs in a container of its own, started when Claude Code picks the repository. If no container is free, it does not start, and the first chat says how many are running and how to make room. **Go back** saves and stops that container, and starts the container of the first chat if it has stopped. Changes you did not commit stay only in the stopped container, and the page has no way to open it again. A chat without a project inside such a container cannot pick a repository. Claude Code points you to **Open** on `/yonabe` instead, and gives your request back in a form you can copy.
+The page reloads when it moves to the session and when you go back. Text you were typing comes along. The session runs in a container of its own, started when Claude Code picks the repository. If no container is free, it does not start, and the first chat says how many are running and how to make room. **Go back** saves and stops that container, and starts the container of the first chat if it has stopped. Changes you did not commit stay only in the stopped container, and the page has no way to open it again. A chat without a project inside such a container cannot pick a repository. Claude Code points you to **Open** on `/action` instead, and gives your request back in a form you can copy.
 
 The line and **Go back** come from the script described in [How it fits together](#how-it-fits-together). If an update of T3 Code keeps the script from working, the first message of the session shows a link instead. Open that message, press the link, and go back from the page it opens.
 
 ### Claude and GitHub credentials
 
-**Claude.** Save one of these on the `/yonabe` page. Saving a new one replaces the old one and stops a running container.
+**Claude.** Save one of these on the `/action` page. Saving a new one replaces the old one and stops a running container.
 
 | Credential | Notes |
 | --- | --- |
@@ -160,7 +160,7 @@ The **History** section lists past sessions, newest activity first, with reposit
 
 ### Environment variables for each repository
 
-Save the values your tests and builds need, such as a database URL, once for each repository. On the `/yonabe` page, under **Repository environment variables**, enter the repository, a name and a value. Claude Code reads them in every Bash command of that repository's sessions and API runs, including sessions that are already open.
+Save the values your tests and builds need, such as a database URL, once for each repository. On the `/action` page, under **Repository environment variables**, enter the repository, a name and a value. Claude Code reads them in every Bash command of that repository's sessions and API runs, including sessions that are already open.
 
 - When Claude Code reports that a variable is missing, its name appears in the same place on the page. An API run that cannot go on without it ends with `needs-env`, and Yonabe writes the missing names, but no values, on the issue
 - When you save all the missing values, Yonabe continues in the same session. For an API run, it starts a follow-up run by itself. A session you started in T3 Code continues only if the container is running
@@ -172,10 +172,10 @@ Details, in Japanese: [docs/03-credentials.md](docs/03-credentials.md) and [docs
 
 ### External MCP servers
 
-Under **MCP servers** on the `/yonabe` page you can add remote MCP servers for Claude Code in the container. There are two ways to connect one.
+Under **MCP servers** on the `/action` page you can add remote MCP servers for Claude Code in the container. There are two ways to connect one.
 
 - **Servers that take a token**: enter a name, the server's `https` URL and a token, then press **Add**. We have tested GitHub's server, `https://api.githubcopilot.com/mcp/`
-- **Servers you sign in to**: press **Connect Notion** to go to Notion's page. After you allow access you come back to `/yonabe`. For other services, enter a name and the URL, leave the token empty and press **Connect**. We have tested this only with a fake service on our own machine, not yet with the real Notion
+- **Servers you sign in to**: press **Connect Notion** to go to Notion's page. After you allow access you come back to `/action`. For other services, enter a name and the URL, leave the token empty and press **Connect**. We have tested this only with a fake service on our own machine, not yet with the real Notion
 - **Services where you paste a client ID and secret**: services such as Google Workspace do not let Yonabe register itself. You create an OAuth client on the service, paste its ID and secret, and then sign in. Press **Connect Gmail** to see the steps for creating the client on Google and the redirect URI to add to it. For each further account, press **Connect another Gmail account** and enter a name that tells you which account it is, such as `gmail-work`. It can use the client you pasted before, so you do not paste the ID and secret again. To use one client for several accounts, create it on Google without Personal mode. The page shows the steps for both ways. This button uses the URL without tools that send mail, `/mcp/v1self`, and asks only for permission to read mail (`gmail.readonly`). If you enter another URL by hand, Yonabe asks for every permission the server lists. For other services, the same fields appear when you press **Connect** and the service turns out not to accept registration. Yonabe stores the secret encrypted, and you do not paste it again to reconnect. We have tested this only with a fake service on our own machine, not yet with the real Gmail
 
 Both work like this:
@@ -191,10 +191,10 @@ Conversations that started before you added a server do not see it. Start a new 
 
 ### Settings chat
 
-Press **Open the settings chat** on `/yonabe` to open a chat for questions about the settings. Write something like "After how many minutes does it stop?" or "Which tools of the GitHub MCP server are allowed?", and Claude Code reads the current values and answers.
+Press **Open the settings chat** on `/action` to open a chat for questions about the settings. Write something like "After how many minutes does it stop?" or "Which tools of the GitHub MCP server are allowed?", and Claude Code reads the current values and answers.
 
 - It can read the limits, such as the time before a stop, the default model, the MCP servers with their allowed tools, and which kinds of keys and tokens are saved. It cannot read the values of keys and tokens
-- Do not paste keys or tokens into the chat. The chat cannot store them, and a pasted value stays in the conversation history. Enter them in the fields on `/yonabe`
+- Do not paste keys or tokens into the chat. The chat cannot store them, and a pasted value stays in the conversation history. Enter them in the fields on `/action`
 - The settings chat runs in a container of its own. Only chats in that container can use the tools that read the settings. Other chats and API runs cannot
 - That container counts toward the container limit and the monthly hours too. It stops after the same idle time as your other chats
 - That container gets no external MCP servers, no GitHub token and no repository environment variables. Ask for work in a repository in your usual chats
@@ -230,7 +230,7 @@ curl -X POST https://<your host>/api/runs/r_…/cancel -H …
 curl "https://<your host>/api/runs?state=failed&source=ci" -H …
 ```
 
-The body is `{"repo","issue"}` or `{"url":"https://github.com/owner/repo/issues/12"}`. Optional: `source`, any short label you can filter by, and `model`. Without `model`, the run uses the default model chosen under "Default model" on `/yonabe`, or Claude Opus 5.5 (`claude-opus-5-5`) if none is chosen. The same default applies to new conversations you start in T3 Code, unless you chose a default model in T3 Code's own settings. Changing it does not stop the container and applies from the next conversation. Sending the same `Idempotency-Key` again returns the same run. A second request for an issue that already has a running run gets 409.
+The body is `{"repo","issue"}` or `{"url":"https://github.com/owner/repo/issues/12"}`. Optional: `source`, any short label you can filter by, and `model`. Without `model`, the run uses the default model chosen under "Default model" on `/action`, or Claude Opus 5.5 (`claude-opus-5-5`) if none is chosen. The same default applies to new conversations you start in T3 Code, unless you chose a default model in T3 Code's own settings. Changing it does not stop the container and applies from the next conversation. Sending the same `Idempotency-Key` again returns the same run. A second request for an issue that already has a running run gets 409.
 
 Errors look like `{"error":"…","code":"run_exists"}`. Branch on `code`, which does not change. `error` is for people, and is in Japanese when `Accept-Language` asks for Japanese first. A failed run has the same `code` in its `error`, next to `kind` and `message`. If the run stopped because Claude kept asking (`needs-input`), `error.questions` holds what it asked. Send the answer with `POST /api/runs/:id/messages`.
 
@@ -238,7 +238,7 @@ It starts a stopped container. A container started only by the API stops 3 minut
 
 To run a command without Claude, send `{"repo":"owner/repo","task":"report"}` instead. The repository lists its commands in `.yonabe/tasks.json` on its default branch, and only people who can push there decide them. Yonabe reads the file at the head commit when it accepts the request and runs that commit's command once in a container. The run ends as `done` when the command exits with 0, and as `failed` with `error.kind` `exit` otherwise. It opens no conversation and no pull request, and writes nothing on issues. `GET /api/runs/:id` returns the last 16 KiB of the output, with the values of the repository environment variables passed to the command replaced by `[redacted]`. Details, in Japanese: "決まった命令の run" in [docs/04-runs-api.md](docs/04-runs-api.md).
 
-Each run's session gets a container of its own. One container is always kept free for the page, so the number of run containers is at most one less than `limits.containers`: one with the default of 2. Follow-ups to a session that an earlier version started in the page's container still run there. When none is free, the run waits. You can open a session in its own container from the history on `/yonabe`. If the container is stopped, opening the session starts it. If that would go over the container limit, it does not start and the page says why. A container you opened stops after a while without use, the same as your chats. You can also send follow-ups through the API. Claude Code settings, skills, and plugins you add in your chats are copied to these containers. Conversation history, logins, and the `env` field of `settings.json` are not ([docs/03-credentials.md](docs/03-credentials.md)). You pay for each container while it runs. The monthly limit (`limits.monthlyHours`) covers the total of all containers.
+Each run's session gets a container of its own. One container is always kept free for the page, so the number of run containers is at most one less than `limits.containers`: one with the default of 2. Follow-ups to a session that an earlier version started in the page's container still run there. When none is free, the run waits. You can open a session in its own container from the history on `/action`. If the container is stopped, opening the session starts it. If that would go over the container limit, it does not start and the page says why. A container you opened stops after a while without use, the same as your chats. You can also send follow-ups through the API. Claude Code settings, skills, and plugins you add in your chats are copied to these containers. Conversation history, logins, and the `env` field of `settings.json` are not ([docs/03-credentials.md](docs/03-credentials.md)). You pay for each container while it runs. The monthly limit (`limits.monthlyHours`) covers the total of all containers.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -345,7 +345,7 @@ Who may sign in is not in this file. Change it in the Zero Trust dashboard, unde
 
 ### Changing limits on the page
 
-Open "Container settings" on `/yonabe` to change the limits without deploying again. Only someone signed in to the page can change them. API tokens and the `/api/runs` Access application cannot.
+Open "Container settings" on `/action` to change the limits without deploying again. Only someone signed in to the page can change them. API tokens and the `/api/runs` Access application cannot.
 
 | Setting | From the file | Range on the page |
 | --- | --- | --- |

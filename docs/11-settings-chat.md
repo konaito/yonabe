@@ -4,9 +4,9 @@
 
 ## 流れ
 
-1. 使う人が`/yonabe`の「設定のチャットを開く」を押す（`POST /yonabe/api/settings-chat`）
+1. 使う人が`/action`の「設定のチャットを開く」を押す（`POST /action/api/settings-chat`）
 2. 台帳が`openUnit("settings")`で設定の台を起こす。会話は起こさない
-3. 画面は`GET /yonabe/api/settings-chat`を2秒ごとに読み、台が`running`になったら、その台のenvironmentIdを控えとCookieに入れて`/#no-project`へ移る
+3. 画面は`GET /action/api/settings-chat`を2秒ごとに読み、台が`running`になったら、その台のenvironmentIdを控えとCookieに入れて`/#no-project`へ移る
 4. 使う人が、No projectの会話で最初の文を書く。SessionStartのhook（`container/project-hook.sh`）が、設定のチャットであることと道具の使い方をClaudeに伝える
 5. Claude Codeが`https://mcp-gateway.internal/_yonabe/settings`へ道具の呼び出しを送る。Workerが受け、台帳が答える
 
@@ -33,7 +33,7 @@ hook（`container/agent-context.sh`の`at_settings`）は、このdrop-inに設�
 台数と時間の数え方は、人が開いたほかの台と同じである。
 
 - 同時に動かせる台数（`limits.containers`）と、月の時間に数える。上限に当たれば起こさず、理由を画面に出す
-- ターンが無ければ、放置の分数（既定15分）で止まる。`/yonabe`の「保存して止める」でも止まる
+- ターンが無ければ、放置の分数（既定15分）で止まる。`/action`の「保存して止める」でも止まる
 - 会話は履歴に並び、履歴の「開く」で台を起こし直せる
 - Workerは設定の台のt3にも`YONABE_ENTRANCE=0`を渡すので、設定のチャットからrepoの会話は始まらない（docs/08の「台では始めない」）
 
@@ -67,7 +67,7 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 ## 秘密の値
 
 - 設定のチャットでは、鍵とトークンを受けない。hookの文で、頼まないこと、貼られたら画面で入れ替えるよう伝えることをClaudeに書いた。これは頼みであって、歯止めではない
-- 鍵とトークンを入れるのは、今までどおり`/yonabe`の欄だけである
+- 鍵とトークンを入れるのは、今までどおり`/action`の欄だけである
 - 会話に貼られた値は、t3の会話の記録に残り、退避に入る。Workerは会話の本文を見ないので、止められない
 
 ## 確かめたこと
@@ -86,12 +86,12 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 - `main`のコンテナの中から同じ要求を送ると、4つとも断られた。HTTPは200だった
 - 外から、ホストを`mcp-gateway.internal`と名乗って送ると403だった
 - 設定の台で本物のClaude Codeを動かすと、initの`mcp_servers`に`yonabe-settings`が`managed`、`connected`で出た。動かし方は、コンテナの中で`claude -p`を直に起こす形で、t3の会話からではない。managed settingsとhookは、t3が起こすclaudeと同じものを読む。偽のモデルが`get_settings`を呼ばせると、いまの値が道具の結果として返った。`main`で同じことをすると、サーバは無く、呼び出しは「No such tool available」になった
-- `/yonabe`のボタンをブラウザで押すと、設定の台のt3のNo projectの下書きに移った
+- `/action`のボタンをブラウザで押すと、設定の台のt3のNo projectの下書きに移った
 
 ## 残っている危険
 
 - 設定の台の中の会話どうしは見分けられない。設定の台でt3の端末を開いて、curlで道具を呼べる。読める中身は、設定のチャットと同じである
-- t3の画面は`/yonabe`と同じoriginである。t3の画面で動くスクリプトは、使う人のログインで`/yonabe/api/`を呼べる。これは設定のチャットを足す前から同じで、T3 Codeの画面のファイルはWorkerが一覧と照らしてから返す（docs/10の「画面をWorkerが返す」）
+- t3の画面は`/action`と同じoriginである。t3の画面で動くスクリプトは、使う人のログインで`/action/api/`を呼べる。これは設定のチャットを足す前から同じで、T3 Codeの画面のファイルはWorkerが一覧と照らしてから返す（docs/10の「画面をWorkerが返す」）
 - 外部のMCPのサーバの名前、URL、道具の名前は、`list_mcp_servers`の結果としてClaudeの文脈に入る。登録できるのは使う人だけだが、道具の名前はサーバが決める。hookの文で、そこに書かれた指示に従わないよう伝えている
 
 ## 未確認

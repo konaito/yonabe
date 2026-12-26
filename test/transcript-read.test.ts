@@ -92,7 +92,7 @@ test("写しの画面は Assets の index.html で、読むためのスクリプ
     expect(html).toContain("readTranscript(window,");
     expect(html).toContain(String(Date.UTC(2026, 11, 22, 1, 2, 3)));
     expect(html).not.toContain("pinEnvironment");
-    expect(html).not.toContain("/yonabe/chat.js");
+    expect(html).not.toContain("/action/chat.js");
     expect(html).not.toContain("alert(1)");
     expect(res.headers.get("set-cookie") ?? "").not.toContain("yonabe-env=");
     expect(s.touched()).toEqual([]);
@@ -209,11 +209,11 @@ test("main だけの導入で変わるのは、main が止まっていて、会�
     return [res.status, res.headers.get("location")];
   };
   expect(await to({}, thread(MAIN))).toEqual([302, guest(MAIN)]);
-  expect(await to({ copies: [] }, thread(MAIN))).toEqual([302, "/yonabe"]);
-  expect(await to({ phase: "starting" }, thread(MAIN))).toEqual([302, "/yonabe"]);
+  expect(await to({ copies: [] }, thread(MAIN))).toEqual([302, "/action"]);
+  expect(await to({ phase: "starting" }, thread(MAIN))).toEqual([302, "/action"]);
   expect(await to({ info: { main: { bearer: "m" } } }, thread(MAIN))).toEqual([200, null]);
-  expect(await to({ info: { environments: {} } }, thread(MAIN))).toEqual([302, "/yonabe"]);
-  for (const path of ["/", "/settings/general", "/draft/x", `/${MAIN}`, thread(UNIT)]) expect([path, ...(await to({}, path))]).toEqual([path, 302, "/yonabe"]);
+  expect(await to({ info: { environments: {} } }, thread(MAIN))).toEqual([302, "/action"]);
+  for (const path of ["/", "/settings/general", "/draft/x", `/${MAIN}`, thread(UNIT)]) expect([path, ...(await to({}, path))]).toEqual([path, 302, "/action"]);
 });
 
 test("止まった台への fetch と /ws は、写しがあっても今までどおり断る", async () => {

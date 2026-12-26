@@ -2,7 +2,7 @@
 import source from "../client/chat.js?raw";
 import { chatText, type Lang } from "./messages";
 
-export const CHAT_PATH = "/yonabe/chat.js";
+export const CHAT_PATH = "/action/chat.js";
 
 const embed = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 const fnv = (s: string) => {

@@ -16,9 +16,9 @@ No project の会話から対象の repo の会話が始まったときに、t3 
 ```sh
 C=$(docker ps --format '{{.Names}}' | grep "$(jq -r .name yonabe.config.json)" | grep -v proxy)
 scripts/cloud.sh project && scripts/cloud.sh new && scripts/cloud.sh turn 'Say hi.'      # demo を用意する
-printf '[Project changed to octo/app](/yonabe/links/l_check)\n\nWrite 20 short numbered paragraphs about unit tests. Do not use tools.' |
+printf '[Project changed to octo/app](/action/links/l_check)\n\nWrite 20 short numbered paragraphs about unit tests. Do not use tools.' |
   docker exec -i -u node "$C" sh -c 'cd ~/work/demo && t3 thread start ~/work/demo - --title check --provider claudeAgent --model claude-haiku-5-5 --json' | tail -1 | jq -r .threadId
-# 元の会話は、/yonabe の「開く」で着く No project の下書きで1往復したもの。道は開いたときの /<環境>/<会話>
+# 元の会話は、/action の「開く」で着く No project の下書きで1往復したもの。道は開いたときの /<環境>/<会話>
 scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画像の置き場>
 ```
 
@@ -26,13 +26,13 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 ## 本物のターンで通す
 
-1. `/yonabe` の「開く」を押す。`nav ol .lucide-message-square-dashed` があり、入力欄にフォーカスがある
+1. `/action` の「開く」を押す。`nav ol .lucide-message-square-dashed` があり、入力欄にフォーカスがある
 2. `scripts/cloud.sh send '<試験用の repo の名前> の README に何が書いてあるか教えて'`
 3. `[data-yonabe=starting]` が出て、その後ページを読み込み直して対象の会話の道に移り、`[data-yonabe=changed]` が出る。送る前に `window` に置いた印が消えていれば、読み込み直している。送る前に入力欄に書いた文は、移った先の入力欄に付いてくる（#63）
 4. `[data-yonabe=back]` を押すと `.yonabe-dialog` が開く。`[data-yonabe=cancel]` で閉じて、何も変わらない
-5. 入力欄に文を書いてから、もう一度 `[data-yonabe=back]`、`[data-yonabe=confirm]`。元の会話が開き、書いた文とフォーカスが入力欄にある。`GET /yonabe/api/links` の `hidden` からその会話が消える
+5. 入力欄に文を書いてから、もう一度 `[data-yonabe=back]`、`[data-yonabe=confirm]`。元の会話が開き、書いた文とフォーカスが入力欄にある。`GET /action/api/links` の `hidden` からその会話が消える
 6. 同じ会話で別の repo を頼む。そちらの地の文が出る
-7. スクリプトが無いときの戻り方。対象の会話の HTML を `fetch` で取り（差し込まれない）、`document.write` で書き込む。最初の発言の `button[aria-expanded=false]` を押して開き、`a[href*="/yonabe/links/"]` を押す。新しいタブの確認画面で `form button[type=submit]` を押すと、元の会話が出る
+7. スクリプトが無いときの戻り方。対象の会話の HTML を `fetch` で取り（差し込まれない）、`document.write` で書き込む。最初の発言の `button[aria-expanded=false]` を押して開き、`a[href*="/action/links/"]` を押す。新しいタブの確認画面で `form button[type=submit]` を押すと、元の会話が出る
 8. `scripts/cloud.sh repo <既にある repo>`。No project を使った後でも、その repo の下書きに着く
 
 対象の会話は `chat-…` の台で起きる。手順は project-link.md の「専用の台」にある。
@@ -43,7 +43,7 @@ scripts/chat-check.sh /<環境>/<元の会話> /<環境>/<対象の会話> <画�
 
 ## Gotchas
 
-- 手元の vite では、中継が「Container port connection closed unexpectedly.」で失敗し、画面が「コンテナに届きませんでした」になることがある（#2）。差し込みを外しても出る。`/yonabe` の「開く」で着く `/#no-project` でも出る。エラーの画面は、`document.contentType` が `text/plain` で、`performance.getEntriesByType('navigation')[0].responseStatus` が 502 になる
+- 手元の vite では、中継が「Container port connection closed unexpectedly.」で失敗し、画面が「コンテナに届きませんでした」になることがある（#2）。差し込みを外しても出る。`/action` の「開く」で着く `/#no-project` でも出る。エラーの画面は、`document.contentType` が `text/plain` で、`performance.getEntriesByType('navigation')[0].responseStatus` が 502 になる
 - エラーの画面が出たら、`agent-browser reload` で読み込み直す。hash だけが違う URL を `open` しても、ページは取り直されず、エラーの画面が残る（#73、#9）。取り直したかは、前に `window` に置いた印が消えたことで見る。回数を数えるときに `open` で開き直すと、同じ失敗を何度も数える
 - `agent-browser` の `fill` の直後の Enter が効かず、文が入力欄に残ることがある。送れたかを見てから待つ
 - `client/chat.js` は長くキャッシュされる。通信を塞いでも「スクリプトが無い状態」にはならない

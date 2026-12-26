@@ -58,7 +58,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 - 決まりは`docs/11-settings-chat.md`にある。設定を読む道具のMCPは、専用の台`settings`のClaude Codeにだけ渡す。台の見分けは`lib/settings-chat.ts`の`isSettingsUnit`の1か所にする
 - 設定のMCPの入口は、コンテナの外向きの通信を受ける`middleware/00.egress.ts`だけにする。`routes/`に置かない。要求を出したコンテナが`settings`でなければ、`lib/settings-mcp.ts`と台帳の両方で断る
 - 設定の台には、外部のMCP、GitHubのトークンの目印、repoの環境変数、`main`の`~/.claude`の写しを渡さない。台に配るものを足すときは、`settingsPayload`と`unitRead`を直す。run、つなぎ、repoを設定の台に置かない
-- 道具は、鍵とトークンの値を返さず、受けない。値を入れるのは`/yonabe`の欄だけにする
+- 道具は、鍵とトークンの値を返さず、受けない。値を入れるのは`/action`の欄だけにする
 - `lib/settings-chat.ts`、`lib/settings-mcp.ts`、`container/project-hook.sh`の設定のチャットの文を変えたときは、`scripts/settings-chat-check.sh`を流す
 
 ## No projectの会話からrepoを選ぶ

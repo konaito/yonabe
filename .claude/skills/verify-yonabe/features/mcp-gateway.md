@@ -7,7 +7,7 @@
 - API の run が動いている間は、その run を動かすコンテナからの要求と、コンテナの id が読めない要求に、run に許したサーバだけを通す。ほかのコンテナは絞らない（#46）
 
 ## How to get to it (user POV)
-`/yonabe` の「MCP のサーバ」。名前、URL、トークンを入れて「足す」。行の「道具を選ぶ」で、許す道具と「API の run にも許す」を選ぶ。
+`/action` の「MCP のサーバ」。名前、URL、トークンを入れて「足す」。行の「道具を選ぶ」で、許す道具と「API の run にも許す」を選ぶ。
 
 ## Driving it
 
@@ -84,7 +84,7 @@ scripts/cloud.sh stop; sleep 40; scripts/cf-instance.sh                        #
 - 端末は canvas に描かれる。コンテナの中の出力は `term` が撮った画像で見て、判定は `calls` の `outcome` と `runs` で決める。`== end` が写っていなければ、`AC_TERM_WAIT` を伸ばして撮り直す
 - 1行を足すだけの run は、`running` になってから約60秒で終わった（2026-12-16）。`post` の後は間を空けず、上の順で続けて流す
 - 手元で Claude の認証を入れずに端末を使うときは、t3 の初めの画面で「Start without an agent」を押してから `scripts/cloud.sh project` を流す。「Start」は押せず、`project` が「Add project が無い」で失敗する
-- `claude` の最初の `init` では、サーバが `pending` のことがある。つながったことは、`GET /yonabe/api/mcp` の `calls` に `ok` の行が増えたことで見る
+- `claude` の最初の `init` では、サーバが `pending` のことがある。つながったことは、`GET /action/api/mcp` の `calls` に `ok` の行が増えたことで見る
 - サーバを足す前に始めたスレッドは、足した後のターンでも道具を見つけられない。新しいスレッドで見る
 - `gh auth token` の値は権限が広い。書く道具を許して試すときは、試験用の repo だけに絞ったトークンを `AC_GH_TOKEN_FILE` で渡す
 - 手元の Docker と本番は capability が違うので、トークンは root で探す（`scripts/container-scan.sh`）

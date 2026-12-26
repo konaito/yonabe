@@ -330,7 +330,7 @@ const ERRORS = {
   internal_error: ["{text}", "{text}"],
 } as const satisfies Record<string, Pair>;
 
-/** /yonabe の HTML の文。HTML の印を含む。値は差し込まない */
+/** /action の HTML の文。HTML の印を含む。値は差し込まない */
 const HTML = {
   checking: ["Checking", "確認中"],
   start: ["Start and open", "起動して開く"],
@@ -543,7 +543,7 @@ const HTML = {
   ],
 } as const satisfies Record<string, Pair>;
 
-/** /yonabe/links/<id> の画面の文。値を差し込んでから HTML の印を落とす（lib/link-page.ts） */
+/** /action/links/<id> の画面の文。値を差し込んでから HTML の印を落とす（lib/link-page.ts） */
 const LINK = {
   title: ["Project changed to {repo}", "プロジェクトを {repo} に変えました"],
   starting: ["Starting in {repo}", "{repo} で始めています"],
@@ -594,7 +594,7 @@ const READ = {
   yonabe: ["Open Yonabe", "Yonabe を開く"],
 } as const satisfies Record<string, Pair>;
 
-/** /yonabe の script が使う文。textContent に入れるので、HTML の印を書かない */
+/** /action の script が使う文。textContent に入れるので、HTML の印を書かない */
 const SCRIPT = {
   phase_stopped: ["Stopped", "止まっています"],
   phase_starting: ["Starting", "起動しています"],

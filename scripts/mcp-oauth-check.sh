@@ -24,7 +24,7 @@ VITE_PID=""; FAKE_PID=""; GFAKE_PID=""; STARTED=""
 
 ab() { AGENT_BROWSER_PROFILE="$WORK/profile" agent-browser --session "$SESSION" --ignore-https-errors --args "--lang=ja-JP,--accept-lang=ja-JP" "$@"; }
 js() { printf '%s' "$1" | ab eval --stdin | jq -r .; }
-api() { curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
+api() { curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 fake() { if [ -n "${1:-}" ]; then curl -sS --cacert "$WORK/ca.pem" -X POST "$FAKE/control" --data-binary "$1"; else curl -sS --cacert "$WORK/ca.pem" "$FAKE/control"; fi; }
 gfake() { if [ -n "${1:-}" ]; then curl -sS --cacert "$WORK/ca.pem" -X POST "$GFAKE/control" --data-binary "$1"; else curl -sS --cacert "$WORK/ca.pem" "$GFAKE/control"; fi; }
 shot() { [ -z "$OUT" ] || ab screenshot "$OUT/$1.png" >/dev/null; }
@@ -56,7 +56,7 @@ server() { jq -c --arg n "$1" '.[]|select(.name==$n)' <<<"$2"; } # <名前> <lis
 # 読めなかった回を「値が無い」と読むと、確かめずに通る（#78）
 not_shown() { # <名前> <探す値>
   local mcp status page
-  if ! { mcp="$(api GET mcp)" && jq -e .servers <<<"$mcp" >/dev/null && status="$(api GET status)" && jq -e .phase <<<"$status" >/dev/null && page="$(curl -fsS "$URL/yonabe")"; }; then
+  if ! { mcp="$(api GET mcp)" && jq -e .servers <<<"$mcp" >/dev/null && status="$(api GET status)" && jq -e .phase <<<"$status" >/dev/null && page="$(curl -fsS "$URL/action")"; }; then
     echo "FAIL: $1"; echo "    API の応答かページが読めない"; bad=1; return
   fi
   check "$1" "$(grep -cF -f <(printf '%s\n' "$2") <<<"$mcp$status$page" || true)" 0
@@ -80,7 +80,7 @@ servers="$(listed)"; [ -z "$(server gmail "$servers")$(server gmail-work "$serve
 
 echo "## 画面の「つなぐ」から、サービスで許可して戻る"
 ab set viewport 900 1000 >/dev/null
-ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-presets button")'
+ab open "$URL/action" >/dev/null; until_js 'document.querySelector("#mcp-presets button")'
 check "Notion のボタンがある" "$(js 'document.querySelector("#mcp-presets button").dataset.preset')" notion
 js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 1-before
 js "document.getElementById('mcp-name').value='oauth-check'; document.getElementById('mcp-url').value='$FAKE/mcp'; 'ok'" >/dev/null
@@ -88,7 +88,7 @@ press '#mcp-add'; until_js 'document.getElementById("allow")'; shot 2-consent
 check "サービスの画面に移り、道具を足していない" "$(ab get url | cut -d'?' -f1) $(api GET mcp | jq -c '.servers|length')" "$FAKE/authorize $before"
 press '#allow'; until_js 'document.querySelector("#mcp-list li[data-server=oauth-check]")'; sleep 1; shot 3-connected
 check "戻った画面に、ログインしたサーバが出る" "$(js '(({dataset:d})=>[d.auth,d.signIn,d.allowed,d.total,d.runs].join(" "))(document.querySelector("#mcp-list li[data-server=oauth-check]"))')" "oauth ok 2 3 false"
-check "code と state は、URL に残らない" "$(ab get url)" "$URL/yonabe"
+check "code と state は、URL に残らない" "$(ab get url)" "$URL/action"
 
 echo "## 断ったとき"
 js "document.getElementById('mcp-name').value='oauth-denied'; document.getElementById('mcp-url').value='$FAKE/mcp'; 'ok'" >/dev/null
@@ -131,7 +131,7 @@ check "更新したばかりのトークンが断られても、1分は更新し
 sleep 61
 check "1分たつと更新を試し、ログインが切れたと伝える" "$(tool fake-search | grep -c 'has ended') $(fake | jq .refreshes)" "1 2"
 check "それからは、認可サーバへ送らない" "$(tool fake-search | grep -c 'has ended') $(fake | jq .refreshes)" "1 2"
-ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-list li[data-sign-in=reconnect]")'
+ab open "$URL/action" >/dev/null; until_js 'document.querySelector("#mcp-list li[data-sign-in=reconnect]")'
 js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 5-reconnect
 press '#mcp-list li[data-server=oauth-check] button[data-action=reconnect]'; until_js 'document.getElementById("allow")'; press '#allow'
 until_js 'document.querySelector("#mcp-list li[data-server=oauth-check][data-sign-in=ok]")'
@@ -149,16 +149,16 @@ check "コンテナの設定からも消える" "$(in_settings)" false
 echo "## 登録を受けないサービスに、ID と secret を貼ってつなぐ"
 GW2="https://mcp-gateway.internal/paste-check"
 tool2() { docker exec -i -u node "$C" curl -sS -m 60 -X POST "$GW2" -H 'content-type: application/json' --data-binary @- <<<"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{}}}" | jq -r '.result.content[0].text // .error.message'; }
-ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-presets button[data-preset=gmail]")'
+ab open "$URL/action" >/dev/null; until_js 'document.querySelector("#mcp-presets button[data-preset=gmail]")'
 press '#mcp-presets button[data-preset=gmail]'; until_js '!document.getElementById("mcp-client").hidden'
 js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 7-gmail-panel
-check "Gmail のボタンは、Google の手順と戻り先の URL を出し、どこへも送らない" "$(js '(({dataset:d})=>[d.server,d.guide,document.getElementById("mcp-redirect").textContent,document.getElementById("mcp-google").hidden].join(" "))(document.getElementById("mcp-client"))') $(ab get url)" "gmail google $URL/yonabe/oauth/callback false $URL/yonabe"
+check "Gmail のボタンは、Google の手順と戻り先の URL を出し、どこへも送らない" "$(js '(({dataset:d})=>[d.server,d.guide,document.getElementById("mcp-redirect").textContent,document.getElementById("mcp-google").hidden].join(" "))(document.getElementById("mcp-client"))') $(ab get url)" "gmail google $URL/action/oauth/callback false $URL/action"
 press '#mcp-client-cancel'
 js "document.getElementById('mcp-name').value='paste-check'; document.getElementById('mcp-url').value='$GFAKE/mcp'; 'ok'" >/dev/null
 press '#mcp-add'; until_js '!document.getElementById("mcp-client").hidden && document.getElementById("mcp-client").dataset.server === "paste-check"'; shot 8-paste-panel
 servers="$(listed)"
 check "登録を受けないと分かると、ID と secret の欄を出し、Google の手順は出さない" "$(js '[document.getElementById("mcp-client").dataset.guide, document.getElementById("mcp-google").hidden].join("|")') $(server paste-check "$servers")" "|true "
-made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; CID="$(jq -r .id <<<"$made")"; CSECRET="$(jq -r .secret <<<"$made")"
+made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/action/oauth/callback\"}}")"; CID="$(jq -r .id <<<"$made")"; CSECRET="$(jq -r .secret <<<"$made")"
 js "document.getElementById('mcp-client-id').value='$CID'; document.getElementById('mcp-client-secret').value='$CSECRET'; 'ok'" >/dev/null
 press '#mcp-client-connect'; until_js 'document.getElementById("allow")'; shot 9-paste-consent
 press '#allow'; until_js 'document.querySelector("#mcp-list li[data-server=paste-check]")'; sleep 1; shot 10-paste-connected
@@ -193,15 +193,15 @@ allow_client() { # <名前>
 }
 tool_of() { docker exec -i -u node "$C" curl -sS -m 60 -X POST "https://mcp-gateway.internal/$1" -H 'content-type: application/json' --data-binary @- <<<'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fake-search","arguments":{}}}' | jq -r '.result.content[0].text // .error.message'; }
 name_ok() { js "(()=>{const i=document.getElementById('mcp-client-name'); i.value='$1'; i.dispatchEvent(new Event('input')); return String(i.form.noValidate || i.checkValidity())})()"; }
-ab open "$URL/yonabe" >/dev/null; until_js 'document.querySelector("#mcp-presets button")'
-made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/yonabe/oauth/callback\"}}")"; gvalues+=$'\n'"$(jq -r .secret <<<"$made")"
+ab open "$URL/action" >/dev/null; until_js 'document.querySelector("#mcp-presets button")'
+made="$(gfake "{\"makeClient\":{\"redirect\":\"$URL/action/oauth/callback\"}}")"; gvalues+=$'\n'"$(jq -r .secret <<<"$made")"
 client_panel gmail
 js "document.getElementById('mcp-client-from').value=''; document.getElementById('mcp-client-from').onchange(); document.getElementById('mcp-client-id').value='$(jq -r .id <<<"$made")'; document.getElementById('mcp-client-secret').value='$(jq -r .secret <<<"$made")'; 'ok'" >/dev/null
 allow_client gmail; clients="$(gfake | jq .clients)"
 js 'document.getElementById("mcp-section").scrollIntoView(); "ok"' >/dev/null; shot 11-gmail-connected
 check "gmail をつないだ後も、Gmail のボタンがある" "$(js 'String(Boolean(document.querySelector("#mcp-presets button[data-preset=gmail]")))')" true
 press '#mcp-presets button[data-preset=gmail]'; until_js '!document.getElementById("mcp-client").hidden'; shot 12-second-gmail-panel
-check "名前の欄に続きを打つ形で入り、Google の手順が出て、どこへも送らない" "$(js '[document.getElementById("mcp-client-name").value,document.activeElement.id,document.getElementById("mcp-client").dataset.guide,document.getElementById("mcp-client-name-field").hidden].join(" ")') $(ab get url)" "gmail- mcp-client-name google false $URL/yonabe"
+check "名前の欄に続きを打つ形で入り、Google の手順が出て、どこへも送らない" "$(js '[document.getElementById("mcp-client-name").value,document.activeElement.id,document.getElementById("mcp-client").dataset.guide,document.getElementById("mcp-client-name-field").hidden].join(" ")') $(ab get url)" "gmail- mcp-client-name google false $URL/action"
 check "続きの無い名前と、いまある名前では送れない" "$(name_ok gmail-) $(name_ok gmail) $(name_ok gmail-work)" "false false true"
 press '#mcp-client-cancel'
 client_panel gmail-work; shot 13-same-client
@@ -216,7 +216,7 @@ check "片方を消しても、もう片方は呼べる" "$(tool_of gmail-work |
 press '#mcp-list li[data-server=gmail] button[data-action=delete]'; until_js '!document.querySelector("#mcp-list li[data-server=gmail]")'
 
 echo "## 本物の Gmail の URL が1つある画面（fetch を差し替え、外へは送らない）"
-js '(()=>{window.sent=[];const real=window.fetch;window.fetch=async(p,i)=>{if(p==="/yonabe/api/mcp/connect"){window.sent.push(JSON.parse(i.body));return Response.json({error:"stopped by the check",code:"x"},{status:400})}if(p==="/yonabe/api/mcp")return Response.json({servers:[{name:"gmail",url:"https://gmailmcp.googleapis.com/mcp/v1self",auth:"oauth",savedAt:Date.now(),runs:false,tools:[],signIn:{state:"ok",reason:null}}],calls:[]});return real(p,i)};loadMcp();return "ok"})()' >/dev/null
+js '(()=>{window.sent=[];const real=window.fetch;window.fetch=async(p,i)=>{if(p==="/action/api/mcp/connect"){window.sent.push(JSON.parse(i.body));return Response.json({error:"stopped by the check",code:"x"},{status:400})}if(p==="/action/api/mcp")return Response.json({servers:[{name:"gmail",url:"https://gmailmcp.googleapis.com/mcp/v1self",auth:"oauth",savedAt:Date.now(),runs:false,tools:[],signIn:{state:"ok",reason:null}}],calls:[]});return real(p,i)};loadMcp();return "ok"})()' >/dev/null
 until_js 'document.querySelector("#mcp-list li[data-server=gmail]")'; ab click '#mcp-presets button[data-preset=gmail]' >/dev/null; shot 15-gmail-same-client
 ab click '#mcp-client-connect' >/dev/null; sleep 1
 check "名前の続きを打つまで、つなぐを押しても送らない" "$(js 'String(window.sent.length)+" "+document.activeElement.id')" "0 mcp-client-name"

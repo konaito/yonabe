@@ -3,13 +3,13 @@
 仕組みは docs/11-settings-chat.md。
 
 ## Sub-features
-- `/yonabe` の「設定のチャットを開く」で、専用の台 `settings` だけが起き、その台の t3 の No project の下書きに移る
+- `/action` の「設定のチャットを開く」で、専用の台 `settings` だけが起き、その台の t3 の No project の下書きに移る
 - 設定の台の Claude Code は、設定の MCP（`yonabe-settings`）の道具で、上限、既定のモデル、MCP のサーバ、鍵とトークンの種類を読める。値は返らない
 - `main` と run の台の会話、外からの要求は、道具の一覧も読めない
 - 設定の台には、外部の MCP、GitHub のトークンの目印、repo の環境変数が無い
 
 ## How to get to it (user POV)
-`/yonabe` の「設定のチャット」の節の「設定のチャットを開く」。移った先の会話に「いま何分で止まる？」と書く。
+`/action` の「設定のチャット」の節の「設定のチャットを開く」。移った先の会話に「いま何分で止まる？」と書く。
 
 ## Driving it
 
@@ -21,21 +21,21 @@
   ```
 
   置き場には、道具の一覧（`tools.json`）、4つの道具の答え（`read-tools.txt`）、`main` から断られた応答（`refused.txt`）、Claude Code の記録（`claude-*.jsonl`）、偽のモデルに届いた要求（`model-*.jsonl`）が残る
-- 画面は、`#chat-section` の `data-phase`（`stopped`、`starting`、`running`）と、`#chat-open` の `disabled`、`#chat-error` で見る。押した後、URL が `/#no-project` になり、`sessionStorage` の `yonabe-env` が `GET /yonabe/api/settings-chat` の `environment` と同じになる
+- 画面は、`#chat-section` の `data-phase`（`stopped`、`starting`、`running`）と、`#chat-open` の `disabled`、`#chat-error` で見る。押した後、URL が `/#no-project` になり、`sessionStorage` の `yonabe-env` が `GET /action/api/settings-chat` の `environment` と同じになる
 - hook の文だけなら、イメージだけで見られる（`scripts/project-link-check.sh` の「設定のチャットの台」）
 - 本物のモデルで見るときは、Claude の鍵を入れてから、移った先の会話に1文送る。課金される
 
 ### 本番
 本番のコンテナには `docker exec` が無い。コンテナの中からの確かめは、t3 の画面の端末で流す（`features/mcp-gateway.md` の「本番」と同じやり方）。
 
-1. `/yonabe` の「設定のチャットを開く」を押し、移った先の会話に「いま何分で止まる？」と送る。答えの値が `/yonabe` の「コンテナの設定」と同じこと
+1. `/action` の「設定のチャットを開く」を押し、移った先の会話に「いま何分で止まる？」と送る。答えの値が `/action` の「コンテナの設定」と同じこと
 2. 設定の台の t3 の端末で、次を流す。`get_settings` が出ること
 
    ```sh
    curl -sS -X POST https://mcp-gateway.internal/_yonabe/settings -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
    ```
 
-3. `/yonabe` の「起動して開く」で開いた `main` の t3 の端末で、同じ命令を流す。`these tools only answer the settings chat` が返ること
+3. `/action` の「起動して開く」で開いた `main` の t3 の端末で、同じ命令を流す。`these tools only answer the settings chat` が返ること
 4. 「保存して止める」を押し、`scripts/cf-instance.sh` で、控えた `started_at` の行が止まったことを見る
 
 ## Gotchas

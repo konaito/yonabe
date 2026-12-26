@@ -219,7 +219,7 @@ await main(async () => {
     store.save({ imageTags: st().imageTags!.filter((t) => t !== tag) });
   }
 
-  say(`\nDone. Open https://${host}/yonabe and sign in with your email.`);
+  say(`\nDone. Open https://${host}/action and sign in with your email.`);
   say(`Back up ${store.path("master-key")}. Without it, the saved keys and workspace cannot be opened again.`);
   say("To update later: git pull && bun install && bun run setup. To remove everything: bun run teardown.");
 });

@@ -7,10 +7,10 @@ import { CHAT_PATH, chatScript, isAppPage, withChatScript } from "../lib/chat-sc
 import { chatText } from "../lib/messages";
 
 test("目印の1行から repo と id を読む。t3 が折り畳んで前に名前を付けても読める", () => {
-  const line = "[Project changed to octo/my.app-2](/yonabe/links/l_aB3-x_9)";
+  const line = "[Project changed to octo/my.app-2](/action/links/l_aB3-x_9)";
   expect(markerIn(line)).toEqual({ repo: "octo/my.app-2", id: "l_aB3-x_9" });
   expect(markerIn(`AgentAgent${line}`)).toEqual({ repo: "octo/my.app-2", id: "l_aB3-x_9" });
-  for (const s of ["", "Project changed to octo/app", "[Project changed to octo/app](https://evil.example/yonabe/links/l_a)", "[Project changed to octo](/yonabe/links/l_a)", "[Project changed to octo/app](/yonabe/links/x)"])
+  for (const s of ["", "Project changed to octo/app", "[Project changed to octo/app](https://evil.example/action/links/l_a)", "[Project changed to octo](/action/links/l_a)", "[Project changed to octo/app](/action/links/x)"])
     expect([s, markerIn(s)]).toEqual([s, null]);
 });
 

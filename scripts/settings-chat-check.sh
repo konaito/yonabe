@@ -17,7 +17,7 @@ W=$(mktemp -d); MODEL_PID=""; SAVED=""
 GW="https://mcp-gateway.internal/_yonabe/settings"
 REFUSED="these tools only answer the settings chat"
 
-api() { curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
+api() { curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 cleanup() {
   [ -z "$MODEL_PID" ] || kill "$MODEL_PID" 2>/dev/null || true
   [ -z "$SAVED" ] || api PUT settings "$SAVED" >/dev/null 2>&1 || true

@@ -169,8 +169,8 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 ### 画面とAPI
 
-- runの台のスレッドは、`/yonabe`の履歴から開ける（#58、下の「画面の振り分け」）。runとセッションの`threadUrl`は、まだ`null`を返す。続きは`POST /api/runs/:id/messages`で頼める
-- `/yonabe`の状態に、runで動いている台の数を出す。`main`が止まっていても、runの台が動いていれば「保存して止める」を押せる
+- runの台のスレッドは、`/action`の履歴から開ける（#58、下の「画面の振り分け」）。runとセッションの`threadUrl`は、まだ`null`を返す。続きは`POST /api/runs/:id/messages`で頼める
+- `/action`の状態に、runで動いている台の数を出す。`main`が止まっていても、runの台が動いていれば「保存して止める」を押せる
 - MCPの`get_status`は、runの台が動いているときだけ`runContainers`にその数を入れる
 
 ## 画面の振り分け（#58）
@@ -198,7 +198,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 | 場合 | ページ | fetch、XHR、`/ws` |
 | --- | --- | --- |
 | 名指しが無い | 入口（`main`） | 入口（`main`） |
-| 印か道が名指ししたidが`environments`に無い。値の形が違う | 「会話が見つかりません」の画面（404）。`/yonabe`への案内だけを出す | 404（`environment_not_found`） |
+| 印か道が名指ししたidが`environments`に無い。値の形が違う | 「会話が見つかりません」の画面（404）。`/action`への案内だけを出す | 404（`environment_not_found`） |
 | 上の場合で、`main`のenvironmentIdをまだ読めていない | `main`へ送る | `main`へ送る |
 
 最後の行は、3780番への通信が落ちて`main`のidを読めなかった起動のためである（#2、#44）。名指しのidが`main`のものかを見分けられないので、今までどおり`main`へ送る。
@@ -209,7 +209,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 | 行き先 | ページ | fetch、XHR、`/ws` |
 | --- | --- | --- |
-| `main`が止まっている | 道か印が`main`のenvironmentIdを名指ししていれば、止まった台の画面（#63）。ほかは今までどおり`/yonabe`へ302 | 503 |
+| `main`が止まっている | 道か印が`main`のenvironmentIdを名指ししていれば、止まった台の画面（#63）。ほかは今までどおり`/action`へ302 | 503 |
 | `main`以外の台が止まっている | 止まった台の画面（503、`lib/unit-page.ts`）。「起こす」ボタンを出す | 503 |
 | `main`以外の台が起動の途中、止めている途中 | 止まった台の画面。ボタンを出さずに待つ | 503 |
 
@@ -217,12 +217,12 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 止まった台の画面（`client/unit.js`）は次のように動く。
 
-- 「起こす」は`POST /yonabe/api/environments/<environmentId>/start`を送る。ページを開いただけでは、台を起こさず、状態も読まない
-- 起こした後と、起動の途中か止めている途中の台を開いたときは、3秒ごとに`GET /yonabe/api/environments/<environmentId>`で台のphaseを読む。読むのは20分まで（起動の段の上限の合計より長い）
+- 「起こす」は`POST /action/api/environments/<environmentId>/start`を送る。ページを開いただけでは、台を起こさず、状態も読まない
+- 起こした後と、起動の途中か止めている途中の台を開いたときは、3秒ごとに`GET /action/api/environments/<environmentId>`で台のphaseを読む。読むのは20分まで（起動の段の上限の合計より長い）
 - `running`を読んだら、1回だけ読み込み直す。読み込み直した後にまた同じ画面が出たら、2回目は読み込み直さず、「読み込み直す」ボタンを出す。控えはタブのsessionStorageに読み込み直した時刻で置き、1分より前の控えは数えない。読み込み直してt3の画面に届くと控えが残るため、後で同じ台の画面にまた来たときに、読み込み直せるようにした。控えを置けないタブでは自動で読み込み直さない
 - 止まり終えたら「起こす」ボタンを出す。起動に失敗して止まったら、理由を出す
 
-台の会話から「戻る」と、`main`の会話の道へ移る（docs/08の「台で始める」）。`main`が止まっていると、`/yonabe`へ移すと会話を見失うので、`main`の会話を名指しした画面にも止まった台の画面を出す。「起こす」は`main`を起こし、起きる途中は`main`のphaseを読む。CookieとRefererだけで`main`を指すページは、今までどおり`/yonabe`へ移す。
+台の会話から「戻る」と、`main`の会話の道へ移る（docs/08の「台で始める」）。`main`が止まっていると、`/action`へ移すと会話を見失うので、`main`の会話を名指しした画面にも止まった台の画面を出す。「起こす」は`main`を起こし、起きる途中は`main`のphaseを読む。CookieとRefererだけで`main`を指すページは、今までどおり`/action`へ移す。
 
 ### 止まっている会話を読む（#95）
 
@@ -242,7 +242,7 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 `/api/guest/*`の答えはJSONとSSEだけで、`nosniff`とCSPの`sandbox`を付ける。HTML、script、styleとしては返さない。ほかの画面と同じく、Accessを通った要求にだけ答える。
 
-上の帯には、写しの時刻、入っていないもの、「起こして続ける」を出す。「起こして続ける」は、止まった台の画面の「起こす」と同じPOSTを送り、3秒ごとに20分まで台のphaseを読む。起きたら同じ会話の普通の画面へ移る。押すまでは何も送らない。`/yonabe`の履歴の「起こさずに読む」も、同じ会話のURLを開く。
+上の帯には、写しの時刻、入っていないもの、「起こして続ける」を出す。「起こして続ける」は、止まった台の画面の「起こす」と同じPOSTを送り、3秒ごとに20分まで台のphaseを読む。起きたら同じ会話の普通の画面へ移る。押すまでは何も送らない。`/action`の履歴の「起こさずに読む」も、同じ会話のURLを開く。
 
 返すときに、次の2つの行だけを組み替える。R2の写しは、t3の形のまま変えない。
 
@@ -251,24 +251,24 @@ runに使う台は、最大で`limits.containers − 1`台である（`lib/limit
 
 途中で止まった会話では、t3の「Working for …」の時間が増え続ける。runの状態を書き換えると「You stopped」と出て事実と違うので、書き換えずに、何の途中で止まったかを帯に出す。t3 0.1.16では、質問は起こした後に答えられ、承認は取り消される。
 
-`main`だけの導入では、`main`が止まっていて、会話を名指ししたURLで、写しがあるときだけ、この画面になる。起動の途中と、`main`のenvironmentIdが台帳に無いときは、今までどおり`/yonabe`へ移す。
+`main`だけの導入では、`main`が止まっていて、会話を名指ししたURLで、写しがあるときだけ、この画面になる。起動の途中と、`main`のenvironmentIdが台帳に無いときは、今までどおり`/action`へ移す。
 
 t3の画面の作りに頼っているので、版を上げるときは`scripts/transcript-read-check.sh`を流す。公式の`/guest`が編集のdiffを出すようになったら、この台本が落ちる。そのときは`editRow`を外す。
 
 ### 人が台を起こす
 
-人が`main`以外の台を起こすのは、台帳の`openUnit`だけである。呼ぶのは、止まった台の画面の「起こす」、`/yonabe`の履歴の「開く」と「リポジトリを開く」（#97）と「設定のチャットを開く」（#8、docs/11）の4つのPOSTと、No projectの会話から始めるrepoの会話（#63）である。runの台を起こす`dispatchRuns`とは別にした。
+人が`main`以外の台を起こすのは、台帳の`openUnit`だけである。呼ぶのは、止まった台の画面の「起こす」、`/action`の履歴の「開く」と「リポジトリを開く」（#97）と「設定のチャットを開く」（#8、docs/11）の4つのPOSTと、No projectの会話から始めるrepoの会話（#63）である。runの台を起こす`dispatchRuns`とは別にした。
 
 - 台数と月の時間は、`main`と同じに数える（`Fleet.start`）。上限に当たれば起こさず、理由（`container_limit`、`month_limit`、`disabled`）を返す。ほかの台は止めない
 - `main`のために空けておく1台（上の「runの台」）は、人が起こす台には当てはめない。人が自分で選んで起こすためである
 - 人が起こした台も、`dispatchRuns`が数える`boxes`に入る。その間は、新しいrunが待つことがある
 - 人が開いた台は、`apiOnly`を`false`にする。`main`と同じく、`limits.idleMs`（`IDLE_MINUTES`、既定で15分）で止まる。動いているrunだけの台を人が開いたときも、`false`に変える。runだけの台は今までどおり`apiIdleMs`（3分）で止まる
 
-履歴から台の行を開くと、台帳がその台を起こし、`/yonabe`の画面がその会話の道へすぐ移る。止まった台の画面が、台が起きるのを待って読み込み直す。人はrunの台の会話に書き込める。`main`のrunのスレッドに書き込めるのと同じ扱いにした。
+履歴から台の行を開くと、台帳がその台を起こし、`/action`の画面がその会話の道へすぐ移る。止まった台の画面が、台が起きるのを待って読み込み直す。人はrunの台の会話に書き込める。`main`のrunのスレッドに書き込めるのと同じ扱いにした。
 
-### `/yonabe`から入口を開く
+### `/action`から入口を開く
 
-「リポジトリを開く」は、移る前に、控えとCookieを開いた台のenvironmentIdにする（#97）。`/yonabe`の「起動して開く」と履歴の「開く」は、移る前に、同じタブのsessionStorageの`yonabe-env`の控えと、Cookieの`yonabe-env`を消す。`/#no-project`のように道にenvironmentIdが無い画面は、控えとCookieが前の台を指していると、その台のt3を開くためである。
+「リポジトリを開く」は、移る前に、控えとCookieを開いた台のenvironmentIdにする（#97）。`/action`の「起動して開く」と履歴の「開く」は、移る前に、同じタブのsessionStorageの`yonabe-env`の控えと、Cookieの`yonabe-env`を消す。`/#no-project`のように道にenvironmentIdが無い画面は、控えとCookieが前の台を指していると、その台のt3を開くためである。
 
 ### 中継と止め忘れ
 
@@ -278,7 +278,7 @@ t3の画面の作りに頼っているので、版を上げるときは`scripts/
 
 ## 画面をWorkerが返す
 
-t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`など）は、コンテナから返さず、WorkerがVoidのAssetsから返す。コンテナの中のプロセスは、t3の画面のファイルを書き換えられ、3780番に別のサーバも立てられる。画面をコンテナから返すと、そのscriptが`/yonabe`と同じoriginで動き、`/yonabe/api/`に書き込める。
+t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`など）は、コンテナから返さず、WorkerがVoidのAssetsから返す。コンテナの中のプロセスは、t3の画面のファイルを書き換えられ、3780番に別のサーバも立てられる。画面をコンテナから返すと、そのscriptが`/action`と同じoriginで動き、`/action/api/`に書き込める。
 
 ### 道の分け方
 
@@ -295,7 +295,7 @@ t3の画面のファイル（`index.html`、`assets/`、`epub-preview.html`な�
 
 サーバの道の5つは、t3 0.1.16を手元のDockerで動かして測った。候補の651の道を、GET、POST、PUT、DELETEで送った。`index.html`の外を返した道は、全部この5つに入った。この外の道はコンテナへ送らないので、漏れた道があってもt3の機能が止まるだけで、コンテナの答えが画面に出ることはない。t3の版を上げるときは測り直す。
 
-sandboxの文書はoriginが`null`になる。その文書から`/yonabe/api/`への書き込みは`Origin: null`で届き、`middleware/01.access.ts`が断る。CSPは重ねると厳しい側が効くので、コンテナが返すCSPでは外せない。sandboxの語は、t3が添付のHTMLに付けるものと同じにした。PDFは、Chromeでsandboxを付けても、最上位と枠の中で表示された。CSPのsandboxは文書にしか効かないので、scriptやstyleとして読む要求は中継の手前で断る。リダイレクトの行き先を外すのは、307と308ではブラウザが同じmethodと本文で送り直すためである。同じoriginの`/yonabe/api/`へ送り直させると、本物の画面のfetchが`crossOrigin`を通って書き込む。別のoriginを経た送り直しは`Origin: null`になるので残す。
+sandboxの文書はoriginが`null`になる。その文書から`/action/api/`への書き込みは`Origin: null`で届き、`middleware/01.access.ts`が断る。CSPは重ねると厳しい側が効くので、コンテナが返すCSPでは外せない。sandboxの語は、t3が添付のHTMLに付けるものと同じにした。PDFは、Chromeでsandboxを付けても、最上位と枠の中で表示された。CSPのsandboxは文書にしか効かないので、scriptやstyleとして読む要求は中継の手前で断る。リダイレクトの行き先を外すのは、307と308ではブラウザが同じmethodと本文で送り直すためである。同じoriginの`/action/api/`へ送り直させると、本物の画面のfetchが`crossOrigin`を通って書き込む。別のoriginを経た送り直しは`Origin: null`になるので残す。
 
 ### 版をそろえる
 
@@ -480,7 +480,7 @@ runの扱いは次のとおりである。失敗にするのは、その台で`s
 | `starting`の台のつなぎ | 次に`main`が起きたとき、`main`でcloneして会話を起こす |
 | 台帳の`t3Providers`と`entryAfter`、台の`linkPending` | 読まない |
 | 台帳の`unitRepo:chat-…` | #65の版は読む。履歴から開いた会話の台も、つなぎのrepoに絞る |
-| 止まった`main`の会話の道 | 今までどおり`/yonabe`へ302 |
+| 止まった`main`の会話の道 | 今までどおり`/action`へ302 |
 
 #97より前の版に戻すと、開いている途中の`repoJob`は、`container`を読まずに`main`でcloneし直す。先に「保存して止める」を押せば残らない。台で開いた会話は、履歴から開ける。
 
@@ -586,7 +586,7 @@ R2の保存は1GB・月で0.015ドル（2027年から0.0185ドル）、毎月10G
 - `test/isolated/run-units-flow.ts`: 台帳と台を別々のDurable Objectとして動かし、runを通しで流す。専用の台で始まってPRが出る、続きが退避から起こす、枠で待つ、1台が落ちる、知らせが届かない、人が止める、台数が1のまま出し直す、月の時間を合計で数える
 - `test/isolated/upgrade-flow.ts`（#96）: 1台にまとめていた最後の版が残した保存（`test/fixtures/one-container.json`）の上で、今の版を動かす。`main`が退避から起きて続きを送れること、途中のrunとつなぎの扱いを見る
 - `test/isolated/route-flow.ts`（#58）: 台帳と台を別々のDurable Objectとして動かし、Workerと同じ`lib/relay.ts`で中継する。台のidの道、印、Cookieでの振り分け、止まった台を起こさないこと、止まった台の画面から起こすこと、人が起こした台が`IDLE_MINUTES`で止まること、上限に当たったときに起こさないこと、履歴から台の行を開くこと、知らないid、alarmの予約し直し、振り分けを通さない導入で応答が変わらないこと
-- `test/unit-page.test.ts`（#58）: 止まった台の画面のスクリプトを偽のDOMで動かす。読み込み直しが1回で止まること、20分で待つのをやめること、`/yonabe`から入口を開くときに控えとCookieを消すこと
+- `test/unit-page.test.ts`（#58）: 止まった台の画面のスクリプトを偽のDOMで動かす。読み込み直しが1回で止まること、20分で待つのをやめること、`/action`から入口を開くときに控えとCookieを消すこと
 - `test/isolated/run-units-flow.ts`で、`main`の設定の写しも見る（#51）。`main`が止まったままの台が写しを広げる、runでない台も広げる、台の書き換えが`main`にも写しにも戻らない、変わらない保存では作り直さない、古い写しを消しても`main`の退避は消えない、写しが無いときと壊れたときも台が起きる、古いイメージの`main`でも保存が終わる
 - `test/transcript-read.test.ts`と`test/transcript-bar.test.ts`（#95）: 止まった台と`main`の会話が写しから返り、sandboxと台のDurable Objectを1回も呼ばないこと、写しが無いときと動いているときに答えが変わらないこと、編集と質問の行の組み替え、つなぎ直しが写しを読まないこと、帯の動き
 - `scripts/transcript-read-check.sh`（#95）: 本物のt3と本物のブラウザで、会話を作り、コンテナを止めて読み、起こして続きを送るまでを通しで見る

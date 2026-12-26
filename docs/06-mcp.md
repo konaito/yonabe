@@ -70,7 +70,7 @@ RFC 9728 の既定の置き場 `/.well-known/oauth-protected-resource/api/mcp` �
 | ヘッダ方式 | Claude Code 2.1.348 の `claude mcp get` が `✔ Connected`。`claude -p` が `list_runs` を呼び、run を2件返した |
 | OAuth | 登録（201）、Access のログインと同意、PKCE 付きの交換（200、期限900秒、refresh_token あり）まで通った。そのトークンだけで4つの道具に届いた |
 | 断る道具 | 無い issue の `create_run`、終わった run の `cancel_run`、PR の URL は、理由を `isError` で返した |
-| OAuth のトークンで、ほかの道 | `/yonabe/api/status` と `/` は 302、`/api/runs` は 403 |
+| OAuth のトークンで、ほかの道 | `/action/api/status` と `/` は 302、`/api/runs` は 403 |
 | 登録できる戻り先 | claude.ai と claude.com の `/api/mcp/auth_callback` は 201。許していない戻り先は 400（`invalid_redirect_uri`） |
 | 消した yon_、取り消した OAuth のトークン | どちらも 401 |
 

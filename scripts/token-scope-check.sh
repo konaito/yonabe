@@ -11,7 +11,7 @@ case "$U" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "FAIL: 手元の 
 . "$(dirname "$0")/on-exit.sh"
 D=$(mktemp -d); on_exit 'rm -rf "$D"'
 web() { curl -s -H "origin: $U" -H 'content-type: application/json' "$@"; }
-web -X POST "$U/yonabe/api/tokens" -d '{"name":"scope-check","repo":"acme/allowed","allow":["acme/allowed"],"text":false}' > "$D/t.json"
+web -X POST "$U/action/api/tokens" -d '{"name":"scope-check","repo":"acme/allowed","allow":["acme/allowed"],"text":false}' > "$D/t.json"
 jq -r .value "$D/t.json" > "$D/tok" && id=$(jq -r .id "$D/t.json")
 [ -s "$D/tok" ] && [ "$id" != null ] || { echo "FAIL: トークンを作れない: $(cat "$D/t.json")" >&2; exit 1; }
 bad=0
@@ -30,7 +30,7 @@ check "messages に text" 403 POST /api/runs/r_zzzzzz/messages '{"text":"hi"}'
 check "範囲の中の repo" not403 POST /api/runs '{"repo":"acme/allowed","issue":1}'
 check "大文字の違い" not403 POST /api/runs '{"repo":"ACME/Allowed","issue":1}'
 check "既定の repo" not403 POST /api/runs '{"issue":1}'
-code=$(web -o /dev/null -w '%{http_code}' -X PATCH "$U/yonabe/api/tokens" -d "{\"id\":\"$id\",\"allow\":\"other/*\"}")
+code=$(web -o /dev/null -w '%{http_code}' -X PATCH "$U/action/api/tokens" -d "{\"id\":\"$id\",\"allow\":\"other/*\"}")
 [ "$code" = 400 ] && echo "OK 既定の repo を外す範囲の変更は 400" || { echo "NG 既定の repo を外す範囲の変更が $code"; bad=1; }
-web -X DELETE "$U/yonabe/api/tokens" -d "{\"id\":\"$id\"}" > /dev/null
+web -X DELETE "$U/action/api/tokens" -d "{\"id\":\"$id\"}" > /dev/null
 finish "$bad"

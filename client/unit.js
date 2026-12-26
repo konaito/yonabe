@@ -59,7 +59,7 @@ function watchUnit(w, on) {
     /** @type {{ phase: string, error?: string | null }} */
     let view;
     try {
-      const r = await w.fetch(`/yonabe/api/environments/${on.env}`, { cache: "no-store" });
+      const r = await w.fetch(`/action/api/environments/${on.env}`, { cache: "no-store" });
       if (!r.ok) throw new Error(fill(on.text.failed, r.status));
       view = await r.json();
     } catch (e) {
@@ -77,7 +77,7 @@ function watchUnit(w, on) {
   start.addEventListener("click", async () => {
     start.disabled = true;
     try {
-      const r = await w.fetch(`/yonabe/api/environments/${on.env}/start`, { method: "POST" });
+      const r = await w.fetch(`/action/api/environments/${on.env}/start`, { method: "POST" });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) return show("stopped", body.error || fill(on.text.failed, r.status));
       reloaded = false;

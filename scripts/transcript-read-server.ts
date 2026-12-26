@@ -113,12 +113,12 @@ Bun.serve<Peer, never>({
   async fetch(req, server) {
     if (crossOrigin(req)) return new Response("cross-origin request refused", { status: 403 });
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/yonabe/api/environments/")) return environmentApi(req, url);
+    if (url.pathname.startsWith("/action/api/environments/")) return environmentApi(req, url);
     const plain = official(url);
     if (plain) return plain;
     const lang = pickLang(req.headers.get("accept-language"));
     if (url.pathname === CHAT_PATH) return new Response(chatScript(lang).body, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-    if (url.pathname.startsWith("/yonabe")) return Response.json({ hidden: [] });
+    if (url.pathname.startsWith("/action")) return Response.json({ hidden: [] });
     const entry = { method: req.method, path: url.pathname, dest: req.headers.get("sec-fetch-dest"), ws: isWebSocket(req) };
     if (isWebSocket(req) && live) {
       log(entry);

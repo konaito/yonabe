@@ -31,7 +31,7 @@ export type ReadTool = (typeof READ_TOOLS)[number];
 export type ToolResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
 
 export const CALLS_PER_MINUTE = 60;
-const PAGE = "the Yonabe page (/yonabe)";
+const PAGE = "the Yonabe page (/action)";
 /** 設定の台から外部の MCP の中継へ送った要求に返す。設定の台の会話は list_mcp_servers でサーバの名前を読めるので、名前を置かないだけでは届く */
 export const EXTERNAL_MCP_CLOSED = "Yonabe: external MCP servers are closed in the settings chat. Use them from another conversation.";
 /** URL のクエリには鍵が入っていることがある。画面には出すが、モデルには渡さない */

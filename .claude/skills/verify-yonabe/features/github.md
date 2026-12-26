@@ -7,7 +7,7 @@
 - コミットの名前とメールは、トークンの持ち主の noreply
 
 ## How to get to it (user POV)
-`/yonabe` の「GitHub」でトークンを入れ、「repo を開く」で選んで「開く」を押す。
+`/action` の「GitHub」でトークンを入れ、「repo を開く」で選んで「開く」を押す。
 
 ## Driving it with scripts/cloud.sh
 試験用の private の repo を1つ用意し、`AC_TEST_REPO`（owner/repo）に入れる。ほかの repo に push しない。

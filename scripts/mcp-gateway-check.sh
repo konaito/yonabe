@@ -18,7 +18,7 @@ if [ -n "${AC_GH_TOKEN_FILE:-}" ]; then TOKEN="$(cat "$AC_GH_TOKEN_FILE")"; else
 WRONG="ghp_$(printf '0%.0s' $(seq 1 36))"    # 形の合わない値だと、GitHub の MCP は 401 でなく 400 を返すことがある
 [ -n "$TOKEN" ] || { echo "GitHub のトークンが空" >&2; exit 2; }
 
-api() { curl -sS -X "$1" "$URL/yonabe/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
+api() { curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 KEYED=""
 cleanup() {
   api DELETE mcp "{\"name\":\"$SERVER\"}" >/dev/null 2>&1 || true

@@ -63,11 +63,11 @@ test("全部の道の手前で、台本の要求だけを消す台本で答え�
     const out = await (serviceWorkerGate as unknown as (c: unknown, n: () => Promise<void>) => Promise<Response | undefined>)(c, async () => void passed++);
     return out;
   };
-  for (const p of ["/sw.js", "/assets/index-abc.js", "/yonabe/sw.js", "/x/y/z.js"]) {
+  for (const p of ["/sw.js", "/assets/index-abc.js", "/action/sw.js", "/x/y/z.js"]) {
     const res = await run(swFetch(p, { "service-worker": "script", "sec-fetch-dest": "serviceworker" }));
     expect(await res?.text()).toBe(SERVICE_WORKER_REMOVAL);
   }
   expect(passed).toBe(0);
-  for (const p of ["/", "/sw.js", "/yonabe"]) expect(await run(swFetch(p, { "sec-fetch-dest": "document" }))).toBeUndefined();
+  for (const p of ["/", "/sw.js", "/action"]) expect(await run(swFetch(p, { "sec-fetch-dest": "document" }))).toBeUndefined();
   expect(passed).toBe(3);
 });

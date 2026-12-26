@@ -6,7 +6,7 @@
 - 変えたら動いているコンテナを止める（種類によって、目印を渡す環境変数の名前が変わるため）。値はコンテナに入らない（secret-isolation.md）
 
 ## How to get to it (user POV)
-`/yonabe` の「Claude」の欄に入れて「保存」を押す。
+`/action` の「Claude」の欄に入れて「保存」を押す。
 
 ## Driving it with scripts/cloud.sh
 - `scripts/cloud.sh key`（API キー）か `scripts/cloud.sh claude < <値のファイル>` の出力が `{"kind":…,"savedAt":…}` だけになる

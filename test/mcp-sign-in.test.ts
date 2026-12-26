@@ -12,7 +12,7 @@ import { connectFailedPage } from "../lib/link-page";
 import { render } from "../lib/messages";
 
 const SECRET = btoa("k".repeat(32));
-const CALLBACK = "https://yonabe.example.com/yonabe/oauth/callback";
+const CALLBACK = "https://yonabe.example.com/action/oauth/callback";
 
 // Durable Object は、保存先を読んでいる間、ほかの要求を届けない（入力ゲート）。読んですぐ書く間に割り込まれない所を合わせる。
 // https://developers.cloudflare.com/durable-objects/reference/glossary/ の Input gate
@@ -270,7 +270,7 @@ test("state が違う、2回目、時間切れ、別のブラウザ、別の戻�
   expect(fake.tokenCalls("authorization_code").length).toBe(1);
   expect(codeOf(await finish(answer(await start()), { browser: newBrowserId() }))).toBe("mcp_oauth_state_invalid");
   expect(codeOf(await finish(answer(await start()), { browser: null }))).toBe("mcp_oauth_state_invalid");
-  expect(codeOf(await finish(answer(await start()), { redirectUri: "https://other.example.com/yonabe/oauth/callback" }))).toBe("mcp_oauth_state_invalid");
+  expect(codeOf(await finish(answer(await start()), { redirectUri: "https://other.example.com/action/oauth/callback" }))).toBe("mcp_oauth_state_invalid");
   const late = answer(await start());
   pass(PENDING_MS);
   expect(codeOf(await finish(late))).toBe("mcp_oauth_state_invalid");
@@ -454,10 +454,10 @@ test("固定のトークンのサーバが 401 を返しても、更新も送り
   expect(asked).toEqual([fake.mcp]);
 });
 
-test("戻り先は要求を受けたホストで決まり、Cookie は /yonabe の外と script に渡さない", () => {
-  expect(callbackUrl("https://yonabe.example.com/yonabe/api/mcp/connect?x=1")).toBe(CALLBACK);
-  const c = browserCookie("https://yonabe.example.com/yonabe/api/mcp/connect", "a=b");
-  expect(c.header).toBe(`yonabe-connect=${c.id}; Path=/yonabe; HttpOnly; SameSite=Lax; Max-Age=600; Secure`);
+test("戻り先は要求を受けたホストで決まり、Cookie は /action の外と script に渡さない", () => {
+  expect(callbackUrl("https://yonabe.example.com/action/api/mcp/connect?x=1")).toBe(CALLBACK);
+  const c = browserCookie("https://yonabe.example.com/action/api/mcp/connect", "a=b");
+  expect(c.header).toBe(`yonabe-connect=${c.id}; Path=/action; HttpOnly; SameSite=Lax; Max-Age=600; Secure`);
   expect(browserOf(`x=1; yonabe-connect=${c.id}`)).toBe(c.id);
   expect(browserCookie("https://yonabe.example.com/", `yonabe-connect=${c.id}`).id).toBe(c.id);
   expect(browserOf("not-yonabe-connect=abc")).toBeNull();
@@ -475,7 +475,7 @@ test("つなげなかったときの画面は、理由を両方の言語で出�
 test("ボタンでつなぐサービスは、登録の検査に通る。OAuth の値を復号するのは Durable Object の中だけ", () => {
   expect(PRESETS.map((p) => p.url)).toEqual(["https://mcp.notion.com/mcp", "https://gmailmcp.googleapis.com/mcp/v1self"]);
   const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-  for (const f of ["routes/yonabe/api/mcp.ts", "routes/yonabe/api/mcp/connect.ts", "routes/yonabe/oauth/callback.ts"]) expect(read(f)).not.toMatch(/mcpOpen|mcpRenew|mcp-oauth"/);
+  for (const f of ["routes/action/api/mcp.ts", "routes/action/api/mcp/connect.ts", "routes/action/oauth/callback.ts"]) expect(read(f)).not.toMatch(/mcpOpen|mcpRenew|mcp-oauth"/);
   expect(read("lib/mcp-sign-in.ts")).not.toMatch(/setAlarm|setTimeout|setInterval|console\./);
   expect(read("lib/mcp-oauth.ts")).not.toMatch(/console\./);
 });
@@ -499,7 +499,7 @@ test("登録を受けないサービスは、貼った ID と secret でつな�
   const again = await start();
   expect(again.searchParams.get("client_id")).toBe(pasted.id);
   expect(codeOf(await finish(answer(again)))).toBe("ok");
-  expect((await start({ redirectUri: "https://moved.example.com/yonabe/oauth/callback" })).searchParams.get("client_id")).toBe(pasted.id);
+  expect((await start({ redirectUri: "https://moved.example.com/action/oauth/callback" })).searchParams.get("client_id")).toBe(pasted.id);
   expect(fake.clients.size).toBe(1);
   expect(await call()).toEqual({ status: 200, text: "found by fake-search", error: null });
 });

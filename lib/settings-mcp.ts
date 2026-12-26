@@ -13,7 +13,7 @@ const MAX_BODY = 64 * 1024;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 const INSTRUCTIONS =
   "Tools to read the settings of this Yonabe: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
-  "They never return the value of a key or a token, and never take one. When the user wants to enter, replace or delete a key or a token, send them to the Yonabe page (/yonabe). Never ask the user to paste a secret into this chat.";
+  "They never return the value of a key or a token, and never take one. When the user wants to enter, replace or delete a key or a token, send them to the Yonabe page (/action). Never ask the user to paste a secret into this chat.";
 
 function server(backend: SettingsBackend, from: EgressFrom) {
   const s = new McpServer({ name: SETTINGS_MCP_NAME, version: "1.0.0" }, { instructions: INSTRUCTIONS });

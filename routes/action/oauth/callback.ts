@@ -17,7 +17,7 @@ export const GET = defineHandler(async (c) => {
     browser: browserOf(c.req.header("cookie")),
     redirectUri: callbackUrl(c.req.url),
   });
-  if (r.ok) return c.redirect(`/yonabe#mcp=${r.server.name}`, 303);
+  if (r.ok) return c.redirect(`/action#mcp=${r.server.name}`, 303);
   c.header("vary", "accept-language");
   c.header("x-frame-options", "DENY");
   c.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");

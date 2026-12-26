@@ -78,14 +78,14 @@ echo "## main 以外の台。t3 に渡した YONABE_ENTRANCE=0 を、claude が�
 unit() { docker exec -u node -w "$1" -e T3CODE_THREAD_ID="$2" -e YONABE_ENTRANCE=0 "$C" /home/node/bin/claude -c "$3; true" 2>&1; }
 lacks() { if [[ "$3" == *"$2"* ]]; then ng "$1" "$3"; else ok "$1"; fi; }
 out=$(unit "$S" t-1 "$HOOK")
-has "台の No project の会話では、/yonabe の Open へのリンクを出すよう伝える" "](/yonabe)" "$out"
+has "台の No project の会話では、/action の Open へのリンクを出すよう伝える" "](/action)" "$out"
 has "台の No project の会話では、頼んだ文をコードブロックで返すよう伝える" "code block" "$out"
 lacks "台の No project の会話では、repo の選び方を伝えない" "yonabe-project start" "$out"
 out=$(unit "$S" t-2 "$PROMPT; echo end=\$?")
 is "台では、戻した repo があっても発言のときに何も出さない" "$out" "end=0"
 out=$(unit "$S" t-1 "$START; echo exit=\$?")
 has "台からは頼めない。終了コード2で終える" "exit=2" "$out"
-has "台から頼むと、/yonabe の Open へのリンクを出すよう返す" "](/yonabe)" "$out"
+has "台から頼むと、/action の Open へのリンクを出すよう返す" "](/action)" "$out"
 lacks "台から頼んでも、選んだとは返さない" "is chosen" "$out"
 has "台では find も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project find app; echo exit=\$?")"
 has "台では一覧も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project; echo exit=\$?")"

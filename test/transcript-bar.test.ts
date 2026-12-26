@@ -1,4 +1,4 @@
-// 写しの画面に足すスクリプト（client/transcript.js）と、/yonabe の履歴の「起こさずに読む」を、偽の DOM で動かす。
+// 写しの画面に足すスクリプト（client/transcript.js）と、/action の履歴の「起こさずに読む」を、偽の DOM で動かす。
 // 本物のブラウザでは scripts/transcript-read-check.sh が見る
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { page } from "../lib/page";
 const ENV = [8, 4, 4, 4, 12].map((n) => "a".repeat(n)).join("-");
 const EVERY = 3_000;
 const LIMIT = 20 * 60_000;
-const API = `/yonabe/api/environments/${ENV}`;
+const API = `/action/api/environments/${ENV}`;
 const text = readText("en");
 const source = readFileSync(join(import.meta.dir, "../client/transcript.js"), "utf8");
 
@@ -152,7 +152,7 @@ function historyRow(x: Record<string, unknown>): El {
   const env = {
     document: { documentElement: { lang: "en" }, hidden: true, getElementById: (id: string) => els.get(id) ?? null, querySelector: () => new El(), createElement: (tag: string) => new El(tag), addEventListener() {} },
     window: { addEventListener() {} },
-    location: { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/yonabe", hash: "", href: "" },
+    location: { origin: "https://yonabe.example.com", protocol: "https:", pathname: "/action", hash: "", href: "" },
     navigator: { language: "en-US" },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),
