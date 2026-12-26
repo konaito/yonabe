@@ -6,7 +6,7 @@
 - 別のサイトからの書き込みと WebSocket を断る
 
 ## How to get to it (user POV)
-`yonabe.config.json` から決まる URL を開く。ログインしていなければ Access の画面に移る。
+`action.config.json` から決まる URL を開く。ログインしていなければ Access の画面に移る。
 
 ## Driving it with scripts/cloud.sh
 - `bun run check` を流す。全部の行が `ok` で、終了コードが 0

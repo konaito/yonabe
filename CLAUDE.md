@@ -1,4 +1,4 @@
-# Yonabe
+# action
 
 T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloudflareで動かす。使う人が自分のCloudflareに入れて1人で使う、セルフホストのOSS。
 
@@ -7,7 +7,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## 個人の情報を書かない
 
 - 特定の人の値を、コード、台本、試験、スキル、文書、コミットの文、issue、PRのどこにも書かない。メールアドレス、アカウントのID、ドメイン、Accessの値、手元のパス、非公開のrepoの名前、トークンが当たる。例には`example.com`や`me@example.com`を使う。ログと画面の写真も、貼る前に同じものを見る
-- 導入ごとの値は`yonabe.config.json`（gitignore済み）に置き、`lib/settings.ts`が`void.config.ts`に渡す
+- 導入ごとの値は`action.config.json`（gitignore済み）に置き、`lib/settings.ts`が`void.config.ts`に渡す
 - `test/no-private-values.test.ts`が、gitの追跡するファイルを調べる。自分のドメインのように形で分からない値は、`.private-values`（gitignore済み）に1行に1つ書くと一緒に調べる。書かなければ、形で分かる値しか見つからない。issueとPRの本文は、どの試験も見ない。持ち主の名前を残すのは、`scripts/private-values.ts`の`KEPT`に書いた行だけである
 - CIでは、同じ一覧をsecretの`PRIVATE_VALUES`から読む。variableには置かない。variableの値は、Actionsのログにそのまま出る。forkからのPRではsecretが空になり、CIは警告を出して、形で分かる値だけを調べる
 
@@ -29,7 +29,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 
 - 決まりは`docs/03-credentials.md`にある。預かるのは、ClaudeのAPIキーかsetup-tokenを1つと、GitHubのトークンをownerごとに1つ。使う人が自分の環境に自分のものを置く前提で、他人のものは預からない
 - 値を画面、API、ログ、退避、gitの設定、リモートURLに出さない。コンテナの中で本人がログインしたClaude.aiの情報（`.credentials.json`）は退避しない。Claude Codeに元からあるログインの方法は塞がない
-- t3の画面の会話で選べるCodexとAntigravity CLI（agy）は、扱いが別である（`docs/09-codex-agy.md`）。ログインは本人がコンテナの中で行い、止めて起こした後も使えるよう退避に入れる。Workerは値を読まず、要求に付けない。agyのトークンを公式の実行環境の外で使う形（Workerが値を付ける形を含む）にしない。APIのrun、ラベル、MCPのrunはClaude Codeのままにする。Codexとagyの会話に付く歯止めは、gitのhook、`gh`と`git`のラッパー、Codexだけに付く`/etc/codex/requirements.toml`のhookで、見分けは`container/agent-context.sh`が祖先のcodexとagyで行う。Claude Code専用の道具（`yonabe-env`、`yonabe-project`）はCodexとagyからは断る（`scripts/guard-check.sh`）
+- t3の画面の会話で選べるCodexとAntigravity CLI（agy）は、扱いが別である（`docs/09-codex-agy.md`）。ログインは本人がコンテナの中で行い、止めて起こした後も使えるよう退避に入れる。Workerは値を読まず、要求に付けない。agyのトークンを公式の実行環境の外で使う形（Workerが値を付ける形を含む）にしない。APIのrun、ラベル、MCPのrunはClaude Codeのままにする。Codexとagyの会話に付く歯止めは、gitのhook、`gh`と`git`のラッパー、Codexだけに付く`/etc/codex/requirements.toml`のhookで、見分けは`container/agent-context.sh`が祖先のcodexとagyで行う。Claude Code専用の道具（`action-env`、`action-project`）はCodexとagyからは断る（`scripts/guard-check.sh`）
 - GitHubのトークンとClaudeの鍵の値はコンテナに入れない。コンテナには目印だけを置き、GitHubとAnthropicへのHTTPSはWorkerが受けて値を付ける（`lib/egress.ts`、`lib/egress-intercept.ts`、docs/03の「コンテナの外に置く」）。値が入っていないことは`scripts/secret-reach-check.sh`で見る
 - Claudeの値を付ける道は`lib/egress.ts`の`CLAUDE_ROUTES`の完全一致だけで、足すときは理由をdocs/03の「Claudeの値を付ける道」に書く
 - 目印をコンテナに渡すのは`lib/container.ts`の`applyGitHub`、`startT3`、`startTask`だけにする
@@ -49,7 +49,7 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## APIのrunとMCP
 
 - APIのrun（`POST /api/runs`）の決まりは`lib/runs.ts`、流れと止める条件は`docs/04-runs-api.md`にある。t3のスレッドを起こすのと続きを送るのはCLI、読むのは読むだけのトークンのMCP、止めるのはclaudeのプロセスにTERM。t3のMCPのトークンはfull-accessのスレッドを操作できない
-- 決まった命令のrun（`{repo, task}`）は、repoの既定のブランチの`.yonabe/tasks.json`に書いた命令だけを走らせる（docs/04の「決まった命令のrun」）。決まりは`lib/runs.ts`の`parseTasksFile`、コンテナの台本は`container/task.mjs`にある。t3のスレッドを作らず、issueに書かない。Claudeの利用上限で止めるのは`claude`が`true`のtaskだけにする（`usesClaude`）
+- 決まった命令のrun（`{repo, task}`）は、repoの既定のブランチの`.action/tasks.json`に書いた命令だけを走らせる（docs/04の「決まった命令のrun」）。決まりは`lib/runs.ts`の`parseTasksFile`、コンテナの台本は`container/task.mjs`にある。t3のスレッドを作らず、issueに書かない。Claudeの利用上限で止めるのは`claude`が`true`のtaskだけにする（`usesClaude`）
 - 外へ出すMCPは`/api/mcp`（`lib/mcp.ts`、`docs/06-mcp.md`）。ホストの`/mcp`はt3のもの。OAuthはAccessのManaged OAuthに任せ、`/api/mcp`のアプリだけで有効にする。画面と`/api/runs`のアプリで有効にすると、未認証の応答が変わる
 - コンテナのclaudeが使う外部のMCPは`lib/mcp-gateway.ts`が中継する（`docs/07-mcp-gateway.md`）。上流のURLとトークンを持つのはWorkerだけで、コンテナには名前と架空のホストだけを置く。届いた本文とヘッダは転送せず、検査した値から組み直す。通すmethodを足すときは、道具の許可リストを通らない口にならないかを見る。runが動いている間は、runに許したサーバだけを通す
 - OAuthでログインする外部のMCPは`lib/mcp-sign-in.ts`と`lib/mcp-oauth.ts`が扱う。更新は呼び出しのときだけ、サーバごとに1つずつ行う。同じrefresh tokenを2回送ると、ログインごと取り消すサービスがある
@@ -67,18 +67,18 @@ T3 Code（t3）とClaude Codeのコンテナを、VoidのアプリとしてCloud
 ## No projectの会話からrepoを選ぶ
 
 - 流れ、つなぎの控え、t3の画面に足すスクリプト（`client/chat.js`）は`docs/08-project-link.md`にある。つなぎは`lib/links.ts`、コンテナの道具は`container/projects.mjs`にある
-- 頼みを受けるのは入口（`main`）だけにする。`main`以外の台では、t3に渡す`YONABE_ENTRANCE=0`で道具とhookが断り、台の見回りは届いた頼みを`link-refused`として記録して捨てる（docs/08の「台では始めない」、#71）。台の頼みから台を起こすと、#65の台のrepoの範囲を越える
+- 頼みを受けるのは入口（`main`）だけにする。`main`以外の台では、t3に渡す`ACTION_ENTRANCE=0`で道具とhookが断り、台の見回りは届いた頼みを`link-refused`として記録して捨てる（docs/08の「台では始めない」、#71）。台の頼みから台を起こすと、#65の台のrepoの範囲を越える
 - t3の画面のファイルはコンテナから返さず、WorkerがAssetsから返す（docs/10の「画面をWorkerが返す」）。コンテナへ中継するのは`lib/t3-client.ts`の`isServerPath`の道だけで、答えにはCSPのsandboxを足す。t3の版を上げるときは、`bun scripts/t3-client.ts update`で`container/t3-client.json`を作り直し、サーバの道を測り直す
 - t3の版を上げるときは`scripts/project-link-check.sh`、`scripts/chat-check.sh`、`scripts/codex-hook-check.sh`、`scripts/routing-check.sh`、`scripts/turn-time-check.sh`、`scripts/settled-check.sh`、`bun scripts/transcript-check.ts`、`scripts/transcript-read-check.sh`を流す。Codexの版を上げるときは`scripts/codex-hook-check.sh`を流す。`client/chat.js`を変えたときは`scripts/chat-check.sh`を流す
 - 画面、`/ws`、APIをどのコンテナへ送るかは`lib/routing.ts`が決め、`lib/relay.ts`が`routes/[...path].ts`から中継する（docs/10の「画面の振り分け」）。t3より先に動くスクリプト（`client/environment.js`）が、WebSocketとfetchにenvironmentIdを付ける。台帳の`environments`に`main`以外の台が無い導入では振り分けず、応答も変えない。例外は、`main`が止まっていて、名指しした会話の写しがあるときだけで、写しの画面へ移す（docs/10の「止まっている会話を読む」）。中継は止まった台を起こさない。`lib/routing.ts`、`lib/relay.ts`、`lib/t3-client.ts`、`client/environment.js`、`lib/unit-page.ts`、`client/unit.js`を変えたときは`scripts/routing-check.sh`を流す。`lib/relay.ts`、`lib/transcript-view.ts`、`client/transcript.js`を変えたときは`scripts/transcript-read-check.sh`を流す
 
 ## 文と文書
 
-- 画面とエラーの文は`lib/messages.ts`に英語と日本語の組で足す。Durable Objectとlibは文でなく`msg(code)`を返し、文にするのはroutesと画面だけ。`code`はAPIの一部なので変えない。Yonabeがコンテナの中に出す文、Yonabeがissueに書くコメント、Claudeへの依頼の文は英語だけにする（`test/messages.test.ts`）
+- 画面とエラーの文は`lib/messages.ts`に英語と日本語の組で足す。Durable Objectとlibは文でなく`msg(code)`を返し、文にするのはroutesと画面だけ。`code`はAPIの一部なので変えない。actionがコンテナの中に出す文、actionがissueに書くコメント、Claudeへの依頼の文は英語だけにする（`test/messages.test.ts`）
 - README、SECURITY、CONTRIBUTINGは英語と日本語の組で置く。片方を直したら、もう片方も同じ中身に直す
 - このrepoのissueとPRは、持ち主の側では日本語で書く。外の人のissueとPRは、英語でも日本語でもよい
 
 ## 確かめ方
 
 - PRを出す前に`CONTRIBUTING.ja.md`のコマンドを流す
-- 画面の確認は`.claude/skills/verify-yonabe`を使う。終わったら必ずコンテナを止め、`scripts/cf-instance.sh`で、同じ`started_at`の行が`failed`か`stopped`に変わったことを見る
+- 画面の確認は`.claude/skills/verify-action`を使う。終わったら必ずコンテナを止め、`scripts/cf-instance.sh`で、同じ`started_at`の行が`failed`か`stopped`に変わったことを見る

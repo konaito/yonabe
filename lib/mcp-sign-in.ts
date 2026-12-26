@@ -26,9 +26,9 @@ const sha256 = async (s: string) => Array.from(new Uint8Array(await crypto.subtl
 export const isBrowserId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v);
 export const newBrowserId = random;
 
-const ended = (name: string) => `Yonabe: the sign-in for the MCP server "${name}" has ended. The owner has to press Reconnect next to it on the Yonabe page. Trying again does not help.`;
-export const refusedAgain = (name: string) => `Yonabe: the MCP server "${name}" refused the sign-in (401) even after it was renewed. Try again in a minute. If it keeps failing, the owner can press Reconnect on the Yonabe page.`;
-const gone = "Yonabe: no such MCP server. It may have been removed on the Yonabe page.";
+const ended = (name: string) => `action: the sign-in for the MCP server "${name}" has ended. The owner has to press Reconnect next to it on the action page. Trying again does not help.`;
+export const refusedAgain = (name: string) => `action: the MCP server "${name}" refused the sign-in (401) even after it was renewed. Try again in a minute. If it keeps failing, the owner can press Reconnect on the action page.`;
+const gone = "action: no such MCP server. It may have been removed on the action page.";
 
 export class McpSignIn {
   private readonly renewing = new Map<string, Promise<Credential & { final?: boolean }>>();
@@ -155,7 +155,7 @@ export class McpSignIn {
     const s = await this.find(name);
     if (!s) return { ok: false, reason: gone, final: true };
     if (s.signIn.rev !== rev) return this.current(s);
-    const later = { ok: false as const, reason: `Yonabe: could not renew the sign-in for the MCP server "${name}", because its sign-in service did not answer. Try again in a minute.` };
+    const later = { ok: false as const, reason: `action: could not renew the sign-in for the MCP server "${name}", because its sign-in service did not answer. Try again in a minute.` };
     if (Date.now() < (this.pausedUntil.get(name) ?? 0)) return later;
     const old = await this.secretsOf(s);
     const r = old.client && old.refresh ? await refresh(s.signIn.target, old.client, old.refresh, this.send) : { ok: false as const, final: true, reason: "no_refresh_token" };

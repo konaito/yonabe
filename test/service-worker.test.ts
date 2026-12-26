@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import serviceWorkerGate from "../middleware/02.service-worker";
 import { isServiceWorkerScript, SERVICE_WORKER_REMOVAL, serviceWorkerRemoval } from "../lib/service-worker";
 
-const at = "https://yonabe.example.com";
+const at = "https://action.example.com";
 const swFetch = (path: string, headers: Record<string, string>) => new Request(`${at}${path}`, { headers });
 
 test("Service Worker の台本を取りに来た要求を見分ける", () => {

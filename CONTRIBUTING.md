@@ -21,10 +21,10 @@ bun run build
 If you changed `container/`, run these too. They need Docker and do not touch Cloudflare:
 
 ```sh
-docker build --platform linux/amd64 -t yonabe:ci container
-./scripts/state-roundtrip.sh yonabe:ci
-./scripts/github-routing.sh yonabe:ci
-bun scripts/exec-caps-check.ts yonabe:ci
+docker build --platform linux/amd64 -t action:ci container
+./scripts/state-roundtrip.sh action:ci
+./scripts/github-routing.sh action:ci
+bun scripts/exec-caps-check.ts action:ci
 ```
 
 The last script checks the permissions of the commands that the Worker runs in the container. Run it when you change `lib/container.ts` or `lib/exec-caps.ts` too. It clones a public GitHub repository (`octocat/Hello-World`) without a token.
@@ -33,7 +33,7 @@ This script exits with 0 when every check passes. When a check finds something t
 
 CI runs all of them on every pull request and on every push to `main`. To run the app on your computer, see [Development](README.md#development) in the README.
 
-When you update T3 Code (`T3_VERSION` in `container/Dockerfile`), run `bun scripts/t3-client.ts update` to rewrite `container/t3-client.json`. It lists the T3 Code page files the Worker serves, and the build and the image stop when it does not match. Also run `scripts/project-link-check.sh`, `scripts/chat-check.sh`, `scripts/codex-hook-check.sh`, `scripts/routing-check.sh` and `scripts/transcript-read-check.sh`. Run `scripts/codex-hook-check.sh` when you update Codex too. When you change `client/chat.js`, run `scripts/chat-check.sh`. When you change `lib/routing.ts`, `lib/relay.ts`, `lib/t3-client.ts`, `client/environment.js`, `lib/unit-page.ts` or `client/unit.js`, run `scripts/routing-check.sh`. When you change `lib/relay.ts`, `lib/transcript-view.ts` or `client/transcript.js`, run `scripts/transcript-read-check.sh`. CI does not run these five. `scripts/project-link-check.sh` and `scripts/codex-hook-check.sh` need only Docker. `scripts/routing-check.sh` and `scripts/transcript-read-check.sh` need Docker and `agent-browser`. `scripts/chat-check.sh` needs a running Yonabe, `agent-browser` and two T3 Code chats. The top of each file says how to use it.
+When you update T3 Code (`T3_VERSION` in `container/Dockerfile`), run `bun scripts/t3-client.ts update` to rewrite `container/t3-client.json`. It lists the T3 Code page files the Worker serves, and the build and the image stop when it does not match. Also run `scripts/project-link-check.sh`, `scripts/chat-check.sh`, `scripts/codex-hook-check.sh`, `scripts/routing-check.sh` and `scripts/transcript-read-check.sh`. Run `scripts/codex-hook-check.sh` when you update Codex too. When you change `client/chat.js`, run `scripts/chat-check.sh`. When you change `lib/routing.ts`, `lib/relay.ts`, `lib/t3-client.ts`, `client/environment.js`, `lib/unit-page.ts` or `client/unit.js`, run `scripts/routing-check.sh`. When you change `lib/relay.ts`, `lib/transcript-view.ts` or `client/transcript.js`, run `scripts/transcript-read-check.sh`. CI does not run these five. `scripts/project-link-check.sh` and `scripts/codex-hook-check.sh` need only Docker. `scripts/routing-check.sh` and `scripts/transcript-read-check.sh` need Docker and `agent-browser`. `scripts/chat-check.sh` needs a running action, `agent-browser` and two T3 Code chats. The top of each file says how to use it.
 
 In the pull request, write why you made the change as well as what changed.
 

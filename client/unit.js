@@ -13,7 +13,7 @@ function watchUnit(w, on) {
   const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
   const main = /** @type {HTMLElement} */ (document.querySelector("main"));
   const start = /** @type {HTMLButtonElement} */ ($("start"));
-  const flag = `yonabe-unit-reloaded:${on.env}`;
+  const flag = `action-unit-reloaded:${on.env}`;
   /** @param {string} s @param {number} status */
   const fill = (s, status) => s.replace("{status}", String(status));
   const reloadedWithin = 60_000;

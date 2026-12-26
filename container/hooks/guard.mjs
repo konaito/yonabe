@@ -1,4 +1,4 @@
-// Yonabe の歯止めの中身（/opt/agent-cloud/hooks/guard.mjs）。4つの呼ばれ方がある
+// action の歯止めの中身（/opt/agent-cloud/hooks/guard.mjs）。4つの呼ばれ方がある
 //   1. Claude Code の PreToolUse の hook（guard.sh から。/etc/claude-code/managed-settings.json）。入力は hook の JSON（標準入力）
 //   2. gh のラッパー（/usr/local/bin/gh）から `node guard.mjs gh <引数…>`。コンテナの中の AI の作業のときだけ呼ばれる
 //   3. git のラッパー（/usr/local/bin/git）から `node guard.mjs git <引数…>`。AI の作業の push と、alias かもしれないときだけ呼ばれる
@@ -961,14 +961,14 @@ export function check(input, env = process.env) {
   checkFileTool(tool, ti, cwd);
 }
 
-const PREFIX = "Blocked by the Yonabe guard: ";
+const PREFIX = "Blocked by the action guard: ";
 
 function wrapperMode(run) {
   try {
     run();
     process.exit(0);
   } catch (e) {
-    process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `Yonabe guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
+    process.stderr.write(e instanceof Block ? `${PREFIX}${e.message}\n` : `action guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
     process.exit(2);
   }
 }
@@ -988,7 +988,7 @@ function main() {
   try {
     input = JSON.parse(readFileSync(0, "utf8"));
   } catch {
-    process.stderr.write("Yonabe guard: blocked because the hook input could not be read\n");
+    process.stderr.write("action guard: blocked because the hook input could not be read\n");
     process.exit(2);
   }
   try {
@@ -998,7 +998,7 @@ function main() {
       process.stderr.write(`${PREFIX}${e.message}\n`);
       process.exit(2);
     }
-    process.stderr.write(`Yonabe guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
+    process.stderr.write(`action guard: blocked because the check failed (${e instanceof Error ? e.message : String(e)})\n`);
     process.exit(2);
   }
   process.exit(0);

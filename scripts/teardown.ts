@@ -1,5 +1,5 @@
 // bun run teardown   bun run setup が作ったものを、全部消す。消すのは state.json に ID が載っているものだけ。途中で止まったら、もう一度流す
-//   --name <名前>   yonabe.config.json が無いとき（clone し直したときなど）に使う
+//   --name <名前>   action.config.json が無いとき（clone し直したときなど）に使う
 //   --plan          何を消すかを出すだけ
 //   --yes           名前を打つ確認を飛ばす
 import { existsSync, readFileSync, rmSync } from "node:fs";

@@ -10,14 +10,14 @@
 #   EQ_LAUNCH=<名前>      t3 に渡す env を作る lib/egress.ts の関数（既定 claudeLaunchEnv。目印だけなら claudePlaceholderEnv）
 #   EQ_OUT=<dir>          1回ごとの記録（JSON Lines）を置く場所。既定は一時ディレクトリ
 #   EQ_LABEL=<名前>       記録のファイル名の頭
-#   EQ_IMAGE=<名前>       使うイメージ（既定 yonabe:egress-quiet）
+#   EQ_IMAGE=<名前>       使うイメージ（既定 action:egress-quiet）
 #   EQ_AUTH=api-key       預ける Claude の値を APIキーにする（既定は setup-token）
 # 出力の refused は Worker が 403 で断った要求、warned は Workers Logs に出る egress refused の行の数。
 # env の欄は、claude と t3 serve のプロセスに届いた、送信を止める環境変数の名前
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE="${EQ_IMAGE:-yonabe:egress-quiet}"
+IMAGE="${EQ_IMAGE:-action:egress-quiet}"
 BUILD=1
 [ "${1:-}" = --no-build ] && { BUILD=0; shift; }
 TIMES="${1:-3}"
@@ -45,7 +45,7 @@ root() { docker exec -u root "$C" sh -c "$1"; }
 node_() { docker exec -u node "$C" sh -c "$1"; }
 
 for i in $(seq 1 "$TIMES"); do
-  C="yonabe-egress-quiet-$$-$i"
+  C="action-egress-quiet-$$-$i"
   docker run -d --platform linux/amd64 --network none --name "$C" "$IMAGE" >/dev/null
   root "mkdir -p /eq /etc/cloudflare/certs && for h in $(echo $HOSTS); do echo \"127.0.0.1 \$h\" >> /etc/hosts; done"
   docker cp "$UP/upstream.mjs" "$C:/eq/upstream.mjs"
@@ -57,7 +57,7 @@ for i in $(seq 1 "$TIMES"); do
     && openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=api.anthropic.com 2>/dev/null \
     && printf 'subjectAltName=$SAN\nextendedKeyUsage=serverAuth\n' > ext.cnf \
     && openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 1 -extfile ext.cnf 2>/dev/null \
-    && cp ca.crt /etc/cloudflare/certs/cloudflare-containers-ca.crt && cp ca.crt /usr/local/share/ca-certificates/yonabe-egress.crt && update-ca-certificates >/dev/null 2>&1"
+    && cp ca.crt /etc/cloudflare/certs/cloudflare-containers-ca.crt && cp ca.crt /usr/local/share/ca-certificates/action-egress.crt && update-ca-certificates >/dev/null 2>&1"
   docker exec -d -u root -e EQ_AUTH="$AUTH" "$C" node /eq/upstream.mjs /eq/server.crt /eq/server.key /eq/log.jsonl
   root 'i=0; until [ -s /eq/log.jsonl ]; do i=$((i+1)); [ $i -gt 50 ] && exit 1; sleep 0.2; done'
 

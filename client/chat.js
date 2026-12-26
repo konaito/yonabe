@@ -31,7 +31,7 @@ const PICK_FRAMES = 180;
 const NO_PROJECT_HASH = "#no-project";
 const ID = /^[A-Za-z0-9:._-]{1,200}$/;
 const NOT_THREADS = new Set(["draft", "settings", "projects", "linked"]);
-export const DRAFT_KEY = "yonabe-draft";
+export const DRAFT_KEY = "action-draft";
 const DRAFT_MS = 2 * 60_000;
 
 // 製品の名前が Yonabe だったときに始めた会話には、古い道の目印が残っている（#113、lib/legacy-names.ts）
@@ -212,36 +212,36 @@ export function parseMarkdown(source) {
 }
 
 const STYLE = `
-.yonabe-link{display:none}
-.yonabe-said{font-size:.875rem;line-height:1.625;overflow-wrap:anywhere;color:color-mix(in oklab,var(--foreground) 90%,transparent)}
-.yonabe-said[data-role=user]{width:fit-content;max-width:80%;margin:0 0 2.75rem auto;padding:.75rem;border-radius:1rem;background:var(--message-surface,var(--muted));color:var(--contrast-message-foreground,var(--foreground))}
-.yonabe-said[data-role=assistant]{padding:.125rem .25rem;margin:0 0 2.875rem}
-.yonabe-said p{white-space:pre-wrap}
-.yonabe-said .yonabe-code{margin:.65rem 0;padding:.8rem .9rem;overflow-x:auto;white-space:pre-wrap;font-size:.8125rem;line-height:1.375;border:1px solid color-mix(in oklab,var(--border) 70%,transparent);border-radius:.5rem;background:var(--secondary)}
-.yonabe-note{container:yonabe-note/inline-size;display:flex;align-items:center;gap:.5rem;min-width:0;min-height:2rem;margin-bottom:1rem;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
-.yonabe-note::before,.yonabe-note::after{content:"";flex:1 1 1.5rem;min-width:1.5rem;height:1px;background:color-mix(in oklab,var(--border) 70%,transparent)}
-.yonabe-note>span{min-width:0;overflow-wrap:anywhere;word-break:auto-phrase;text-wrap:balance;text-align:center}
-.yonabe-note>.yonabe-line{display:flex;white-space:pre}
-.yonabe-note>.yonabe-line.yonabe-short{display:none}
-.yonabe-line>span{flex:none}
-.yonabe-line>.yonabe-repo{flex:0 1 auto;min-width:3rem;overflow:hidden;text-overflow:ellipsis}
-@container yonabe-note (max-width:32rem){.yonabe-note>.yonabe-line{display:none}.yonabe-note>.yonabe-line.yonabe-short{display:flex}}
-.yonabe-back{position:relative;flex:none;padding:.25rem .375rem;border:0;border-radius:.375rem;background:none;font:inherit;color:inherit;opacity:.65;cursor:pointer}
-.yonabe-back::after{content:"";position:absolute;inset:50% auto auto 50%;width:max(100%,2.75rem);height:2.75rem;transform:translate(-50%,-50%)}
-.yonabe-back:hover,.yonabe-back:focus-visible{opacity:1;color:var(--foreground)}
-.yonabe-back:focus-visible,.yonabe-dialog button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-.yonabe-dialog{box-sizing:border-box;position:fixed;margin:0;width:min(22.5rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);padding:1rem;border:1px solid var(--border);border-radius:.75rem;background:var(--popover);color:var(--popover-foreground);box-shadow:0 8px 24px rgb(0 0 0 / .12);font-size:.875rem;line-height:1.25rem}
-.yonabe-dialog::backdrop{background:rgb(0 0 0 / .16)}
-.yonabe-dialog h2{margin:0 0 .5rem;font-size:1rem;line-height:1.5rem;font-weight:600}
-.yonabe-dialog p{margin:0 0 .25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
-.yonabe-dialog p[role=alert]{color:var(--destructive)}
-.yonabe-dialog p[hidden]{display:none}
-.yonabe-dialog a{color:inherit;text-decoration:underline;text-underline-offset:3px}
-.yonabe-dialog div{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
-.yonabe-dialog button{min-height:2rem;padding:.25rem .75rem;border:1px solid var(--border);border-radius:var(--control-radius,.5rem);background:var(--popover);color:inherit;font:inherit;font-weight:500;cursor:pointer}
-.yonabe-dialog button[data-yonabe=confirm]{border-color:var(--primary);background:var(--primary);color:var(--primary-foreground)}
-.yonabe-dialog button:disabled{opacity:.64;cursor:default}
-@media (pointer:coarse){.yonabe-dialog button{min-height:2.75rem;padding-inline:1rem}}
+.action-link{display:none}
+.action-said{font-size:.875rem;line-height:1.625;overflow-wrap:anywhere;color:color-mix(in oklab,var(--foreground) 90%,transparent)}
+.action-said[data-role=user]{width:fit-content;max-width:80%;margin:0 0 2.75rem auto;padding:.75rem;border-radius:1rem;background:var(--message-surface,var(--muted));color:var(--contrast-message-foreground,var(--foreground))}
+.action-said[data-role=assistant]{padding:.125rem .25rem;margin:0 0 2.875rem}
+.action-said p{white-space:pre-wrap}
+.action-said .action-code{margin:.65rem 0;padding:.8rem .9rem;overflow-x:auto;white-space:pre-wrap;font-size:.8125rem;line-height:1.375;border:1px solid color-mix(in oklab,var(--border) 70%,transparent);border-radius:.5rem;background:var(--secondary)}
+.action-note{container:action-note/inline-size;display:flex;align-items:center;gap:.5rem;min-width:0;min-height:2rem;margin-bottom:1rem;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
+.action-note::before,.action-note::after{content:"";flex:1 1 1.5rem;min-width:1.5rem;height:1px;background:color-mix(in oklab,var(--border) 70%,transparent)}
+.action-note>span{min-width:0;overflow-wrap:anywhere;word-break:auto-phrase;text-wrap:balance;text-align:center}
+.action-note>.action-line{display:flex;white-space:pre}
+.action-note>.action-line.action-short{display:none}
+.action-line>span{flex:none}
+.action-line>.action-repo{flex:0 1 auto;min-width:3rem;overflow:hidden;text-overflow:ellipsis}
+@container action-note (max-width:32rem){.action-note>.action-line{display:none}.action-note>.action-line.action-short{display:flex}}
+.action-back{position:relative;flex:none;padding:.25rem .375rem;border:0;border-radius:.375rem;background:none;font:inherit;color:inherit;opacity:.65;cursor:pointer}
+.action-back::after{content:"";position:absolute;inset:50% auto auto 50%;width:max(100%,2.75rem);height:2.75rem;transform:translate(-50%,-50%)}
+.action-back:hover,.action-back:focus-visible{opacity:1;color:var(--foreground)}
+.action-back:focus-visible,.action-dialog button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.action-dialog{box-sizing:border-box;position:fixed;margin:0;width:min(22.5rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);padding:1rem;border:1px solid var(--border);border-radius:.75rem;background:var(--popover);color:var(--popover-foreground);box-shadow:0 8px 24px rgb(0 0 0 / .12);font-size:.875rem;line-height:1.25rem}
+.action-dialog::backdrop{background:rgb(0 0 0 / .16)}
+.action-dialog h2{margin:0 0 .5rem;font-size:1rem;line-height:1.5rem;font-weight:600}
+.action-dialog p{margin:0 0 .25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
+.action-dialog p[role=alert]{color:var(--destructive)}
+.action-dialog p[hidden]{display:none}
+.action-dialog a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.action-dialog div{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
+.action-dialog button{min-height:2rem;padding:.25rem .75rem;border:1px solid var(--border);border-radius:var(--control-radius,.5rem);background:var(--popover);color:inherit;font:inherit;font-weight:500;cursor:pointer}
+.action-dialog button[data-action-part=confirm]{border-color:var(--primary);background:var(--primary);color:var(--primary-foreground)}
+.action-dialog button:disabled{opacity:.64;cursor:default}
+@media (pointer:coarse){.action-dialog button{min-height:2.75rem;padding-inline:1rem}}
 `;
 
 /**
@@ -268,7 +268,7 @@ const inlineNodes = (parts) =>
 function blockNode(b) {
   if (b.kind === "p") return el("p", {}, ...inlineNodes(b.text));
   if (b.kind === "h") return el(/** @type {"h4"} */ (`h${b.level}`), {}, ...inlineNodes(b.text));
-  if (b.kind === "code") return el("pre", { class: "yonabe-code" }, el("code", {}, b.text));
+  if (b.kind === "code") return el("pre", { class: "action-code" }, el("code", {}, b.text));
   const items = b.items.map((i) => el("li", i.depth ? { style: `margin-inline-start:${i.depth * 1.25}em` } : {}, ...inlineNodes(i.text)));
   return el(b.kind, b.kind === "ol" ? { start: String(b.start) } : {}, ...items);
 }
@@ -290,9 +290,9 @@ export function start(T, lang) {
   /** @param {string} key @param {Record<string, string | number>} [vars] */
   const t = (key, vars = {}) => T[key].replace(/\{(\w+)\}/g, (all, k) => String(vars[k] ?? all));
 
-  const base = el("style", { "data-yonabe": "base" }, STYLE);
-  const rowCss = el("style", { "data-yonabe": "row" });
-  const hideCss = el("style", { "data-yonabe": "hide" });
+  const base = el("style", { "data-action-part": "base" }, STYLE);
+  const rowCss = el("style", { "data-action-part": "row" });
+  const hideCss = el("style", { "data-action-part": "hide" });
   document.head.append(base, rowCss, hideCss);
 
   /** @type {Map<string, LinkView | "loading" | "failed">} */
@@ -504,24 +504,24 @@ export function start(T, lang) {
   /** @param {string} key @param {string} repo @param {string} shown @param {string} [short] */
   function repoLine(key, repo, shown = repo, short = "") {
     const [before, after] = t(key, { repo: "\n" }).split("\n");
-    return el("span", { class: `yonabe-line ${short}` }, el("span", {}, before), el("span", { class: "yonabe-repo", title: repo }, shown), el("span", {}, after));
+    return el("span", { class: `action-line ${short}` }, el("span", {}, before), el("span", { class: "action-repo", title: repo }, shown), el("span", {}, after));
   }
   /** @param {"changed" | "opening"} key @param {string} repo */
-  const repoLines = (key, repo) => [repoLine(key, repo), repoLine(key === "changed" ? "changed_short" : "opening", repo, repo.split("/")[1], "yonabe-short")];
+  const repoLines = (key, repo) => [repoLine(key, repo), repoLine(key === "changed" ? "changed_short" : "opening", repo, repo.split("/")[1], "action-short")];
 
   /** @param {Utterance} u */
   const said = (u) =>
-    el("div", { class: "yonabe-said chat-markdown", "data-role": u.role === "user" ? "user" : "assistant", role: "group", "aria-label": t(u.role === "user" ? "you" : "claude") }, ...parseMarkdown(u.text).map(blockNode));
+    el("div", { class: "action-said chat-markdown", "data-role": u.role === "user" ? "user" : "assistant", role: "group", "aria-label": t(u.role === "user" ? "you" : "claude") }, ...parseMarkdown(u.text).map(blockNode));
 
   /** @param {{ repo: string }} m @param {LinkView | null} view */
   function build(m, view) {
-    const line = el("div", { class: "yonabe-note", lang, "data-yonabe": "changed" }, ...repoLines("changed", m.repo));
+    const line = el("div", { class: "action-note", lang, "data-action-part": "changed" }, ...repoLines("changed", m.repo));
     if (view?.link && view.link.state !== "reverted") {
-      const back = el("button", { type: "button", class: "yonabe-back", "data-yonabe": "back", "aria-haspopup": "dialog" }, t("back"));
+      const back = el("button", { type: "button", class: "action-back", "data-action-part": "back", "aria-haspopup": "dialog" }, t("back"));
       back.addEventListener("click", () => openDialog(back, view));
       line.append(back);
     }
-    return el("div", { class: "yonabe-link" }, ...(view?.previous ?? []).map(said), line);
+    return el("div", { class: "action-link" }, ...(view?.previous ?? []).map(said), line);
   }
 
   function paintMarker() {
@@ -545,7 +545,7 @@ export function start(T, lang) {
       drawn?.node.remove();
       drawn = { key, row: rowId, node: build(m, full) };
       const at = `[data-timeline-row-id="${CSS.escape(rowId)}"]`;
-      rowCss.textContent = `${at}>:not(.yonabe-link){display:none}${at}>.yonabe-link{display:block}`;
+      rowCss.textContent = `${at}>:not(.action-link){display:none}${at}>.action-link{display:block}`;
     }
     if (drawn.node.parentElement !== m.row) m.row.prepend(drawn.node);
   }
@@ -566,7 +566,7 @@ export function start(T, lang) {
       note?.node.remove();
       const reason = link.error?.message ?? "";
       const text = failed ? [el("span", {}, lost ? reason : t("open_failed", { repo: link.repo, reason }))] : repoLines("opening", link.repo);
-      note = { key, node: el("div", { class: "yonabe-note", lang, role: "status", "data-yonabe": link.state }, ...text) };
+      note = { key, node: el("div", { class: "action-note", lang, role: "status", "data-action-part": link.state }, ...text) };
     }
     if (note.node.parentElement !== foot) foot.append(note.node);
   }
@@ -613,7 +613,7 @@ export function start(T, lang) {
     try {
       sync();
     } catch (e) {
-      console.warn("yonabe: stopped joining the chats", e);
+      console.warn("action: stopped joining the chats", e);
       stop();
     }
   }
@@ -623,14 +623,14 @@ export function start(T, lang) {
     const link = view.link;
     if (!link || dialog) return;
     const gone = el("p");
-    const kept = el("p", { "data-yonabe": "kept" });
-    const lost = el("p", { "data-yonabe": "lost", hidden: "" }, t("changes_lost"));
+    const kept = el("p", { "data-action-part": "kept" });
+    const lost = el("p", { "data-action-part": "lost", hidden: "" }, t("changes_lost"));
     const alert = el("p", { role: "alert", hidden: "" });
-    const cancel = el("button", { type: "button", "data-yonabe": "cancel", autofocus: "" }, t("cancel"));
-    const confirm = el("button", { type: "button", "data-yonabe": "confirm" }, t("revert"));
-    const box = el("dialog", { class: "yonabe-dialog", lang, "aria-labelledby": "yonabe-dialog-title", "aria-describedby": "yonabe-dialog-text" });
-    gone.id = "yonabe-dialog-text";
-    box.append(el("h2", { id: "yonabe-dialog-title" }, t("revert_title")), gone, kept, lost, alert, el("div", {}, cancel, confirm));
+    const cancel = el("button", { type: "button", "data-action-part": "cancel", autofocus: "" }, t("cancel"));
+    const confirm = el("button", { type: "button", "data-action-part": "confirm" }, t("revert"));
+    const box = el("dialog", { class: "action-dialog", lang, "aria-labelledby": "action-dialog-title", "aria-describedby": "action-dialog-text" });
+    gone.id = "action-dialog-text";
+    box.append(el("h2", { id: "action-dialog-title" }, t("revert_title")), gone, kept, lost, alert, el("div", {}, cancel, confirm));
     dialog = box;
     let busy = false;
 

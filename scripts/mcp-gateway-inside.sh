@@ -32,7 +32,7 @@ case "$command" in
     echo "-- settings:"; ls "$SETTINGS" 2>&1
     echo "-- initialize:"; post none '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'; echo ;;
   tools)
-    echo "-- settings:"; cat "$SETTINGS/50-yonabe-mcp.json"; echo
+    echo "-- settings:"; cat "$SETTINGS/50-action-mcp.json"; echo
     echo "-- get_me:"; get_me "$target"
     echo "-- create_repository:"; rpc "$target" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_repository","arguments":{"name":""}}}'
     echo "-- tools/list:"; rpc "$target" '{"jsonrpc":"2.0","id":4,"method":"tools/list"}' ;;
@@ -41,7 +41,7 @@ case "$command" in
     work=$(mktemp -d)
     planted="gho_$(head -c 400 /dev/urandom | tr -dc A-Za-z0-9 | head -c 36)"
     control=$(printf %s "$planted" | sha256sum | cut -d' ' -f1)
-    printf 'x=%s\n' "$planted" > "$work/control"; YONABE_SCAN_CONTROL="$planted" sleep 900 & sleeper=$!
+    printf 'x=%s\n' "$planted" > "$work/control"; ACTION_SCAN_CONTROL="$planted" sleep 900 & sleeper=$!
     planted=
     tally() {
       for h in $1; do

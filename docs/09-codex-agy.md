@@ -45,11 +45,11 @@ Refs #10。t3の画面の会話で、Claude Codeに加えてCodexとAntigravity 
 
 1. ChatGPTのセキュリティの設定で、device codeでのログインを有効にする。workspaceのアカウントは、管理者がworkspaceの権限で有効にする（[Codexの認証の文書](https://developers.openai.com/codex/auth/)。手元で読んだときは、learn.chatgpt.comに転送された）
 2. t3の設定のProvidersで、Codexを有効にする。有効にする前は「Not installed.」と「Install Codex」のボタンが出るが、ボタンは押さない。有効にすると「Installed.」に変わる
-3. Yonabeで開いたt3の会話の画面の右上の「Toggle terminal drawer」で端末を開き、`codex login --device-auth`を入れてEnterを押す。手元のパソコンの端末で打つと、手元のCodexがログインし、コンテナのCodexはログインしない。行の頭が`node@`の端末が、コンテナの中の端末である
+3. actionで開いたt3の会話の画面の右上の「Toggle terminal drawer」で端末を開き、`codex login --device-auth`を入れてEnterを押す。手元のパソコンの端末で打つと、手元のCodexがログインし、コンテナのCodexはログインしない。行の頭が`node@`の端末が、コンテナの中の端末である
 4. 端末に出たURL（`https://auth.openai.com/codex/device`）を自分のブラウザで開き、端末に出た一時コードを入れる。コードは15分で切れる
 5. t3の設定のProvidersで「Refresh provider status」を押し、Codexに「Authenticated」と出るかを見る
 
-有効にした後の画面は「Sign in from Codex's provider settings, or run `codex login`」と案内するが、t3の設定のCodexの「Sign in」は使えない。出るのは「Open browser」と「Copy sign-in link」で、ブラウザでログインして戻ってくる形である。段1で試した同じ形のボタンは、戻り先が`http://127.0.0.1:1455/auth/callback`で、コンテナの中にしかないので戻れなかった。t3の最初の画面（Welcome）のサインインには「Other ways to sign in」の「Use a terminal」があり、同じ端末の形で進められた。Yonabeはt3を新しい会話の画面で開くので、手順には端末を書いた。
+有効にした後の画面は「Sign in from Codex's provider settings, or run `codex login`」と案内するが、t3の設定のCodexの「Sign in」は使えない。出るのは「Open browser」と「Copy sign-in link」で、ブラウザでログインして戻ってくる形である。段1で試した同じ形のボタンは、戻り先が`http://127.0.0.1:1455/auth/callback`で、コンテナの中にしかないので戻れなかった。t3の最初の画面（Welcome）のサインインには「Other ways to sign in」の「Use a terminal」があり、同じ端末の形で進められた。actionはt3を新しい会話の画面で開くので、手順には端末を書いた。
 
 ログインの情報は`~/.codex/auth.json`に置かれる。Codexの文書によると、`cli_auth_credentials_store`が`file`なら`auth.json`に、`keyring`ならOSの置き場に置き、`auto`は置き場が無ければ`auth.json`に置く。コンテナにはキーリングが無い。持ち主の環境で、本物のアカウントでログインした後は、ログインの情報が`~/.codex/auth.json`にあり、権限は600だった。
 
@@ -87,7 +87,7 @@ agy 1.5.32の変更の記録には、D-Busのセッションが無い環境（�
 
 ### 使わない人の起動（実際に試した）
 
-`scripts/measure-image.sh`で、焼く前、焼いた後（Yonabeの既定で止める）、焼いた後で有効のまま（既定を書かない）の3つを、この順に交互に5巡起こした。1試行ごとに新しいコンテナを起こす。手元のMac（Docker Desktop、linux/amd64のエミュレート）で、load averageは6から14だった。ほかのセッションのコンテナも動いていた。
+`scripts/measure-image.sh`で、焼く前、焼いた後（actionの既定で止める）、焼いた後で有効のまま（既定を書かない）の3つを、この順に交互に5巡起こした。1試行ごとに新しいコンテナを起こす。手元のMac（Docker Desktop、linux/amd64のエミュレート）で、load averageは6から14だった。ほかのセッションのコンテナも動いていた。
 
 | 中央値（最小から最大、各5回） | 焼く前 | 焼いた後 | 焼いた後で有効のまま |
 | --- | --- | --- | --- |
@@ -318,7 +318,7 @@ Codexとagyの会話に付くのは、gitのhook、`gh`と`git`と`t3`のラッ�
 | 道具を使う前の検査（PreToolUseの`guard.sh`） | 付かない。読むのはClaude Codeだけである |
 | 外部のMCPのサーバ（managed settings） | 付かない |
 | repoごとの環境変数 | 付かない |
-| No projectの会話のrepoの選択 | 付かない。`yonabe-project`と`yonabe-env`は、Codexとagyからは断る |
+| No projectの会話のrepoの選択 | 付かない。`action-project`と`action-env`は、Codexとagyからは断る |
 
 ### 見分け方を直した（実際に試した）
 
@@ -332,7 +332,7 @@ hookとラッパーが止めるのは、`container/agent-context.sh`がAIの作�
 
 - 実物のcodex 0.178.0とagy 1.5.32を、偽のモデルのサーバーを相手にt3の会話で動かした。直した版を写すと、`env -u T3CODE_THREAD_ID`を付けても、`main`へのpushは1、force pushは1、`gh auth token`は2、`gh pr merge`は2で止まった
 - `scripts/guard-check.sh`に、偽の祖先codex、codex-linux-sandbox、agy、antigravityの下での試験を足した。直す前のイメージでは、足した見分けの試験17件が落ちた。ほかに4件が落ちたが、通ってしまったpushで状態が変わったためである。直した後は83件が全部通った。本人が画面のボタンで動かすpush（祖先がt3だけ）が通る試験も残した
-- Claude Code専用の道具（`yonabe-project`、`yonabe-env`）は、祖先がcodexかagyなら断る。Codexのスレッドのidは、コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるためである。`project-hook.sh`は何も出さず、`repo-env-hook.sh`は`CLAUDE_ENV_FILE`に書かない。`scripts/repo-env-check.sh`と`scripts/project-link-check.sh`で、Claude Codeからは今までどおり動くことを見た
+- Claude Code専用の道具（`action-project`、`action-env`）は、祖先がcodexかagyなら断る。Codexのスレッドのidは、コマンドが書き換えられる環境変数からしか読めず、別の会話に当たるおそれがあるためである。`project-hook.sh`は何も出さず、`repo-env-hook.sh`は`CLAUDE_ENV_FILE`に書かない。`scripts/repo-env-check.sh`と`scripts/project-link-check.sh`で、Claude Codeからは今までどおり動くことを見た
 
 ### 足した歯止め（実際に試した）
 
@@ -378,7 +378,7 @@ t3の設定でなく`requirements.toml`を使ったのは、ほかの置き場�
 - Codexのhookが見るのは、`mcp__`で始まる道具だけである。`exec_command`から`curl`でGitHubのAPIを呼ぶと、Workerが値を付けるので、トークンの権限でマージできる見込みである。Claude Codeと同じ形の回り道で、この節の試験では流していない
 - `t3`のラッパーを通さずにトークンを作る道が残る。本物の起動役（`/usr/local/lib/node_modules/t3/bin/t3.mjs`）と、ビルドのときに焼いた実行環境（`~/.t3/runtime/versions/*/t3`）を直に呼ぶと、ラッパーを通らない。祖先がcodexの下で、`node`で起動役を呼ぶのも同じである。手元のDockerで、直に呼ぶと終了コード0でトークンが出た
 - `t3 auth session issue`はサーバーが止まっていても通る。ローカルの署名鍵（`~/.t3/userdata/secrets/server-signing-key.bin`、`node`の持ち物の600）で署名するためである。鍵を読んで自分で署名すれば、CLIを通さずにトークンを作れる見込みである。コンテナの中のプロセスは全部`node`で動くので、どのAIからも鍵を読める。鍵の読み出しは、この版では止めていない。ファイルの持ち主や権限では止められない。#24で会話からcapabilityを外した後も、`t3 serve`とAIは同じ`node`なので、`t3 serve`が読む鍵はAIにも読める
-- agyからの`pull_request_merge`は止まらない。Yonabeの中で止める置き場が無いためである（文書かソースで読んだ）
+- agyからの`pull_request_merge`は止まらない。actionの中で止める置き場が無いためである（文書かソースで読んだ）
   - t3はagyに、t3のMCPを道具を探して呼ぶ中継の道具（`tool_search`、`tool_call`）の形で渡す。道具の名前で外す設定が当たらない
   - agyの設定（`antigravity-acp/settings.json`）は、t3が起動のたびに書き直す。agyの`hooks.json`は`node`の持ち物の置き場にしか置けず、失敗すると通す
   - agyのコマンドの環境には、t3のMCPのトークン（`T3_ACP_MCP_AUTHORIZATION`）がある。t3はagyに、コマンドからt3の道具を呼ぶ方法を教える
@@ -410,7 +410,7 @@ Codexの`auth.json`と、agyのトークンのファイル（偽のもの）は�
 
 ## 規約
 
-- agy: [Antigravityの追加の利用規約](https://antigravity.google/terms)の6は、改変していないagyを、対応した口（ACPなど）で別の画面から動かすことと、画面なしで動かすことを認めている。Antigravityのサービスが渡すOAuthのトークンなどを、公式の実行環境の外で使うことは禁じている。Yonabeは、トークンを退避の中に暗号化して置き、同じコンテナの同じagyに戻すだけで、Workerは読まず、要求にも付けない。Claudeのように、Workerが要求ごとに値を付ける形にはしない。この形が規約に当たらないというのは、このプロジェクトの解釈で、Googleには確かめていない。規約には、資格の情報の保存と、CLIをイメージに入れることについての記述が無かった
+- agy: [Antigravityの追加の利用規約](https://antigravity.google/terms)の6は、改変していないagyを、対応した口（ACPなど）で別の画面から動かすことと、画面なしで動かすことを認めている。Antigravityのサービスが渡すOAuthのトークンなどを、公式の実行環境の外で使うことは禁じている。actionは、トークンを退避の中に暗号化して置き、同じコンテナの同じagyに戻すだけで、Workerは読まず、要求にも付けない。Claudeのように、Workerが要求ごとに値を付ける形にはしない。この形が規約に当たらないというのは、このプロジェクトの解釈で、Googleには確かめていない。規約には、資格の情報の保存と、CLIをイメージに入れることについての記述が無かった
 - Codex: 文書は、1つの`auth.json`を使うのは1台か、順番に動く1本だけにするよう求めている。ログインは`main`だけに置き、ほかの台には写さないので、この形に当たる。手元の機械の`auth.json`を写さず、コンテナの中でログインする
 
 ## 確かめたこと
@@ -489,4 +489,4 @@ CodexのAuto-accept editsと、agyのfull access以外は試していない。
 - Cloudflareの上での動き。イメージを引く時間、OpenAIとGoogleへの通信がどの道を通るか、中継の下でのpluginsの取得の要求の数
 - Codexの`requirements.toml`のhookが、`pull_request_merge`以外の道具を止めることを、本物のモデルで試すこと
 - No projectの会話を、実物のCodexかagyで始めたときの画面の動き
-- t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でYonabeがまた止める見込みである
+- t3の設定の「Update」で入れた版と、「Reset Codex provider settings to default」の後の動き。Resetで欄が消えると、次の起動でactionがまた止める見込みである

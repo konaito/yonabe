@@ -14,7 +14,7 @@ export function crossOrigin(req: Request): boolean {
 }
 
 /**
- * t3 へ中継してよい道か。/api/runs と /api/mcp の下は Yonabe の API だけのもので、t3 へは流さない。
+ * t3 へ中継してよい道か。/api/runs と /api/mcp の下は action の API だけのもので、t3 へは流さない。
  * /api/runs の Access アプリのサービストークンは /api/runs の下に通るので、決めていない道や method が
  * 中継に落ちると、サービストークンで t3 に届いてしまう
  */

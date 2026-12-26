@@ -7,7 +7,7 @@
 //   bun scripts/mcp.ts call <道具> [JSON]    道具を1回呼び、結果の JSON を出す。isError なら終了コード1
 //   bun scripts/mcp.ts raw                   tools/list を送り、HTTP の番号だけを出す。断られ方を見るときに使う
 //
-// 開く先は yonabe.config.json から決まる。手元を見るときだけ MCP_URL で上書きする（例 http://localhost:5291）。値はファイルから読み、出力に出さない
+// 開く先は action.config.json から決まる。手元を見るときだけ MCP_URL で上書きする（例 http://localhost:5291）。値はファイルから読み、出力に出さない
 //   RUNS_TOKEN_FILE    ヘッダ方式の API トークン（yon_…）を1行で書いたファイル
 //   MCP_ACCESS_FILE    ヘッダ方式で本番だけ。/api/mcp の Access アプリに入れたサービストークン {"client_id","client_secret"}
 //   MCP_OAUTH_FILE     OAuth 方式。oauth が書き、ほかの命令が読む。RUNS_TOKEN_FILE があればそちらを使う
@@ -20,7 +20,7 @@ function die(m: string): never {
   return process.exit(1) as never;
 }
 const settings = process.env.MCP_URL ? null : readSettings();
-const origin = process.env.MCP_URL ?? (settings && hostOf(settings) ? `https://${hostOf(settings)}` : die("yonabe.config.json が無い"));
+const origin = process.env.MCP_URL ?? (settings && hostOf(settings) ? `https://${hostOf(settings)}` : die("action.config.json が無い"));
 const url = `${origin}/api/mcp`;
 const json = { "content-type": "application/json", accept: "application/json, text/event-stream" };
 
@@ -79,7 +79,7 @@ async function oauth() {
   const reg = await fetch(server.registration_endpoint!, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_name: "yonabe-check", redirect_uris: [redirect_uri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
+    body: JSON.stringify({ client_name: "action-check", redirect_uris: [redirect_uri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
   });
   const client = (await reg.json()) as { client_id?: string };
   if (!reg.ok || !client.client_id) return die(`登録が ${reg.status}: ${JSON.stringify(client).slice(0, 300)}`);

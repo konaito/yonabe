@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const dir = mkdtempSync(join(tmpdir(), "yonabe-prune-"));
+const dir = mkdtempSync(join(tmpdir(), "action-prune-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 function git(...args: string[]) {

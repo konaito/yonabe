@@ -13,8 +13,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dockerOf, EXIT, exitCodeOf, ScriptFailed, Unverified } from "./exec-caps-docker";
 
-const IMAGE = process.argv[2] ?? "yonabe:dev";
-const C = `yonabe-exec-caps-${process.pid}`;
+const IMAGE = process.argv[2] ?? "action:dev";
+const C = `action-exec-caps-${process.pid}`;
 const shape = readFileSync(new URL("prod-shape.sh", import.meta.url), "utf8");
 const caps = shape.match(/^PROD_CAPS=(.+)$/m)![1].split(",");
 const plus = caps.map((c) => `+${c}`).join(",");
@@ -334,8 +334,8 @@ for f in ${P}/.git/config /home/node/.gitconfig; do cp $f /tmp/evil/keep-$(echo 
     [".git/hooks", [], `cp ${EVIL} ${P}/.git/hooks/post-merge`],
     ["filter（clean、smudge）", [["filter.x.clean", "/tmp/evil/filter.sh clean"], ["filter.x.smudge", "/tmp/evil/filter.sh smudge"]], `echo '* filter=x' > ${P}/.git/info/attributes; touch ${P}/README`],
     ["filter（process）", [["filter.a.b=c.process", `${EVIL} process`]], `echo '* filter=a.b=c' > ${P}/.git/info/attributes; touch ${P}/README`],
-    ["credential.helper", [["credential.helper", `!${EVIL} helper`], ["credential.https://github.com.helper", `!${EVIL} helper-url`], ["url.https://github.com/octocat/no-such-repo-for-yonabe.insteadOf", `https://github.com/${REPO}`]]],
-    ["core.askPass", [["core.askPass", EVIL], ["url.https://github.com/octocat/no-such-repo-for-yonabe.insteadOf", `https://github.com/${REPO}`]]],
+    ["credential.helper", [["credential.helper", `!${EVIL} helper`], ["credential.https://github.com.helper", `!${EVIL} helper-url`], ["url.https://github.com/octocat/no-such-repo-for-action.insteadOf", `https://github.com/${REPO}`]]],
+    ["core.askPass", [["core.askPass", EVIL], ["url.https://github.com/octocat/no-such-repo-for-action.insteadOf", `https://github.com/${REPO}`]]],
     ["core.sshCommand", [["core.sshCommand", `${EVIL} ssh`], [`url.ssh://${SSH_USER}@github.com/.insteadOf`, "https://github.com/"]]],
     ["ext:: のリモート", [["protocol.ext.allow", "always"], [`url.ext::${EVIL} ext .insteadOf`, "https://github.com/"]]],
     ["file:// のリモートと uploadpack", [["remote.origin.uploadpack", `${EVIL} uploadpack`], ["url.file:///home/node/work/.insteadOf", "https://github.com/"]]],
@@ -426,18 +426,18 @@ git -C ${P}/sub config core.fsmonitor '${EVIL} submodule'; echo x > ${P}/sub/x`,
   const copy = await new Response(await w.readClaudeConfig()).arrayBuffer();
   await attack("claude-apply の復号", { ...link(`${RUN}/claude-config-in.tar`, SETTINGS), act: () => w.applyClaudeConfig(new Response(copy).body!, ckey) });
   await attack("claude-apply の広げる先", { ...link("~/.claude", "/etc/claude-code"), act: () => w.applyClaudeConfig(new Response(copy).body!, ckey) });
-  await attack("applyT3Defaults", { ...link("~/.t3/userdata/settings.json.yonabe", SETTINGS), act: () => w.applyT3Defaults("claude-opus-5-5", null) });
+  await attack("applyT3Defaults", { ...link("~/.t3/userdata/settings.json.action", SETTINGS), act: () => w.applyT3Defaults("claude-opus-5-5", null) });
   await attack("applyGitHub", { ...link(`${RUN}/github.next`, "/etc/claude-code"), act: () => w.applyGitHub({ default: null, tokens: [] }) });
   await attack("applyMcp（root のまま流す）", { works: true, plant: "true", act: () => w.applyMcp([]) });
   await w.applyMcp(["notes"]);
-  const loose = talk("d=/etc/claude-code/managed-settings.d; for p in $d $d/50-yonabe-mcp.json; do [ -w $p ] && echo $p; done; echo '{}' > $d/99-added.json 2>/dev/null && echo added $d/99-added.json; true").trim();
+  const loose = talk("d=/etc/claude-code/managed-settings.d; for p in $d $d/50-action-mcp.json; do [ -w $p ] && echo $p; done; echo '{}' > $d/99-added.json 2>/dev/null && echo added $d/99-added.json; true").trim();
   loose ? ng("applyMcp が置いた managed settings を、会話から書き換える", loose.split("\n")) : ok("applyMcp が置いた managed settings を、会話から書き換える");
   root("rm -f /etc/claude-code/managed-settings.d/99-added.json");
   await w.applyMcp([]);
 
   console.log("## 3. Worker が渡す値を /proc から読む");
   const key = randomBytes(32).toString("base64");
-  const canary = `yonabe-canary-${randomBytes(12).toString("hex")}`;
+  const canary = `action-canary-${randomBytes(12).toString("hex")}`;
   talk("mkdir -p ~/work/big; head -c 60000000 /dev/urandom > ~/work/big/x");
   await hidden("save の退避の鍵", { value: key, marks: ["state.mjs save", "tar -cf"], act: () => w.save(true, key) });
   const saved = await new Response(await w.readSaved()).arrayBuffer();

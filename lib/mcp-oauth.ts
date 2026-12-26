@@ -67,7 +67,7 @@ function connection(send: typeof fetch) {
     const url = String(input);
     if (!isPublic(url)) throw new AppError(msg("mcp_oauth_url_refused"));
     const headers = new Headers(init.headers);
-    headers.set("user-agent", "yonabe");
+    headers.set("user-agent", "action");
     return Promise.resolve(send(url, { ...init, headers, redirect: "manual", signal })).catch(unreachable);
   };
   const net = async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -141,7 +141,7 @@ export async function register({ server, scope }: OAuthTarget, redirectUri: stri
     const made = await registerClient(server.issuer, {
       metadata: server,
       clientMetadata: {
-        client_name: "Yonabe",
+        client_name: "action",
         redirect_uris: [redirectUri],
         response_types: ["code"],
         grant_types: ["authorization_code", "refresh_token"].filter((g) => server.grant_types_supported?.includes(g) ?? true),

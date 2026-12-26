@@ -3,10 +3,10 @@
 import source from "../client/environment.js?raw";
 import { isWebSocket } from "./proxy";
 
-export const ENV_QUERY = "yonabe-env";
-export const ENV_HEADER = "x-yonabe-env";
-export const ENV_COOKIE = "yonabe-env";
-const ENV_STORE = "yonabe-env";
+export const ENV_QUERY = "action-env";
+export const ENV_HEADER = "x-action-env";
+export const ENV_COOKIE = "action-env";
+const ENV_STORE = "action-env";
 
 /** t3 が初めて起動したときに作る UUID。形をゆるめると、/settings/… や /draft/… まで environmentId に見える */
 const ENV_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;

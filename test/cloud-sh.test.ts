@@ -13,7 +13,7 @@ function start(steps: Step[], { seconds, env }: { seconds?: string; env?: Record
 }
 
 function cloud(argv: string[], steps: Step[] = [], env: Record<string, string> = {}, input = "") {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-cloud-sh-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-cloud-sh-"));
   const bin = join(dir, "agent-browser");
   writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
   chmodSync(bin, 0o755);
@@ -21,7 +21,7 @@ function cloud(argv: string[], steps: Step[] = [], env: Record<string, string> =
   const { ANTHROPIC_API_KEY: _key, AC_ENV_FILE: _file, ...inherited } = process.env;
   const opts = {
     cwd: dir,
-    env: { ...inherited, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir, AC_URL: "http://yonabe.invalid", AC_SESSION: "yonabe-fake", AC_PROFILE: dir, ...env },
+    env: { ...inherited, PATH: `${dir}:${process.env.PATH}`, FAKE_DIR: dir, AC_URL: "http://action.invalid", AC_SESSION: "action-fake", AC_PROFILE: dir, ...env },
   };
   const found = Bun.spawnSync(["bash", "-c", "command -v agent-browser"], opts).stdout.toString().trim();
   if (found !== bin) throw new Error(`偽の agent-browser が先頭に無い: ${found}`);
@@ -134,7 +134,7 @@ test("台本は、$ の変数のすぐ後に ASCII でない文字を続けず�
 
 const TERM = { FAKE_PATH: "/draft/d1", FAKE_TERMINAL: "1", AC_TERM_WAIT: "0" };
 const typed = (calls: string) => calls.split("\n").filter((c) => c.startsWith("keyboard inserttext "));
-const scratch = () => mkdtempSync(join(tmpdir(), "yonabe-term-"));
+const scratch = () => mkdtempSync(join(tmpdir(), "action-term-"));
 function probe(body: string) {
   const file = join(scratch(), "probe.sh");
   writeFileSync(file, body);
@@ -233,7 +233,7 @@ for (const [cmd, want] of [
 }
 
 test("cloud.sh key は、AC_ENV_FILE の鍵を claude に渡す", () => {
-  const file = join(mkdtempSync(join(tmpdir(), "yonabe-key-")), "env");
+  const file = join(mkdtempSync(join(tmpdir(), "action-key-")), "env");
   writeFileSync(file, "ANTHROPIC_API_KEY=sk-file\n");
   const r = cloud(["key"], [], { AC_ENV_FILE: file });
   expect(r.err).toBe("");
@@ -242,7 +242,7 @@ test("cloud.sh key は、AC_ENV_FILE の鍵を claude に渡す", () => {
 }, SLOW);
 
 for (const [name, env] of [
-  ["AC_ENV_FILE のファイルが無い", { AC_ENV_FILE: "/nonexistent/yonabe.env", ANTHROPIC_API_KEY: "sk-env" }],
+  ["AC_ENV_FILE のファイルが無い", { AC_ENV_FILE: "/nonexistent/action.env", ANTHROPIC_API_KEY: "sk-env" }],
   ["鍵が環境にもファイルにも無い", {}],
 ] as const) {
   test(`cloud.sh key は、${name}と、ブラウザに触らずに失敗にする`, () => {
@@ -261,7 +261,7 @@ test("cloud.sh repo は、repo を開いて t3 の画面に移ったら、かか
 
 for (const [name, path] of [
   ["about:blank（閉じたブラウザを get url が起こし直したとき）", "about:blank"],
-  ["Yonabe の外の URL", "https://login.example.com/"],
+  ["action の外の URL", "https://login.example.com/"],
 ] as const) {
   test(`cloud.sh repo は、${name}を t3 に移ったと読まない`, () => {
     const r = cloud(["repo", "acme/app"], [{ dom: "stopped", api: "stopped", path, error: "repo を開けない" }]);
@@ -348,11 +348,11 @@ test("cloud.sh open は、URL が読めなければ、ログインが要る（�
   expect(r.out).not.toContain("login required");
 }, SLOW);
 
-test("cloud.sh open は、Yonabe の外に移されたら、クエリを落とした URL を付けて終了コード3にする", () => {
+test("cloud.sh open は、action の外に移されたら、クエリを落とした URL を付けて終了コード3にする", () => {
   const r = cloud(["open"], [], { FAKE_PATH: ".example/login?kid=1" });
   expect(r.err).toBe("");
   expect(r.code).toBe(3);
-  expect(r.out).toBe("login required: http://yonabe.invalid.example/login\n");
+  expect(r.out).toBe("login required: http://action.invalid.example/login\n");
 }, SLOW);
 
 test("cloud.sh new は、下書きの画面で選ぶ欄が出ていなければ、そのまま下書きを使う", () => {

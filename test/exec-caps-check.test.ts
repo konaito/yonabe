@@ -26,7 +26,7 @@ esac
 `;
 
 function fake(plan: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-exec-caps-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-exec-caps-"));
   writeFileSync(join(dir, "plan"), plan.map((x) => `${x}\n`).join(""));
   writeFileSync(join(dir, "docker"), STUB);
   chmodSync(join(dir, "docker"), 0o755);
@@ -111,7 +111,7 @@ test("Worker の命令の標準エラーから、始まりの目印だけを外�
 
 test("exec-caps-check.ts は、docker がコンテナを起こせないと、FAIL の1でなく3で終わる", () => {
   const f = fake(["lost", "lost"]);
-  const r = Bun.spawnSync(["bun", join(root, "scripts/exec-caps-check.ts"), "yonabe:none"], { env: { ...process.env, PATH: `${f.dir}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync(["bun", join(root, "scripts/exec-caps-check.ts"), "action:none"], { env: { ...process.env, PATH: `${f.dir}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe" });
   const out = r.stdout.toString().trim().split("\n");
   expect(f.calls()).toEqual(["lost run", "lost rm"]);
   expect(out[0]).toBe("UNVERIFIED: 台本を途中で止めた。この後の項目は確かめていない");

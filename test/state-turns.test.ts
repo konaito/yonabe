@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const root = join(import.meta.dir, "..");
-const dir = mkdtempSync(join(tmpdir(), "yonabe-turns-"));
+const dir = mkdtempSync(join(tmpdir(), "action-turns-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** t3 0.1.16 の orchestration_v2_projection_runs の列。withCompleted が false なら completed_at の無い形 */

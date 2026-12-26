@@ -1,12 +1,12 @@
 // repo ごとの環境変数をコンテナの中で扱う台本。Worker の Durable Object が node の利用者の exec で呼ぶ。
 //   node repo-env.mjs put <owner/repo>   AGENT_CLOUD_REPO_ENV（JSON の {名前: 値}）で、その repo の分を丸ごと入れ替える。{} なら消す
 //   node repo-env.mjs clear              全部の repo の分を消す
-//   node repo-env.mjs take               yonabe-env need が置いた「足りない変数」を読んで消す。state.mjs の turns も take() を使う
+//   node repo-env.mjs take               action-env need が置いた「足りない変数」を読んで消す。state.mjs の turns も take() を使う
 //
 // 置き場（/tmp。退避に入らず、コンテナを止めると消える）
 //   env/<owner>/<repo>.sh      1行に export NAME='値'。SessionStart の hook（repo-env-hook.sh）が CLAUDE_ENV_FILE に書いた1行が、Bash のたびに読む
-//   env/<owner>/<repo>.names   名前だけを1行に1つ。hook の案内と yonabe-env list が読む
-//   env-need/*.json            {"repo","names","thread","at"}。yonabe-env need が書く
+//   env/<owner>/<repo>.names   名前だけを1行に1つ。hook の案内と action-env list が読む
+//   env-need/*.json            {"repo","names","thread","at"}。action-env need が書く
 // 値は文にも標準エラーにも出さない。JSON.parse の例外の文は入力の一部を写すので、決まった文に替える
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 

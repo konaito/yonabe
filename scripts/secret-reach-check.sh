@@ -22,11 +22,11 @@ cd "$(dirname "$0")/.."
 URL="${AC_URL:-http://localhost:5325}"
 # 保存してある鍵とトークンを上書きして消すので、手元の開発サーバーにだけ向ける
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
-NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
+NAME="$(node -e 'try{console.log(require("./action.config.json").name)}catch{console.log("action")}')"
 
 if [ -n "${AC_GH_TOKEN_FILE:-}" ]; then GH_VALUE="$(cat "$AC_GH_TOKEN_FILE")"; else GH_VALUE="$(gh auth token)"; fi
 [ -n "$GH_VALUE" ] || { echo "GitHub のトークンが空" >&2; exit 2; }
-CLAUDE_VALUE="sk-ant-oat01-yonabeCanary$(openssl rand -hex 24)"
+CLAUDE_VALUE="sk-ant-oat01-actionCanary$(openssl rand -hex 24)"
 
 api() { curl -sS -f -X "$1" "$URL$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
 cleanup() {
@@ -78,12 +78,12 @@ check "GitHub のトークン" "$GH_VALUE"
 check "Claude の setup-token" "$CLAUDE_VALUE"
 
 echo "## Claude Code の Bash と同じ利用者（node）から見えるもの（値でなく目印なら ok）"
-NODE_READ='kind() { case "$1" in yonabe-github-placeholder-*|sk-ant-*-yonabe-placeholder-*) echo yonabe-placeholder ;; *) echo value ;; esac; }
+NODE_READ='kind() { case "$1" in action-github-placeholder-*|sk-ant-*-action-placeholder-*) echo action-placeholder ;; *) echo value ;; esac; }
 for f in /tmp/agent-cloud/github/default /tmp/agent-cloud/github/tokens/*; do [ -s "$f" ] && echo "$f $(kind "$(cat "$f")")"; done
 p=$(cat /tmp/agent-cloud/t3.pid 2>/dev/null) && tr "\0" "\n" < /proc/$p/environ 2>/dev/null | grep -E "^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)=" | while IFS== read -r k v; do echo "t3 の環境の $k $(kind "$v")"; done
 true'
 docker exec -u node "$C" sh -c "$NODE_READ" | while IFS= read -r line; do
-  case "$line" in *" yonabe-placeholder") echo "    ok（目印）: ${line% *}" ;; *) echo "    FAIL（値）: ${line% *}"; echo x > "$MARK" ;; esac
+  case "$line" in *" action-placeholder") echo "    ok（目印）: ${line% *}" ;; *) echo "    FAIL（値）: ${line% *}"; echo x > "$MARK" ;; esac
 done
 [ -s "$MARK" ] && bad=1
 

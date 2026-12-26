@@ -1,6 +1,6 @@
 #!/bin/sh
 # git のラッパー（/usr/local/bin/git。本物は /usr/bin/git）。コンテナの中の AI（/opt/agent-cloud/agent-context.sh で見分ける）が、
-# Yonabe の pre-push を通らずに push するのを止める（--no-verify、core.hooksPath の上書き、send-pack、それらを包む alias）。
+# action の pre-push を通らずに push するのを止める（--no-verify、core.hooksPath の上書き、send-pack、それらを包む alias）。
 # 中身は hooks/guard.mjs の git の検査。本人が t3 の画面のボタンで動かす git は、今までどおり通す。
 # t3 は git を何度も呼ぶ。見分けは /proc をたどって遅いので、push と、知らないサブコマンド（alias かもしれない）の
 # ときだけ見分け、ほかは fork せずに本物へ渡す。git が中で呼ぶ git（/usr/lib/git-core/git）と、本物の直呼びは、ここを通らない（docs/09）

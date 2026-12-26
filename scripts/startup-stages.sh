@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
 . scripts/on-exit.sh
-IMAGE="${IMAGE:-yonabe:i3}"
+IMAGE="${IMAGE:-action:i3}"
 CLEAN=""
 on_exit '[ -z "${RELAY:-}" ] || kill "$RELAY" 2>/dev/null; [ -z "$CLEAN" ] || docker rm -f "$CLEAN" >/dev/null 2>&1 || true'
 load1() { sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'; }
@@ -27,7 +27,7 @@ cg() { docker exec -u root "$1" sh -c 'awk "/^usage_usec|^throttled_usec/{print 
 tree_io() { docker exec -u root "$1" sh -c 'for p in /proc/[0-9]*; do [ "$(stat -c %U $p 2>/dev/null)" = node ] && cat $p/io 2>/dev/null; done | awk "/^rchar/{r+=\$2} /^read_bytes/{b+=\$2} END{print r+0, b+0}"'; }
 up() { docker run -d --platform linux/amd64 "${PROD_RUN[@]}" --memory 4g ${2:+--cpus "$2"} ${UI:+-p 127.0.0.1::3780} --name "$1" "$IMAGE" >/dev/null; worker_exec none "$1" mkdir -p /tmp/agent-cloud; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-AB_SESSION=yonabe-i3-ui
+AB_SESSION=action-i3-ui
 js() { printf '%s' "$1" | agent-browser --session "$AB_SESSION" eval --stdin 2>/dev/null; }
 until_js() { local i; for ((i = 0; i < 600; i++)); do [ "$(js "!!($1)")" = true ] && return 0; sleep 0.1; done; return 1; }
 RELAY=""
@@ -67,7 +67,7 @@ save_as() {
 }
 
 prepare() {
-  local out=$1 c="yonabe-i3-prep-$$" key
+  local out=$1 c="action-i3-prep-$$" key
   mkdir -p "$out"
   key=$(openssl rand -base64 32); printf '%s\n' "$key" >"$out/key"
   CLEAN=$c
@@ -83,7 +83,7 @@ prepare() {
 }
 
 with_project() {
-  local out=$1 c="yonabe-i3-proj-$$" key name
+  local out=$1 c="action-i3-proj-$$" key name
   key=$(cat "$out/key")
   for name in small projects elsewhere; do
     CLEAN=$c
@@ -99,7 +99,7 @@ with_project() {
 }
 
 prepare_db() {
-  local out=$1 n=${DB_THREADS:-300} kb=${DB_REPLY_KB:-100} c="yonabe-i3-db-$$" key port failed
+  local out=$1 n=${DB_THREADS:-300} kb=${DB_REPLY_KB:-100} c="action-i3-db-$$" key port failed
   key=$(cat "$out/key")
   port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
   bun scripts/fake-model.ts "$port" "$kb" >"$out/fake-model.log" 2>&1 &
@@ -122,7 +122,7 @@ prepare_db() {
 }
 
 trial() {
-  local out=$1 arm=$2 cpus=$3 c="yonabe-i3-t-$$" bin=$2 loadStart key bearer t0 t1 t1s t2 t3 t4 t5 r a b d s=0 ok=true err="" auth
+  local out=$1 arm=$2 cpus=$3 c="action-i3-t-$$" bin=$2 loadStart key bearer t0 t1 t1s t2 t3 t4 t5 r a b d s=0 ok=true err="" auth
   bin=${arm/settle/projects}
   loadStart=$(load1)
   key=$(cat "$out/key"); bearer=$(cat "$out/bearer")

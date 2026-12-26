@@ -2,7 +2,7 @@
 
 起動の画面から入れるClaudeとGitHubの認証の情報を、どこに置き、誰に渡し、何が残らないかをまとめる。確かめ方は「実際に試した」「文書かソースで読んだ」「未確認」に分けて書く。
 
-Yonabeは、使う人が自分のCloudflareに入れて1人で使う。ここでいう「預かる」は、使う人が自分のCloudflareに置くという意味である。
+actionは、使う人が自分のCloudflareに入れて1人で使う。ここでいう「預かる」は、使う人が自分のCloudflareに置くという意味である。
 
 ## 受けるもの
 
@@ -50,7 +50,7 @@ access tokenとrefresh tokenは、人が入れるのではなく、画面の「�
 - "developers may not collect, store, or intermediate Claude.ai credentials or session tokens"
 - "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription"
 
-Yonabeは、使う人が自分のCloudflareに自分のトークンを置く形なので、作者も第三者もトークンに触れない。この形が1つ目の文に当たらないというのは、このプロジェクトの解釈である。Anthropicには確かめていない。他人のトークンを預かるサービスとして動かしてはいけない。
+actionは、使う人が自分のCloudflareに自分のトークンを置く形なので、作者も第三者もトークンに触れない。この形が1つ目の文に当たらないというのは、このプロジェクトの解釈である。Anthropicには確かめていない。他人のトークンを預かるサービスとして動かしてはいけない。
 
 setup-tokenの値は、Claude Codeが作った要求に、Workerが`Authorization`として付けて送る（「コンテナの外に置く」の節）。要求の中身は変えず、変わるのは値の置き場と経路だけである。これが規約に当たらないというのも、このプロジェクトの判断で、Anthropicには確かめていない。
 
@@ -68,7 +68,7 @@ Claude Codeのバイナリには手を加えず、元からあるログインの
 | 入れる本数 | 1本 | ownerの数だけ |
 | T3 CodeのPRボタン | どのrepoでも使える | 既定のトークンのownerのrepoだけで使える |
 
-- `repo`は"full access to public and private repositories including read and write access to code"である（[Scopes for OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)）。mainへのpushも、PRのマージもできる。PRまでで止める仕組みはYonabeには無い。止めたいときは、GitHubのrulesetかブランチの保護を使う
+- `repo`は"full access to public and private repositories including read and write access to code"である（[Scopes for OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)）。mainへのpushも、PRのマージもできる。PRまでで止める仕組みはactionには無い。止めたいときは、GitHubのrulesetかブランチの保護を使う
 - `workflow`のスコープが無くても、同じパスと同じ中身のファイルが別のブランチにあればpushできる（同じ文書）
 - 画面のリンクは、要るスコープと権限を選んだ状態でGitHubの作る画面を開く。fine-grainedの引数は[公式の文書](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)にある。classicの`?scopes=`は引数の一覧としては載っていないが、GitHubの[Container registryの文書](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)が同じ形のリンクを案内している
 - fine-grainedは、招かれているだけの他人のrepoと、自分がメンバーでない公開repoへの書き込みには使えない（[公式の文書](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)）。この場合はclassicを使う
@@ -100,7 +100,7 @@ PRボタンをrepoのownerごとに振り分けることはできない。t3 0.1
 
 | 既定のトークンの状態 | 出る文（先頭は`Source control provider github failed in listChangeRequests:`） |
 | --- | --- |
-| 有効だが、そのrepoを読めない | `GitHub could not find the repository X on github.com, or the credential cannot see it.`に、別のアカウントを選ぶ案内が続く。Yonabeでは、T3 Codeの設定ではなく起動の画面で既定を選び直す |
+| 有効だが、そのrepoを読めない | `GitHub could not find the repository X on github.com, or the credential cannot see it.`に、別のアカウントを選ぶ案内が続く。actionでは、T3 Codeの設定ではなく起動の画面で既定を選び直す |
 | 期限切れか取り消し | `GitHub is not authenticated. Run gh auth login (or set GH_TOKEN) and retry.` |
 
 どちらも手元のコンテナで実際に出した。1つ目は、権限の無いprivate repoと同じ404が返る、存在しないrepoにリモートを向けて見た。2つ目は偽のトークンを既定にして見た。通知は数秒で消える。
@@ -146,8 +146,8 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 - 受けるホストは`github.com`、`api.github.com`、`uploads.github.com`、`api.anthropic.com`の4つである（`lib/egress.ts`の`EGRESS_HOSTS`）
 - 外部のMCPのために、架空のホスト`mcp-gateway.internal`も同じ仕組みで受ける。目印は使わず、別の中継（`lib/mcp-gateway.ts`）に回す（[docs/07](07-mcp-gateway.md)）
 - コンテナに置く目印は次のとおりである。秘密ではない
-  - GitHub: `yonabe-github-placeholder-<owner>`。ownerを決めないものは`_any`
-  - Claude: 種類に合わせて`sk-ant-api03-yonabe-placeholder-…`か`sk-ant-oat01-yonabe-placeholder-…`
+  - GitHub: `action-github-placeholder-<owner>`。ownerを決めないものは`_any`
+  - Claude: 種類に合わせて`sk-ant-api03-action-placeholder-…`か`sk-ant-oat01-action-placeholder-…`
 - Workerは、`Authorization`（Basic、token、Bearer）か`x-api-key`が目印のときだけ値を替える。目印でない値は触らないので、コンテナの中で自分でログインしたClaude.aiや、自分で渡したトークンはそのまま通る
 - Claudeの値を付けるのは、決めたmethodと道の組だけである。ほかの道で目印を使った要求は403で断る（「Claudeの値を付ける道」の節）
 - 要求のURLは、コンテナが決める`Host`から作られる。Workerはホストを許可リストと照合し、送り先のURLを自分で組み立て、`redirect: "manual"`で送る。`Host`を偽った要求は403で断る
@@ -181,7 +181,7 @@ GitHubのトークンとClaudeの鍵の値は、コンテナに入れない。�
 | GraphQLのmutation | 許した名前で、入力のrepoに属するidが全部その台のrepoのものなら付ける |
 | ほかの道（`/repositories/<id>`、`/search/…`、`/user/repos`、`/orgs/…`、`/gists`など） | 付けない |
 
-範囲の外の読みは、目印を消して送る。公開のrepoは値なしで読める。非公開のrepoには、GitHubが404を返す。値なしの要求は、GitHubのIPごとの上限（1時間60回）に当たりうる。範囲の外の書き込みには、Workerが403と`Yonabe: this container only changes <owner/repo> on GitHub`を返す。どちらの場合も、Workers Logsに`egress narrowed: <台のid> <method> <ホスト><道>`の1行を出す。mutationを断ったときは、道の後ろにmutationの名前を出す。idの読めない要求に値を付けたときは、`egress unscoped: <method> <ホスト><道>`を出す。本番で`null`になるのは、古いコンテナと、Sandboxの名前を読めなかったときだけの見込みである。
+範囲の外の読みは、目印を消して送る。公開のrepoは値なしで読める。非公開のrepoには、GitHubが404を返す。値なしの要求は、GitHubのIPごとの上限（1時間60回）に当たりうる。範囲の外の書き込みには、Workerが403と`action: this container only changes <owner/repo> on GitHub`を返す。どちらの場合も、Workers Logsに`egress narrowed: <台のid> <method> <ホスト><道>`の1行を出す。mutationを断ったときは、道の後ろにmutationの名前を出す。idの読めない要求に値を付けたときは、`egress unscoped: <method> <ホスト><道>`を出す。本番で`null`になるのは、古いコンテナと、Sandboxの名前を読めなかったときだけの見込みである。
 
 **GraphQL。** ghは、ほとんどの操作をGraphQLで行う。PRを作る`createPullRequest`は、repoを名前でなくnode id（`repositoryId`）で指す（gh 2.107.0の`api/queries_pr.go`）。本文の文字列からは、どのrepoへの操作かが決まらない。
 
@@ -205,7 +205,7 @@ mutationを確かめるたびに、WorkerからGitHubへの要求が1回増え�
 
 **前の版に戻したとき。** `unitRepo:<id>`のキーが台帳に残る。前の版は読まないので、台にも全部のトークンが付く前の動きに戻る。消えるものは無い。もう一度この版にすると、残ったキーをそのまま使う。
 
-**持ち主の操作で閉じられるもの。** GraphQLの読みまで閉じるには、GitHubの側でトークンを絞る。ownerごとにfine-grainedのトークンを作ってrepoを選ぶと、台にはそのownerのトークンだけが付き、GitHubがそのrepoまでに絞る。repoごとに絞った値を発行するには、GitHub Appのインストールトークンが要る。Appを作って入れる操作が持ち主に要るので、Yonabeでは扱っていない。
+**持ち主の操作で閉じられるもの。** GraphQLの読みまで閉じるには、GitHubの側でトークンを絞る。ownerごとにfine-grainedのトークンを作ってrepoを選ぶと、台にはそのownerのトークンだけが付き、GitHubがそのrepoまでに絞る。repoごとに絞った値を発行するには、GitHub Appのインストールトークンが要る。Appを作って入れる操作が持ち主に要るので、actionでは扱っていない。
 
 ### Claudeの値を付ける道
 
@@ -355,16 +355,16 @@ Cloudflareの[Durable Object Container](https://developers.cloudflare.com/contai
 - managed settingsのSessionStartのhook（`/opt/agent-cloud/repo-env-hook.sh`）が、そのセッションのrepoを決める。runのスレッドならrunのファイルのrepo、ほかはcwdのgitの`origin`で決める
 - hookは、Claude Codeの`CLAUDE_ENV_FILE`に、そのrepoのファイルを読む1行だけを書く。`CLAUDE_ENV_FILE`は`~/.claude/session-env/`の下にあり退避に入るので、値は書かない
 - Claude Codeは`CLAUDE_ENV_FILE`の中身をBashのたびに実行する。なので、値を保存した後は、開いているセッションでも次のBashから入る
-- 決まった命令のrunは、ファイルとhookを使わない。Workerが`.yonabe/tasks.json`の`env`に書いた名前だけを開けて、`startTask`のexecの環境変数で渡す（docs/04の「決まった命令のrun」）
-- 名前は英数字と`_`だけを受ける。`GIT_*`、`GH_*`、`GITHUB_TOKEN`、`ANTHROPIC_*`、`CLAUDE*`、`PATH`、`HOME`、`LD_*`、`NODE_OPTIONS`、`BASH*`、CAとproxyの変数などは断る。Bashのたびに読むので、managed settingsで固定したgitのhooksPathや、ClaudeとGitHubの目印を上書きできてしまうためである。bashの読み取り専用の名前（`UID`、`EUID`、`PPID`、`SHELLOPTS`など）も断る。bashで読むと「readonly variable」で1行ごと失敗し、そのrepoのBashが動かなくなる見込みのためである（手元のDockerで`bash -c`で1回見た）。断る名前の一覧は`lib/repo-env.ts`にあり、コンテナの`yonabe-env need`も同じ名前をその場で断る。GitHubのトークンはGitHubの欄で預かる
+- 決まった命令のrunは、ファイルとhookを使わない。Workerが`.action/tasks.json`の`env`に書いた名前だけを開けて、`startTask`のexecの環境変数で渡す（docs/04の「決まった命令のrun」）
+- 名前は英数字と`_`だけを受ける。`GIT_*`、`GH_*`、`GITHUB_TOKEN`、`ANTHROPIC_*`、`CLAUDE*`、`PATH`、`HOME`、`LD_*`、`NODE_OPTIONS`、`BASH*`、CAとproxyの変数などは断る。Bashのたびに読むので、managed settingsで固定したgitのhooksPathや、ClaudeとGitHubの目印を上書きできてしまうためである。bashの読み取り専用の名前（`UID`、`EUID`、`PPID`、`SHELLOPTS`など）も断る。bashで読むと「readonly variable」で1行ごと失敗し、そのrepoのBashが動かなくなる見込みのためである（手元のDockerで`bash -c`で1回見た）。断る名前の一覧は`lib/repo-env.ts`にあり、コンテナの`action-env need`も同じ名前をその場で断る。GitHubのトークンはGitHubの欄で預かる
 - 1つのrepoに50個、値は1つ32KiBまで
 
 ### 足りない変数
 
-- コンテナの中のClaude Codeは、SessionStartのhookの案内で、保存されている名前と`yonabe-env need NAME…`の使い方を知る
-- `yonabe-env need`は名前だけを`/tmp/agent-cloud/env-need/`に置く。値は受けない。Durable Objectが1分ごとの見回り（`state.mjs turns --env`）で拾って消し、画面のそのrepoに「足りない」として出す
-- 名前に`OAUTH_TOKEN`を含む変数は、その名前を書いたBashのコマンドを歯止めが全部止める。`yonabe-env need`で知らせることも、`$NAME`の形でコマンドに渡すこともできない（`yonabe-env need`が止まるのを手元のDockerで1回見た）。画面から保存すると、プログラムの中から読む形でだけ使える。名前に`KEY`、`TOKEN`、`SECRET`、`PASS`を含む変数は、歯止めが`printenv`で読むのを止める。プログラムの中から読むのは止めない
-- 名前を全部保存すると、Yonabeは待っていたものを続ける。APIのrunは同じスレッドに続きのrunを並べる（docs/04の「足りない環境変数」）。画面から始めたスレッドは、コンテナが動いていれば続きの文を送る
+- コンテナの中のClaude Codeは、SessionStartのhookの案内で、保存されている名前と`action-env need NAME…`の使い方を知る
+- `action-env need`は名前だけを`/tmp/agent-cloud/env-need/`に置く。値は受けない。Durable Objectが1分ごとの見回り（`state.mjs turns --env`）で拾って消し、画面のそのrepoに「足りない」として出す
+- 名前に`OAUTH_TOKEN`を含む変数は、その名前を書いたBashのコマンドを歯止めが全部止める。`action-env need`で知らせることも、`$NAME`の形でコマンドに渡すこともできない（`action-env need`が止まるのを手元のDockerで1回見た）。画面から保存すると、プログラムの中から読む形でだけ使える。名前に`KEY`、`TOKEN`、`SECRET`、`PASS`を含む変数は、歯止めが`printenv`で読むのを止める。プログラムの中から読むのは止めない
+- 名前を全部保存すると、actionは待っていたものを続ける。APIのrunは同じスレッドに続きのrunを並べる（docs/04の「足りない環境変数」）。画面から始めたスレッドは、コンテナが動いていれば続きの文を送る
 - 届くのはClaude CodeのBashだけである。t3の画面のボタン（gitの操作）と、t3のターミナルには入らない
 
 ### 確かめたこと
@@ -380,7 +380,7 @@ Cloudflareの[Durable Object Container](https://developers.cloudflare.com/contai
 
 t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳しい作りと確かめたことは[docs/09](09-codex-agy.md)にある。
 
-- Yonabeは、Codexとagyのログインの情報を預からない。使う人がコンテナの中のt3の画面から、自分のアカウントでログインする。画面とAPIには、ログインの情報を受ける欄が無い
+- actionは、Codexとagyのログインの情報を預からない。使う人がコンテナの中のt3の画面から、自分のアカウントでログインする。画面とAPIには、ログインの情報を受ける欄が無い
 - ログインの情報は、Codexは`~/.codex/auth.json`、agyは`~/.t3/userdata/providers/antigravity/`の下のファイルに、それぞれのCLIが置く。どちらも平文のファイルで、コンテナの中の利用者（`node`）が読める
 - Claude.aiのログインと違い、止めて起こした後も使えるよう、退避に入れる。退避は退避ごとの鍵で暗号化してR2に置く
 - Workerは、どちらの値も読まず、要求にも付けない。agyのOAuthのトークンを公式の実行環境の外で使うことは、Antigravityの規約が禁じている
@@ -414,7 +414,7 @@ t3の画面の会話では、CodexとAntigravity CLI（agy）も選べる。詳�
 | `keybindings.json`、`themes/` | 対話の画面だけで使う |
 
 - symlinkはたどらず、symlinkのまま写す。たどると、`skills/x -> ../projects`のようなリンクから、写さないものが入る。`settings.json`がsymlinkのときも、リンクのまま写す。リンクの先が写す分の外（`~/work`の下など）にあると、`main`以外の台ではリンクの先が無い
-- `~/.claude.json`で足したMCPは、`main`以外の台に入らない。Yonabeの画面で登録した外部のMCPは、今までどおり起動のたびに全部の台に入る（[docs/07](07-mcp-gateway.md)）
+- `~/.claude.json`で足したMCPは、`main`以外の台に入らない。actionの画面で登録した外部のMCPは、今までどおり起動のたびに全部の台に入る（[docs/07](07-mcp-gateway.md)）
 
 ### `settings.json`で落とす欄
 
@@ -553,7 +553,7 @@ repoの`.git/config`と`~/.gitconfig`は、会話が書き換えられる。git�
 | 設定 | 打ち消し方 |
 | --- | --- |
 | `core.fsmonitor`、`core.hooksPath`、`.git/hooks`、`core.alternateRefsCommand`、`merge.verifySignatures` | 決まった値で上書きする |
-| `credential.helper` | 一覧を空にしてから、Yonabeのhelperだけを足す |
+| `credential.helper` | 一覧を空にしてから、actionのhelperだけを足す |
 | `core.askPass` | 空の`GIT_ASKPASS`を渡す |
 | `core.sshCommand`、`ext::`、`file://`、`vcs` | `GIT_ALLOW_PROTOCOL=https`で、httpsのほかを断る |
 | `filter.*`のclean、smudge、process | 名前を読み出してから、1つずつ空にする |

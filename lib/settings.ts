@@ -1,4 +1,4 @@
-// 導入ごとに違う値（yonabe.config.json）を読み、Void の設定に直す。値の例は yonabe.config.example.json。
+// 導入ごとに違う値（action.config.json）を読み、Void の設定に直す。値の例は action.config.example.json。
 // このファイルに特定の人の値を書かない（test/no-private-values.test.ts が見る）
 import type { defineConfig } from "void/config";
 import { MIN_CONTAINERS } from "./limits";
@@ -32,7 +32,7 @@ const INSTANCE_TYPES = ["lite", "basic", "standard-1", "standard-2", "standard-3
 /** 間違った値は、黙って既定に戻さずに止める */
 export function parseSettings(input: unknown): Settings {
   const fail = (what: string): never => {
-    throw new Error(`yonabe.config.json: ${what}`);
+    throw new Error(`action.config.json: ${what}`);
   };
   if (typeof input !== "object" || input === null || Array.isArray(input)) return fail("must be a JSON object");
   const s = input as Settings;
@@ -65,7 +65,7 @@ export const namesOf = (s: Settings) => ({
   worker: s.name,
   bucket: s.names?.bucket ?? `${s.name}-storage`,
   container: s.names?.container ?? s.name,
-  sandboxClass: s.names?.sandboxClass ?? "YonabeSandbox",
+  sandboxClass: s.names?.sandboxClass ?? "ActionSandbox",
 });
 
 /** 開く URL のホスト名。まだ決まらなければ null */

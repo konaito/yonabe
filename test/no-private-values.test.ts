@@ -7,7 +7,7 @@ import { holdsOwnerValues } from "../scripts/public-files";
 import { gitFiles, root } from "./files";
 
 test("コード、台本、テスト、スキルに、特定の人の値と秘密が無い", () => {
-  // git の無い版では、gitignore した yonabe.config.json などとコードの区別がつかない。書き出した版は scripts/private-values.ts で調べる
+  // git の無い版では、gitignore した action.config.json などとコードの区別がつかない。書き出した版は scripts/private-values.ts で調べる
   const all = gitFiles();
   if (!all) return;
   const files = all.filter((f) => !holdsOwnerValues(f));
@@ -15,7 +15,7 @@ test("コード、台本、テスト、スキルに、特定の人の値と秘�
   expect(scan(root, files.filter((f) => Bun.file(join(root, f)).size > 0), ownValues(root))).toEqual([]);
 });
 test("検査は、入っていれば見つけ、例の値は通す", () => {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-scan-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-scan-"));
   const hex = "9f".repeat(16);
   const bad = [hex, hex + hex, `https://app.my-team.${"workers"}.dev`, `https://acme.${"cloudflareaccess"}.com`, `someone@${"mail"}.com`, `/${"Users"}/someone/x`, `~/${"Documents"}/x`, `sk-ant-${"api03"}-${"A".repeat(40)}`, `ghp_${"a".repeat(36)}`, "own.example"];
   writeFileSync(join(dir, "bad"), bad.join("\n"));
@@ -24,7 +24,7 @@ test("検査は、入っていれば見つけ、例の値は通す", () => {
   expect(scan(dir, ["good"], ["own.example"], [])).toEqual([]);
 });
 test("名前を残すと決めた行だけを通し、行が無くなれば知らせる", () => {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-kept-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-kept-"));
   const kept: [string, string][] = [["LICENSE", "Copyright (c) 2026 {name}"]];
   const run = (files: Record<string, string>) => {
     for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), body);

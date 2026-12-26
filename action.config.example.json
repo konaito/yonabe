@@ -1,7 +1,7 @@
 {
-  "name": "yonabe",
+  "name": "action",
   "accountId": "00000000000000000000000000000000",
-  "domain": "yonabe.example.com",
+  "domain": "action.example.com",
   "workersSubdomain": "example",
   "access": {
     "teamDomain": "https://example.cloudflareaccess.com",

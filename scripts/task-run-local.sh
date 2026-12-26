@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 決まった命令の run（docs/04 の「決まった命令の run」）を、手元の Yonabe と本物の GitHub の試験用 repo で通しで見る。
+# 決まった命令の run（docs/04 の「決まった命令の run」）を、手元の action と本物の GitHub の試験用 repo で通しで見る。
 #
 #   AC_URL=http://localhost:5291 scripts/task-run-local.sh <owner/repo>
 #   AC_ENV_FILE=<ANTHROPIC_API_KEY を書いたファイル> AC_URL=… scripts/task-run-local.sh <owner/repo>    # claude が true の task も流す（課金される）
 #
-# 前もって vite を起こし（.claude/skills/verify-yonabe の「手元」）、repo の既定のブランチに
-# features/task-runs.md の .yonabe/tasks.json と pydeps/ を置く。GitHub のトークンは `gh auth token`。AC_GH_TOKEN_FILE で替えられる。
+# 前もって vite を起こし（.claude/skills/verify-action の「手元」）、repo の既定のブランチに
+# features/task-runs.md の .action/tasks.json と pydeps/ を置く。GitHub のトークンは `gh auth token`。AC_GH_TOKEN_FILE で替えられる。
 # 入れた値（GitHub のトークン、API トークン、repo の環境変数、Claude の鍵）は、失敗しても終わりに消し、コンテナを止める。
 # 値は引数とログに出さない。結果は ART（既定 artifacts/verify/task-runs-<日時>）に置く。1つでも外れたら終了コード 1
 set -euo pipefail

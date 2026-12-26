@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 URL="${AC_URL:-http://localhost:5291}"
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
-NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
+NAME="$(node -e 'try{console.log(require("./action.config.json").name)}catch{console.log("action")}')"
 SERVER=github-check
 SINCE="$(($(date +%s) * 1000))"
 if [ -n "${AC_GH_TOKEN_FILE:-}" ]; then TOKEN="$(cat "$AC_GH_TOKEN_FILE")"; else TOKEN="$(gh auth token)"; fi
@@ -74,7 +74,7 @@ check "GET は 405" "$(docker exec -u node "$C" curl -sS -o /dev/null -w '%{http
 check "外からは中継に入れない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/$SERVER" -H 'host: mcp-gateway.internal' -d '{}')" 403
 
 echo "## コンテナの設定と、値が無いこと"
-check "Claude Code に渡す設定は、架空のホストの URL だけ" "$(docker exec "$C" cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json | jq -c --arg n "$SERVER" '.managedMcpServers[$n]')" "{\"type\":\"http\",\"url\":\"$GW\"}"
+check "Claude Code に渡す設定は、架空のホストの URL だけ" "$(docker exec "$C" cat /etc/claude-code/managed-settings.d/50-action-mcp.json | jq -c --arg n "$SERVER" '.managedMcpServers[$n]')" "{\"type\":\"http\",\"url\":\"$GW\"}"
 
 if [ -n "$KEYED" ]; then
   echo "## t3 の新しいスレッドの claude に呼ばせる"
@@ -93,7 +93,7 @@ fi
 
 hits="$(printf '%s\n' "$TOKEN" | scripts/container-scan.sh "$C")"
 check "上流のトークンは、コンテナのファイルにもプロセスにも無い" "$hits" ""
-MARK="yonabe-scan-control-$RANDOM$RANDOM"
+MARK="action-scan-control-$RANDOM$RANDOM"
 docker exec -u node "$C" sh -c "echo $MARK > /tmp/i46-control"
 check "同じ探し方で、置いた目印は見つかる（対照）" "$(printf '%s\n' "$MARK" | scripts/container-scan.sh "$C")" /tmp/i46-control
 
@@ -104,6 +104,6 @@ check "記録のコンテナは、要求を出した main" "$(jq -c 'map(.contai
 api GET mcp | jq -r '.calls[]|"    \(.tool) \(.outcome) \(.bytes)"' | head -8
 api DELETE mcp "{\"name\":\"$SERVER\"}" >/dev/null
 check "消すと、動いているコンテナからもすぐ断る" "$(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_me","arguments":{}}}' "$S" | jq -r '.error.message|test("no such MCP server")')" true
-check "消すと、コンテナの設定からも消える" "$(docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null || echo "{}"' | jq --arg n "$SERVER" '(.managedMcpServers//{})|has($n)')" false
+check "消すと、コンテナの設定からも消える" "$(docker exec "$C" sh -c 'cat /etc/claude-code/managed-settings.d/50-action-mcp.json 2>/dev/null || echo "{}"' | jq --arg n "$SERVER" '(.managedMcpServers//{})|has($n)')" false
 if [ "$bad" = 0 ]; then echo PASS; else echo FAIL; exit 1; fi
 finish

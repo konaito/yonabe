@@ -11,12 +11,12 @@ const started = { at: now - 60_000, event: "started" };
 const saved = { at: now - 30_000, event: "saved", live: true };
 
 function check(status: unknown, events: unknown[]) {
-  const dir = mkdtempSync(join(tmpdir(), "yonabe-logs-check-"));
+  const dir = mkdtempSync(join(tmpdir(), "action-logs-check-"));
   const cf = join(dir, "cf");
   writeFileSync(join(dir, "logs.json"), JSON.stringify({ events: { events } }));
   writeFileSync(cf, `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\ncat "${dir}/logs.json"\n`);
   chmodSync(cf, 0o755);
-  const r = Bun.spawnSync(["bash", join(root, "scripts/logs-check.sh"), "1"], { env: { ...process.env, CF: cf, AC_URL: "http://yonabe.invalid" }, stdin: Buffer.from(JSON.stringify(status)) });
+  const r = Bun.spawnSync(["bash", join(root, "scripts/logs-check.sh"), "1"], { env: { ...process.env, CF: cf, AC_URL: "http://action.invalid" }, stdin: Buffer.from(JSON.stringify(status)) });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), args: () => readFileSync(join(dir, "args"), "utf8") };
 }
 

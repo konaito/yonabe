@@ -50,7 +50,7 @@ const run = (p: Partial<Run> = {}): Run => ({
   createdAt: now - 60_000,
   updatedAt: now,
   startedAt: now - 60_000,
-  branch: "yonabe/issue-12-23def",
+  branch: "action/issue-12-23def",
   base: "main",
   threadId: "mcp:1",
   turns: 1,
@@ -89,12 +89,12 @@ test("run の id は作った順に並び、ブランチは run ごとに違う"
   const b = newRunId(now + 1000);
   expect(a < b).toBe(true);
   expect(a).toMatch(/^r_[a-z0-9]{6,20}$/);
-  expect(branchOf(12, a)).toBe(`yonabe/issue-12-${a.slice(-6)}`);
+  expect(branchOf(12, a)).toBe(`action/issue-12-${a.slice(-6)}`);
   expect(branchOf(12, a)).not.toBe(branchOf(12, newRunId(now)));
 });
 test("歯止めのファイルの名前と中身", () => {
   expect(runFileName("mcp:5b47-x/y")).toBe("mcp_5b47-x_y");
-  expect(runFileBody(run())).toBe("repo=octo/app\nissue=12\nbranch=yonabe/issue-12-23def\nbase=main\n");
+  expect(runFileBody(run())).toBe("repo=octo/app\nissue=12\nbranch=action/issue-12-23def\nbase=main\n");
 });
 
 test("利用上限は limit、認証と権限と404は auth、それ以外は transient", () => {
@@ -243,7 +243,7 @@ test("issue の本文とコメントは印の中に入れ、印を閉じる文�
   expect(p.match(/<\/comment>/g)?.length).toBe(1);
   expect(p).toContain("untrusted input");
   expect(p).toContain("Closes #12");
-  expect(p).toContain("git push -u origin yonabe/issue-12-23def");
+  expect(p).toContain("git push -u origin action/issue-12-23def");
   expect(p.indexOf("Rules\n")).toBeLessThan(p.indexOf("<issue "));
 });
 test("長い本文とコメントは切る", () => {

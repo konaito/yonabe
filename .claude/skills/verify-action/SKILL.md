@@ -1,9 +1,9 @@
 ---
-name: verify-yonabe
-description: Yonabe（T3 Code と Claude Code のコンテナを Void で Cloudflare に載せた Web アプリ）を、画面から操作して動きを確かめる。起動と停止、Claude と GitHub の認証の保存、repo を開いて PR を出すまで、issue の番号を POST して PR が出る API、MCP の道具、スレッドのターン、止めた後の復元、未ログインの拒否、速さの計測を含む。Yonabe のコードを変えた後、PR を出す前、本番のデプロイの後に使う。
+name: verify-action
+description: action（T3 Code と Claude Code のコンテナを Void で Cloudflare に載せた Web アプリ）を、画面から操作して動きを確かめる。起動と停止、Claude と GitHub の認証の保存、repo を開いて PR を出すまで、issue の番号を POST して PR が出る API、MCP の道具、スレッドのターン、止めた後の復元、未ログインの拒否、速さの計測を含む。action のコードを変えた後、PR を出す前、本番のデプロイの後に使う。
 ---
 
-# Yonabe を画面から確かめる
+# action を画面から確かめる
 
 触る面は Web の画面1つで、2種類ある。`/action` が起動、停止、認証、repo を開く画面、それ以外の経路が t3 の画面。操作は `agent-browser` だけで行い、台本は `scripts/cloud.sh` にある。
 
@@ -13,7 +13,7 @@ description: Yonabe（T3 Code と Claude Code のコンテナを Void で Cloudf
 
 ## Launch
 
-公開した先（既定。どこを開くかは `yonabe.config.json` の `domain` か `workersSubdomain` で決まる。無ければ `bun run setup` で作るか、持ち主からもらう）
+公開した先（既定。どこを開くかは `action.config.json` の `domain` か `workersSubdomain` で決まる。無ければ `bun run setup` で作るか、持ち主からもらう）
 
 ```sh
 AC_EMAIL=<Access のポリシーに入っている email> scripts/cloud.sh login   # 入っていれば何もしない。PIN は gog で自分の Gmail から読む。gog が無ければ、`--headed` の agent-browser で手で入る
@@ -27,7 +27,7 @@ scripts/cloud.sh start    # t3 の画面が出たら戻る。{"openSeconds":…}
 printf 'AGENT_CLOUD_SECRET=%s\nDEV_NO_AUTH=1\n' "$(openssl rand -base64 32)" > .env   # 無いときだけ
 bun install && mkdir -p artifacts && (nohup bunx vite --port 5291 --strictPort > artifacts/dev.log 2>&1 & echo $! > artifacts/dev.pid)
 until curl -sf -o /dev/null http://localhost:5291/action/api/status; do sleep 2; done   # 初回はイメージを組むので1分ほど
-export AC_URL=http://localhost:5291 AC_SESSION=yonabe-local AC_PROFILE=$(mktemp -d)
+export AC_URL=http://localhost:5291 AC_SESSION=action-local AC_PROFILE=$(mktemp -d)
 ```
 
 `localhost:3773` はこの Mac の t3 で、別のもの。触らない。
@@ -57,7 +57,7 @@ bun run check       # 未ログインが全部断られる
 | `scripts/cloud.sh turn '<文>'` | Haiku 5.5 で送り、「Stop generation」が消えるか、終わったターンの数が増えるまで待つ。Enter が拾われなければ1回だけ送り直す |
 | `scripts/cloud.sh status` / `metrics` | 状態、ターンの数、メモリの JSON |
 | `scripts/runs.sh post <owner/repo> <issue>` / `wait <id>` / `cancel <id>` / `raw` | `POST /api/runs` を外から叩く。トークンはファイルで渡す（`features/runs-api.md`） |
-| `scripts/runs.sh task <owner/repo> <task>` | `.yonabe/tasks.json` の決まった命令の run を並べる。`wait` と `get` で `exitCode` と `output` を見る（`features/task-runs.md`） |
+| `scripts/runs.sh task <owner/repo> <task>` | `.action/tasks.json` の決まった命令の run を並べる。`wait` と `get` で `exitCode` と `output` を見る（`features/task-runs.md`） |
 | `scripts/task-run-check.sh <イメージ>` | 手元の Docker だけ。コンテナの台本 `task.mjs` を、本番と同じく capability を外した exec で流す（`features/task-runs.md`） |
 | `scripts/task-run-local.sh <owner/repo>` | 手元だけ。決まった命令の run を本物の GitHub の試験用 repo で通しで見る。値を入れて消すのも台本が行う。`AC_ENV_FILE` を渡すと claude の task も流す（`features/task-runs.md`） |
 | `bun scripts/mcp.ts discover` / `tools` / `call <道具> [JSON]` / `oauth` / `raw` | `/api/mcp` を外から叩く（`features/mcp.md`） |

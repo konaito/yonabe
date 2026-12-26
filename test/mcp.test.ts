@@ -9,7 +9,7 @@ import gate from "../middleware/01.access";
 import { newApiToken, type Run } from "../lib/runs";
 import { PERSON_SCOPE, refuseSession, scopeOf, type TokenScope } from "../lib/token-scope";
 
-const HOST = "https://yonabe.example.com";
+const HOST = "https://action.example.com";
 const METADATA = `resource_metadata="${HOST}/.well-known/cloudflare-access-protected-resource/api/mcp"`;
 const TEAM = "https://example.cloudflareaccess.com";
 const [AUD, RUNS_AUD, MCP_AUD] = ["0", "2", "3"].map((c) => c.repeat(64));
@@ -32,7 +32,7 @@ const jwt = (claims: Record<string, unknown>, aud = MCP_AUD, exp: string | numbe
 
 const run: Run = {
   id: "r_abc123", repo: "me/app", issue: 12, title: "直す", source: null, model: null, state: "running", createdAt: 1, updatedAt: 2,
-  branch: "yonabe/issue-12-abc123", base: "main", threadPath: "/threads/e/t", turns: 1, answered: 0, nudged: 0, retries: 0, tokenId: "t_1",
+  branch: "action/issue-12-abc123", base: "main", threadPath: "/threads/e/t", turns: 1, answered: 0, nudged: 0, retries: 0, tokenId: "t_1",
 };
 const SECRET = "sk-ant-oat01-" + "S".repeat(40);
 const metaRun: Run = { ...run, model: "claude-opus-5-5", turns: 2, kind: "pr", pr: 34, text: `本文 ${SECRET}`, idempotencyKey: `runIdem:${SECRET}`, threadId: "ui-1", prNumber: 34, prUrl: "https://github.com/me/app/pull/34" };
@@ -174,7 +174,7 @@ test("initialize と道具の一覧。run の4つと、読むだけの3つ。セ
   const init = await send({ jwt: t, body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } } });
   expect(init.headers.get("mcp-session-id")).toBeNull();
   expect(init.headers.get("cache-control")).toBe("no-store");
-  expect((await message(init)).result.serverInfo.name).toBe("yonabe");
+  expect((await message(init)).result.serverInfo.name).toBe("action");
   const list = await message(await send({ jwt: t }));
   expect(list.result.tools.map((x: any) => x.name)).toEqual(["create_run", "list_runs", "get_run", "cancel_run", "list_sessions", "get_session", "get_status"]);
   for (const t of list.result.tools.filter((x: any) => ["list_sessions", "get_session", "get_status"].includes(x.name))) expect(t.annotations.readOnlyHint).toBe(true);

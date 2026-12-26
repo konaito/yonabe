@@ -12,7 +12,7 @@ export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
 # git の hook は /opt/agent-cloud/hooks に固定する（歯止め）。環境変数の設定は repo の core.hooksPath（husky の .husky/_ など）より強い。
 # repo 自身の hook は /opt/agent-cloud/hooks/_chain が呼び継ぐ。t3 が起こす claude には managed settings の env でも同じ値を渡す
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/opt/agent-cloud/hooks
-. /etc/profile.d/yonabe-npm-global.sh
+. /etc/profile.d/action-npm-global.sh
 RUN_DIR=/tmp/agent-cloud
 mkdir -p "$RUN_DIR"
 if [ -s "$RUN_DIR/t3.pid" ] && kill -0 "$(cat "$RUN_DIR/t3.pid")" 2>/dev/null; then
