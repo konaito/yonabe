@@ -53,9 +53,9 @@ fi
 
 names=$(grep -E "$NAME_RE" "$DIR/$repo.names" 2>/dev/null | paste -sd ' ' - | sed 's/ /, /g')
 printf '%s\n' \
-  "action repository variables for $repo: environment variables saved for this repository in the action web UI are loaded before every Bash command in this session." \
+  "action app: the environment variables saved for $repo on the action page are loaded before every Bash command in this session." \
   "Saved names: ${names:-none}" \
   "Never print, echo, log, or commit their values." \
-  "If the task needs a variable that is not saved, run \`action-env need NAME...\` with the names only (never values), tell the user which names to save in action, and stop the part of the work that needs them." \
+  "If the task needs a variable that is not saved, run \`action-env need NAME...\` with the names only (never values), tell the user which names to save on the action page, and stop the part of the work that needs them." \
   "Once the user saves them, they are available from the next Bash command in this same session. \`action-env list\` shows the saved names."
 exit 0

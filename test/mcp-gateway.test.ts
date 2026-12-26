@@ -227,7 +227,7 @@ test("上流がトークンを返しても、コンテナには渡さない", as
   reply = () => new Response(`<html>${TOKEN}</html>`, { headers: { "content-type": "text/html" } });
   const d = await ask(call("get_me"));
   for (const r of [a, b, c, d]) expect(r.text + JSON.stringify([...r.headers])).not.toContain(TOKEN);
-  expect(a.text).toContain("[hidden by action]");
+  expect(a.text).toContain("[hidden by the action app]");
 });
 
 test("上流の失敗は JSON-RPC のエラーにする。401 と 403 を認証待ちに見せず、転送は追わない", async () => {

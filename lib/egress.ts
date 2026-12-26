@@ -129,7 +129,7 @@ function swapGitHubAuth(value: string, tokenOf: (owner: string) => string | null
 export function authorize(req: Request, s: EgressSecrets, attach = s.scope === undefined): Request | Response {
   const url = new URL(req.url);
   if (url.protocol !== "https:" || !(EGRESS_HOSTS as readonly string[]).includes(url.hostname) || (url.port && url.port !== "443")) {
-    return new Response("action: this host is not relayed\n", { status: 403 });
+    return new Response("action app: this host is not relayed\n", { status: 403 });
   }
   const upstream = new URL(`https://${url.hostname}${url.pathname}${url.search}`);
   const headers = new Headers(req.headers);
@@ -145,10 +145,10 @@ export function authorize(req: Request, s: EgressSecrets, attach = s.scope === u
     const key = headers.get("x-api-key") === CLAUDE_PLACEHOLDER["api-key"];
     const token = headers.get("authorization") === `Bearer ${CLAUDE_PLACEHOLDER["setup-token"]}`;
     if ((key || token) && !CLAUDE_ROUTES.has(`${req.method} ${upstream.pathname}`)) {
-      return new Response("action: the saved Claude credential is only used for model requests from Claude Code\n", { status: 403 });
+      return new Response("action app: the saved Claude credential is only used for model requests from Claude Code\n", { status: 403 });
     }
     if ((key || token) && MCP_BETA.test(headers.get("anthropic-beta") ?? "")) {
-      return new Response("action: MCP features of the Messages API are refused with the saved Claude credential\n", { status: 403 });
+      return new Response("action app: MCP features of the Messages API are refused with the saved Claude credential\n", { status: 403 });
     }
     if (key) {
       if (s.claude?.kind === "api-key") headers.set("x-api-key", s.claude.value);
@@ -223,7 +223,7 @@ export async function relay(
   nodeRepos: (token: string, ids: string[]) => ReturnType<NodeRepos> = githubNodeRepos,
 ): Promise<Response> {
   const check = await settingsChange(req);
-  if (check.refuse) return new Response("action: changing repository or organization settings from the container is refused\n", { status: 403 });
+  if (check.refuse) return new Response("action app: changing repository or organization settings from the container is refused\n", { status: 403 });
   const read = check.body === undefined ? req : new Request(req.url, { method: req.method, headers: req.headers, body: check.body });
   const s = await secrets(from);
   const url = new URL(req.url);
