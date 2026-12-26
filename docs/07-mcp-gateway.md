@@ -15,6 +15,8 @@
 3. 次に始まるclaudeが、そのURLにつなぐ。`mcp-gateway.internal`は外のDNSに無く、コンテナの外向きの通信を受ける仕組み（docs/03の「コンテナの外に置く」）がWorkerに回す
 4. Workerが、道具と時期を見て通すかを決め、上流のURLとトークンを付けて送る
 
+同じ架空のホストの`/_yonabe/settings`は、上流へ中継しない。設定のチャットのMCPで、Workerの中で答える（docs/11）。
+
 ## 登録
 
 | 項目 | 決まり |
