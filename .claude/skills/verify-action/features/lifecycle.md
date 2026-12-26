@@ -10,7 +10,7 @@
 `/action` の一番上のボタン。止まっているときに t3 の URL を開いても、この画面に移る。
 
 ## Driving it with scripts/cloud.sh
-1. `scripts/cloud.sh turn` でファイルを変え、スレッドの URL を控える（`agent-browser --session Yonabe-verify get url`）
+1. `scripts/cloud.sh turn` でファイルを変え、スレッドの URL を控える（`agent-browser --session action-verify get url`）
 2. `scripts/cf-instance.sh` で `started_at` を控えて `scripts/cloud.sh stop`。40秒ほど後に、同じ行が `failed` か `stopped` になる
 3. `scripts/cloud.sh start`。控えた URL を開くと、前のターンが見える
 4. 前のターンの内容を聞くターンを送り、答えと差分が続きになっている

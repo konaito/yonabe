@@ -80,14 +80,14 @@ export type Providers = { codex: boolean; antigravity: boolean };
 type Home = { environment: string; threads: Record<string, Thread>; repos: string[]; claude: Record<string, string>; providers?: Providers; t3Defaults?: string[] };
 export type Box = {
   id: string; up: boolean; home: Home; boots: number; runFiles: Record<string, string>; log: string[]; tmp: Map<string, string>; fail: Set<string>; during: Map<string, () => Promise<void>>; envNeed: unknown[];
-  /** No project の会話の Claude が yonabe-project start で置いた頼み */
+  /** No project の会話の Claude が action-project start で置いた頼み */
   starts: unknown[];
   /** container/task.mjs が run ごとに置く状態。コンテナが落ちると無くなる */
   tasks: Record<string, Task>;
   /** 命令に最後に渡した環境変数。managed settings の MCP の drop-in は "mcp" */
   given: Map<string, Record<string, string>>;
 };
-/** 偽の container/task.mjs が覚える1件。launch は start に渡った YONABE_TASK */
+/** 偽の container/task.mjs が覚える1件。launch は start に渡った ACTION_TASK */
 export type Task = {
   launch: { repo: string; commit: string; cwd: string; argv: string[]; timeoutSec: number; env: Record<string, string>; redact: string[] };
   starts: number; state: "running" | "done"; exitCode: number | null; timedOut: boolean; lost: boolean; spawnError: string | null; tail: string; bytes: number; stopped: boolean; startedAt: number; endedAt: number | null;
@@ -123,7 +123,7 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     b.log.push("boot");
   }
   b.log.push(name);
-  b.given.set(line.includes("50-yonabe-mcp.json") ? "mcp" : name, envs);
+  b.given.set(line.includes("50-action-mcp.json") ? "mcp" : name, envs);
   const failure = [...b.fail].find((f) => f === name || f.startsWith(`${name}: `));
   if (failure) throw new Error(failure === name ? `${name} failed` : failure);
   await b.during.get(name)?.();
@@ -192,7 +192,7 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
       );
     if (name === "task.mjs start") {
       if (t) return JSON.stringify({ started: false });
-      b.tasks[id] = { launch: JSON.parse(envs.YONABE_TASK!), starts: 1, state: "running", exitCode: null, timedOut: false, lost: false, spawnError: null, tail: "", bytes: 0, stopped: false, startedAt: now, endedAt: null };
+      b.tasks[id] = { launch: JSON.parse(envs.ACTION_TASK!), starts: 1, state: "running", exitCode: null, timedOut: false, lost: false, spawnError: null, tail: "", bytes: 0, stopped: false, startedAt: now, endedAt: null };
       return JSON.stringify({ started: true });
     }
     if (name === "task.mjs read") return seen(t);
@@ -204,10 +204,10 @@ async function exec(b: Box, argv: string[], envs: Record<string, string> = {}): 
     return seen(t);
   }
   if (name === "projects.mjs take") return JSON.stringify(b.starts.splice(0));
-  if (line.includes("YONABE_T3_PROVIDERS_SCRIPT")) return JSON.stringify(b.home.providers ?? { codex: false, antigravity: false });
+  if (line.includes("ACTION_T3_PROVIDERS_SCRIPT")) return JSON.stringify(b.home.providers ?? { codex: false, antigravity: false });
   if (name === "session issue") return `token-${b.id}`;
-  if (line.includes("YONABE_T3_DEFAULTS_SCRIPT")) {
-    b.home.t3Defaults = argv.slice(argv.indexOf("eval(process.env.YONABE_T3_DEFAULTS_SCRIPT)") + 1);
+  if (line.includes("ACTION_T3_DEFAULTS_SCRIPT")) {
+    b.home.t3Defaults = argv.slice(argv.indexOf("eval(process.env.ACTION_T3_DEFAULTS_SCRIPT)") + 1);
     return JSON.stringify({ written: false, current: "claude-opus-5-5", disabled: [] });
   }
   return "{}";
@@ -245,7 +245,7 @@ async function port(b: Box, req: Request) {
   if (path === "/api/auth/session") return Response.json({ authenticated: true });
   if (path !== "/mcp") {
     b.log.push(`relay ${req.method} ${path}${new URL(req.url).search}`);
-    const seen = { box: b.id, path, authorization: req.headers.get("authorization"), mark: req.headers.get("x-yonabe-env") };
+    const seen = { box: b.id, path, authorization: req.headers.get("authorization"), mark: req.headers.get("x-action-env") };
     if ((req.headers.get("accept") ?? "").includes("text/html")) return new Response(`<!doctype html><html><head><title>t3</title></head><body><div id="root"></div><script>${JSON.stringify(seen)}</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", etag: '"t3"' } });
     return Response.json(seen, { headers: { etag: '"t3"' } });
   }

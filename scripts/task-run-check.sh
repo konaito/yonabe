@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 IMAGE=${1:-}
 [ -n "$IMAGE" ] || { echo "usage: scripts/task-run-check.sh <image>" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq が要る" >&2; exit 2; }
-C="yonabe-task-run-$$"
+C="action-task-run-$$"
 on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 "${PROD_RUN[@]}" --name "$C" "$IMAGE" >/dev/null
 
@@ -24,9 +24,9 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else ng "$1"; printf '    得た値:
 T=/opt/agent-cloud/task.mjs
 A=/home/node/work/acme/app
 TASKS=/tmp/agent-cloud/tasks
-# task <命令> <run> [YONABE_TASK]: lib/container.ts の run() と同じ前置き（capability を全部外す）を付けた node の exec で流す
+# task <命令> <run> [ACTION_TASK]: lib/container.ts の run() と同じ前置き（capability を全部外す）を付けた node の exec で流す
 task() {
-  if [ $# -gt 2 ]; then worker_exec none -e "YONABE_TASK=$3" "$C" node "$T" "$1" "$2"; else worker_exec none "$C" node "$T" "$1" "$2"; fi
+  if [ $# -gt 2 ]; then worker_exec none -e "ACTION_TASK=$3" "$C" node "$T" "$1" "$2"; else worker_exec none "$C" node "$T" "$1" "$2"; fi
 }
 # spec <argv の JSON> <env の JSON> <timeoutSec>
 spec() { jq -nc --arg repo "$A" --arg commit "$COMMIT" --argjson argv "$1" --argjson env "$2" --argjson t "$3" '{repo: $repo, commit: $commit, cwd: ".", argv: $argv, timeoutSec: $t, env: $env}'; }
@@ -70,7 +70,7 @@ check "/etc/uv/uv.toml は python-downloads = never、uv と設定は root の�
 root 644 root 755 root 755 '
 
 echo "## 終了コード0、命令の環境変数と capability"
-S="yonabe-task-secret-$$-$RANDOM$RANDOM"
+S="action-task-secret-$$-$RANDOM$RANDOM"
 o=$(task start r_check1 "$(spec '["sh","-c","echo hello; tr \"\\0\" \"\\n\" < /proc/$$/environ | sort; grep -E \"^(CapEff|NoNewPrivs)\" /proc/self/status; echo \"secret=$SECRET\""]' "{\"SECRET\":\"$S\"}" 60)")
 check "start は started:true" "$o" '{"started":true}'
 r=$(done_of r_check1)

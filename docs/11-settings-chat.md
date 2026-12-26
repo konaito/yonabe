@@ -1,6 +1,6 @@
 # 設定のチャット
 
-#8。Yonabeの設定を、T3 Codeの会話でたずね、変更を頼めるようにした。会話は専用の台`settings`で動き、その台のClaude Codeだけが設定のMCPを使える。道具は設定を読むことと、変更の案を作ることしかできない。設定が変わるのは、使う人が承認の画面で押したときだけである。
+#8。actionの設定を、T3 Codeの会話でたずね、変更を頼めるようにした。会話は専用の台`settings`で動き、その台のClaude Codeだけが設定のMCPを使える。道具は設定を読むことと、変更の案を作ることしかできない。設定が変わるのは、使う人が承認の画面で押したときだけである。
 
 ## 流れ
 
@@ -8,7 +8,7 @@
 2. 台帳が`openUnit("settings")`で設定の台を起こす。会話は起こさない
 3. 画面は`GET /action/api/settings-chat`を2秒ごとに読み、台が`running`になったら、その台のenvironmentIdを控えとCookieに入れて`/#no-project`へ移る
 4. 使う人が、No projectの会話で最初の文を書く。SessionStartのhook（`container/project-hook.sh`）が、設定のチャットであることと道具の使い方をClaudeに伝える
-5. Claude Codeが`https://mcp-gateway.internal/_yonabe/settings`へ道具の呼び出しを送る。Workerが受け、台帳が答える
+5. Claude Codeが`https://mcp-gateway.internal/_action/settings`へ道具の呼び出しを送る。Workerが受け、台帳が答える
 6. 設定を変える頼みでは、Claude Codeが案の道具を呼ぶ。台帳は案を控え、承認の画面の道（`/action/changes/<id>`）を返す。設定はまだ変えない
 7. 使う人が、会話に出たリンクか`/action`の「承認を待つ変更」から承認の画面を開き、「承認して変える」か「やめる」を押す。承認のときに、台帳が今の設定で検査し直してから変える
 
@@ -37,11 +37,11 @@ hook（`container/agent-context.sh`の`at_settings`）は、このdrop-inに設�
 - 同時に動かせる台数（`limits.containers`）と、月の時間に数える。上限に当たれば起こさず、理由を画面に出す
 - ターンが無ければ、放置の分数（既定15分）で止まる。`/action`の「保存して止める」でも止まる
 - 会話は履歴に並び、履歴の「開く」で台を起こし直せる
-- Workerは設定の台のt3にも`YONABE_ENTRANCE=0`を渡すので、設定のチャットからrepoの会話は始まらない（docs/08の「台では始めない」）
+- Workerは設定の台のt3にも`ACTION_ENTRANCE=0`を渡すので、設定のチャットからrepoの会話は始まらない（docs/08の「台では始めない」）
 
 ## 設定のMCP
 
-答えるのはWorkerである（`lib/settings-mcp.ts`）。コンテナには、名前`yonabe-settings`と架空のホストのURLだけを置く。入口は、コンテナの外向きの通信を受ける`middleware/00.egress.ts`だけにした。`routes/`には置かない。置くと、Accessの内側の人やトークンから届く口になる。
+答えるのはWorkerである（`lib/settings-mcp.ts`）。コンテナには、名前`action-settings`と架空のホストのURLだけを置く。入口は、コンテナの外向きの通信を受ける`middleware/00.egress.ts`だけにした。`routes/`には置かない。置くと、Accessの内側の人やトークンから届く口になる。
 
 | 道具 | 返すもの |
 | --- | --- |
@@ -66,7 +66,7 @@ hook（`container/agent-context.sh`の`at_settings`）は、このdrop-inに設�
 - `list_mcp_servers`は、URLのクエリを`?…`に替えて返す。クエリに鍵を入れるサーバがあるためである。画面には今までどおり全部を出す
 - 道具の呼び出しは1分に60回までである。数えるのは台帳のDurable Objectのメモリで、入れ替わると数え直す
 - セッションも、開いたままの購読も持たない。1回の要求に1回答えて終わる
-- 名前`yonabe-settings`は、画面から登録できない（`lib/mcp-servers.ts`の`RESERVED`）。道`/_yonabe/settings`は、登録できるサーバの名前の形に当たらない
+- 名前`action-settings`は、画面から登録できない（`lib/mcp-servers.ts`の`RESERVED`）。道`/_action/settings`は、登録できるサーバの名前の形に当たらない
 
 ## 変更の案と承認
 
@@ -134,7 +134,7 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 - 設定の台のコンテナの中からcurlで`initialize`、`tools/list`、`tools/call`を送ると答えが返った。`get_settings`の値は画面のAPIと同じで、画面で放置の分数を変えると、次の呼び出しで変えた値が返った
 - `main`のコンテナの中から同じ要求を送ると、4つとも断られた。HTTPは200だった
 - 外から、ホストを`mcp-gateway.internal`と名乗って送ると403だった
-- 設定の台で本物のClaude Codeを動かすと、initの`mcp_servers`に`yonabe-settings`が`managed`、`connected`で出た。動かし方は、コンテナの中で`claude -p`を直に起こす形で、t3の会話からではない。managed settingsとhookは、t3が起こすclaudeと同じものを読む。偽のモデルが`get_settings`を呼ばせると、いまの値が道具の結果として返った。`main`で同じことをすると、サーバは無く、呼び出しは「No such tool available」になった
+- 設定の台で本物のClaude Codeを動かすと、initの`mcp_servers`に`action-settings`が`managed`、`connected`で出た。動かし方は、コンテナの中で`claude -p`を直に起こす形で、t3の会話からではない。managed settingsとhookは、t3が起こすclaudeと同じものを読む。偽のモデルが`get_settings`を呼ばせると、いまの値が道具の結果として返った。`main`で同じことをすると、サーバは無く、呼び出しは「No such tool available」になった
 - `/action`のボタンをブラウザで押すと、設定の台のt3のNo projectの下書きに移った
 - 設定の台の中から`propose_limits`を送ると、案のidと承認の画面の道が返り、設定は変わらなかった。`main`の中から同じ要求を送ると断られ、案は増えなかった
 - 承認の画面をGETしても変わらず、別のoriginからのPOSTとOriginの無いPOSTは403だった。案のidと決め方だけのPOSTと、フォームの値が違うPOSTも403で、設定は変わらなかった。「やめる」のPOSTでは変わらず、その案を後から承認しても変わらなかった。「承認して変える」のPOSTで変わり、`get_change`は`applied`を返した
@@ -146,7 +146,7 @@ Workerは、同じコンテナの中の会話を見分けられない（docs/07�
 
 - 設定の台の中の会話どうしは見分けられない。設定の台でt3の端末を開いて、curlで道具を呼べる。読める中身は、設定のチャットと同じである。案も作れるが、決めるのは画面の人だけである
 - t3の画面でscriptが動けば、承認の画面を読んでフォームの値を取れる。フォームの値で止まるのは、scriptを使わないフォームまでである
-- 承認の画面に出る値はYonabeが作るが、押すかどうかは使う人が決める。会話の文が「害は無い」と書いていても、画面の値を読んでから押す必要がある。上げる案に2倍の限度を置いたのは、読まずに押したときの損を抑えるためである
+- 承認の画面に出る値はactionが作るが、押すかどうかは使う人が決める。会話の文が「害は無い」と書いていても、画面の値を読んでから押す必要がある。上げる案に2倍の限度を置いたのは、読まずに押したときの損を抑えるためである
 - 手元の開発サーバー（`DEV_NO_AUTH=1`）にはAccessが無いので、同じ機械のどのプロセスからも、承認の画面を読んでフォームの値を取り、承認のPOSTを送れる。フォームの値で止まるのは、承認の画面を読めない相手までである。本番で、コンテナの中から承認の画面を読めないことは確かめていない
 - 承認で設定を書いている途中に例外が出ると、案は待ちのまま残り、1分のあいだボタンを押しても何も起きない。既定のモデルは、保存した後に動いているt3へ入れるので、t3へ入れる所で例外が出ると、設定は変わったのに案は待ちのままになる。その案を1分後に押すと、変わる行が無いので「変更できませんでした」になる
 - t3の画面は`/action`と同じoriginである。t3の画面で動くスクリプトは、使う人のログインで`/action/api/`を呼べる。これは設定のチャットを足す前から同じで、T3 Codeの画面のファイルはWorkerが一覧と照らしてから返す（docs/10の「画面をWorkerが返す」）

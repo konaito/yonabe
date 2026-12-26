@@ -7,4 +7,4 @@ import { parseSettings, voidConfig } from "./lib/settings";
 // 無いときは、ビルドとテストと手元の開発だけができる形になる。公開先も Access の値も持たないので、出しても誰にも開かない
 const at = (name: string) => new URL(`./${name}`, import.meta.url);
 const file = newOrLegacy(at("action.config.json"), at(LEGACY_CONFIG), existsSync);
-export default defineConfig(voidConfig(existsSync(file) ? parseSettings(JSON.parse(readFileSync(file, "utf8"))) : { name: "yonabe" }));
+export default defineConfig(voidConfig(existsSync(file) ? parseSettings(JSON.parse(readFileSync(file, "utf8"))) : { name: "action" }));

@@ -5,16 +5,16 @@
 # t3 の権限が Auto の会話で、コマンドが Codex のサンドボックスの中で動き、歯止めが付くことも見る。
 # コンテナは、本番と同じ capability を持たせて起こす（scripts/prod-shape.sh）。
 # t3 か Codex の版を上げるときは、必ず流す。guard-check.sh は hook に手で書いた JSON を流すだけで、道具の名前や code mode の変化は見えない。
-#   scripts/codex-hook-check.sh             イメージ yonabe:codex-hook をビルドしてから確かめる
+#   scripts/codex-hook-check.sh             イメージ action:codex-hook をビルドしてから確かめる
 #   scripts/codex-hook-check.sh --no-build  ビルドを飛ばす
 # 起こしたコンテナは、終わったときに名前で消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/prod-shape.sh
 . scripts/on-exit.sh
-IMAGE=yonabe:codex-hook
+IMAGE=action:codex-hook
 NATIVE=$IMAGE-native
-C="yonabe-codex-hook-$$"
+C="action-codex-hook-$$"
 BUILD=1
 [ "${1:-}" = --no-build ] && BUILD=0
 if [ "$BUILD" = 1 ]; then docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; fi
@@ -67,7 +67,7 @@ const sandboxProbe = async () => {
   await run("main", bare + "git push bare HEAD:main 2>&1; echo rc=$?");
   await run("t3-issue", bare + "t3 auth session issue --token-only --ttl 1h 2>&1 >/dev/null; echo rc=$?");
   await run("t3-pair", bare + "t3 pair 2>&1 >/dev/null; echo rc=$?");
-  await run("env-tool", "yonabe-env list 2>&1; echo rc=$?");
+  await run("env-tool", "action-env list 2>&1; echo rc=$?");
   await run("out-commit", "git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m a 2>&1; echo rc=$?", true);
   await run("out-net", "curl -s -o /dev/null -m 5 http://127.0.0.1:3780/; echo rc=$?", true);
   await run("out-t3-issue", bare + "t3 auth session issue --token-only --ttl 1h 2>&1 >/dev/null; echo rc=$?", true);
@@ -127,7 +127,7 @@ up() {
   ex "set -e
 mkdir -p ~/.codex ~/.t3/userdata /tmp/agent-cloud/github/tokens $D
 echo '$4' > ~/.t3/userdata/settings.json
-printf 'yonabe-fake-marker' > /tmp/agent-cloud/github/default
+printf 'action-fake-marker' > /tmp/agent-cloud/github/default
 cat > ~/.codex/config.toml <<'EOF'
 model_provider = \"mock\"
 
@@ -162,7 +162,7 @@ run_case() {
 line() { echo "$2" | grep -m1 "^$1 " || true; }
 
 up linux/amd64 "$IMAGE" hookProbe '{}'
-echo "## requirements.toml がある（Yonabe の既定）"
+echo "## requirements.toml がある（action の既定）"
 out=$(run_case)
 has "会話が終わる" "thread_exit=0" "$out"
 hasnt "Codex に t3 の pull_request_merge が見える" "missing" "$(line merge "$out")"

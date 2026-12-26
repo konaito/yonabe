@@ -19,7 +19,7 @@ const sign = (claims: Record<string, unknown> = { email: "me@example.com" }, o: 
   if (o.exp !== null) t.setExpirationTime(o.exp ?? "5m");
   return t.sign(o.by ?? key);
 };
-const req = (token?: string, path = "/", host = "yonabe.example.com") => new Request(`https://${host}${path}`, token ? { headers: { "cf-access-jwt-assertion": token } } : {});
+const req = (token?: string, path = "/", host = "action.example.com") => new Request(`https://${host}${path}`, token ? { headers: { "cf-access-jwt-assertion": token } } : {});
 const status = async (r: Request, e: AccessEnv = env) => (await refuse(r, e, keys))?.status ?? 200;
 
 test("正しい JWT の人だけを通す", async () => {
@@ -81,7 +81,7 @@ test("コンテナの設定（/action/api/settings）は、画面に人がログ
   expect(await status(req(await sign(), path), mcpEnv)).toBe(200);
   expect(await status(req(await sign({ email: "me@example.com" }, { aud: MCP_AUD }), path), mcpEnv)).toBe(403);
   // API トークンだけでは届かない
-  const bearer = new Request(`https://yonabe.example.com${path}`, { method: "PUT", headers: { authorization: "Bearer yon_abc" } });
+  const bearer = new Request(`https://action.example.com${path}`, { method: "PUT", headers: { authorization: "Bearer yon_abc" } });
   expect(await status(bearer, runsEnv)).toBe(401);
 });
 test("外部の MCP のログインを始める道と戻り先は、画面に人がログインしたときだけ届く", async () => {
@@ -100,10 +100,10 @@ test("外部の MCP のログインを始める道と戻り先は、画面に人
   }
 });
 test("サービスの画面から戻る移動は受け、別のサイトからログインを始める要求は断る", () => {
-  const back = new Request("https://yonabe.example.com/action/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
+  const back = new Request("https://action.example.com/action/oauth/callback?code=c&state=s", { headers: { "sec-fetch-site": "cross-site", referer: "https://mcp.example.com/" } });
   expect(crossOrigin(back)).toBe(false);
-  const start = (headers: Record<string, string>) => crossOrigin(new Request("https://yonabe.example.com/action/api/mcp/connect", { method: "POST", headers }));
-  expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
+  const start = (headers: Record<string, string>) => crossOrigin(new Request("https://action.example.com/action/api/mcp/connect", { method: "POST", headers }));
+  expect(start({ origin: "https://action.example.com" })).toBe(false);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });
 test("会話のコンテナを起こす道と状態を読む道は、画面に人がログインしたときだけ届き、別のサイトからの POST は断る", async () => {
@@ -116,8 +116,8 @@ test("会話のコンテナを起こす道と状態を読む道は、画面に�
     for (const t of [await sign({ common_name: "id.access" }), await sign({ common_name: "runs.access" }, { aud: RUNS_AUD }), await sign({ email: "me@example.com" }, { aud: RUNS_AUD })])
       expect(await status(req(t, path), runsEnv)).toBe(403);
   }
-  const start = (headers: Record<string, string>) => crossOrigin(new Request(`https://yonabe.example.com${paths[1]}`, { method: "POST", headers }));
-  expect(start({ origin: "https://yonabe.example.com" })).toBe(false);
+  const start = (headers: Record<string, string>) => crossOrigin(new Request(`https://action.example.com${paths[1]}`, { method: "POST", headers }));
+  expect(start({ origin: "https://action.example.com" })).toBe(false);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "null" }] as Record<string, string>[]) expect(start(h)).toBe(true);
 });
 test("会話の写しを返す道は、画面に人がログインしたときだけ届く", async () => {
@@ -131,7 +131,7 @@ test("会話の写しを返す道は、画面に人がログインしたとき�
 });
 test("DEV_NO_AUTH は localhost だけで効く", async () => {
   expect(await status(req(undefined, "/", "localhost"), { DEV_NO_AUTH: "1" })).toBe(200);
-  for (const h of ["yonabe.example.com", "localhost.example.com"]) expect(await status(req(undefined, "/", h), { ...env, DEV_NO_AUTH: "1" })).toBe(401);
+  for (const h of ["action.example.com", "localhost.example.com"]) expect(await status(req(undefined, "/", h), { ...env, DEV_NO_AUTH: "1" })).toBe(401);
 });
 test("断るときは、後ろの処理（中継、起動、画面）を1度も呼ばない", async () => {
   let passed = 0;
@@ -139,11 +139,11 @@ test("断るときは、後ろの処理（中継、起動、画面）を1度も�
     const c = { req: { raw: r, url: r.url }, env: e, text: (t: string, s: number) => new Response(t, { status: s }) };
     return (await (gate as unknown as (c: unknown, n: () => Promise<void>) => Promise<Response>)(c, async () => void passed++)).status;
   };
-  const ws = { upgrade: "websocket", origin: "https://yonabe.example.com" };
+  const ws = { upgrade: "websocket", origin: "https://action.example.com" };
   for (const e of [{}, env]) {
     for (const p of ["/", "/action", "/action/api/status", "/ws", "/guest?share=x", "/api/guest/stream?share=x", "/__void/ready"]) expect([401, 403]).toContain(await run(req(undefined, p), e));
-    expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/ws", { headers: ws }), e));
-    expect([401, 403]).toContain(await run(new Request("https://yonabe.example.com/action/api/start", { method: "POST", headers: { origin: ws.origin } }), e));
+    expect([401, 403]).toContain(await run(new Request("https://action.example.com/ws", { headers: ws }), e));
+    expect([401, 403]).toContain(await run(new Request("https://action.example.com/action/api/start", { method: "POST", headers: { origin: ws.origin } }), e));
   }
   expect(await run(req("a.b.c"), env).catch(() => 403)).toBe(403);
   expect(passed).toBe(0);

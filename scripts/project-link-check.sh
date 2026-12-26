@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # No project の会話から repo を選んで続ける仕組み（docs/08-project-link.md）のうち、コンテナの中の部品と、t3 の文書に無い口を確かめる。
 # t3 の版（container/Dockerfile の T3_VERSION）を上げるときは、必ず流す。Claude も GitHub も呼ばないので、鍵は要らず、課金もされない。
-#   scripts/project-link-check.sh             イメージ yonabe:project-link をビルドしてから確かめる
+#   scripts/project-link-check.sh             イメージ action:project-link をビルドしてから確かめる
 #   scripts/project-link-check.sh --no-build  ビルドを飛ばす
 # 起こしたコンテナは、終わったときに名前で消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE=yonabe:project-link
-C="yonabe-project-link-$$"
+IMAGE=action:project-link
+C="action-project-link-$$"
 [ "${1:-}" = --no-build ] || docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null
 on_exit 'docker rm -f "$C" >/dev/null 2>&1 || true'
 docker run -d --platform linux/amd64 --name "$C" "$IMAGE" >/dev/null
@@ -44,11 +44,11 @@ said_of() { docker exec -u node "$C" node --input-type=module -e "import { readS
 as "$S" t-3 "printf '%s' '{\"prompt\":\"app の README\"}' | /opt/agent-cloud/project-hook.sh prompt" >/dev/null
 has "発言のときに、本人の文をスレッドごとに残す（#81）" '"typed":true,"text":"app の README"' "$(said_of t-3)"
 is "repo の会話の発言は残さない" "$(as /home/node/work/octo/app t-4 "printf '%s' '{\"prompt\":\"app\"}' | /opt/agent-cloud/project-hook.sh prompt"; said_of t-4)" null
-START='yonabe-project start octo/app --reason why'
+START='action-project start octo/app --reason why'
 out=$(as "$S" t-5 "$START; echo exit=\$?")
 has "名指しも find も無ければ始めず、find を求める（#81）" "no search has been run since that message" "$out"
 has "名指しも find も無ければ、終了コード2" "exit=2" "$out"
-as "$S" t-5 "yonabe-project find demo" >/dev/null
+as "$S" t-5 "action-project find demo" >/dev/null
 has "find が説明で当てた repo は始める（#81）" "Done: octo/app is chosen" "$(as "$S" t-5 "$START")"
 ex "node /opt/agent-cloud/projects.mjs take" >/dev/null
 as "$S" t-1 "printf '%s' '{\"prompt\":\"octo/app の README\"}' | /opt/agent-cloud/project-hook.sh prompt" >/dev/null
@@ -60,7 +60,7 @@ is "頼みは1件で、スレッドの id が入る" "$(ex "node /opt/agent-clou
 
 echo "## 戻した repo は、本人の最後の発言に名前があるときだけ --again で始める（#82）"
 said() { as "$S" t-2 "printf '%s' '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"$1\"}' | /opt/agent-cloud/project-hook.sh prompt"; }
-AGAIN='yonabe-project start octo/app --reason why --again; echo exit=$?'
+AGAIN='action-project start octo/app --reason why --again; echo exit=$?'
 said 'fix the demo' >/dev/null
 out=$(as "$S" t-2 "$AGAIN")
 has "名前の無い発言の後の --again は断る。終了コード2" "exit=2" "$out"
@@ -72,38 +72,38 @@ said 'octo/app' >/dev/null
 said 'something else' >/dev/null
 has "名前を挙げた発言の後に名前の無い発言が来れば、断る" "exit=2" "$(as "$S" t-2 "$AGAIN")"
 is "頼みは名前を挙げた後の1件だけ" "$(ex "node /opt/agent-cloud/projects.mjs take | node -e 'const v=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\"));console.log(v.length,v[0]?.repo,v[0]?.thread)'")" "1 octo/app t-2"
-is "道具と hook は node から書き換えられない" "$(ex 'for f in /opt/agent-cloud/projects.mjs /opt/agent-cloud/project-hook.sh /usr/local/bin/yonabe-project; do [ -w $f ] && echo $f; done; true')" ""
+is "道具と hook は node から書き換えられない" "$(ex 'for f in /opt/agent-cloud/projects.mjs /opt/agent-cloud/project-hook.sh /usr/local/bin/action-project; do [ -w $f ] && echo $f; done; true')" ""
 
-echo "## main 以外の台。t3 に渡した YONABE_ENTRANCE=0 を、claude が受け継いだ形（#71）"
-unit() { docker exec -u node -w "$1" -e T3CODE_THREAD_ID="$2" -e YONABE_ENTRANCE=0 "$C" /home/node/bin/claude -c "$3; true" 2>&1; }
+echo "## main 以外の台。t3 に渡した ACTION_ENTRANCE=0 を、claude が受け継いだ形（#71）"
+unit() { docker exec -u node -w "$1" -e T3CODE_THREAD_ID="$2" -e ACTION_ENTRANCE=0 "$C" /home/node/bin/claude -c "$3; true" 2>&1; }
 lacks() { if [[ "$3" == *"$2"* ]]; then ng "$1" "$3"; else ok "$1"; fi; }
 out=$(unit "$S" t-1 "$HOOK")
 has "台の No project の会話では、/action の Open へのリンクを出すよう伝える" "](/action)" "$out"
 has "台の No project の会話では、頼んだ文をコードブロックで返すよう伝える" "code block" "$out"
-lacks "台の No project の会話では、repo の選び方を伝えない" "yonabe-project start" "$out"
+lacks "台の No project の会話では、repo の選び方を伝えない" "action-project start" "$out"
 out=$(unit "$S" t-2 "$PROMPT; echo end=\$?")
 is "台では、戻した repo があっても発言のときに何も出さない" "$out" "end=0"
 out=$(unit "$S" t-1 "$START; echo exit=\$?")
 has "台からは頼めない。終了コード2で終える" "exit=2" "$out"
 has "台から頼むと、/action の Open へのリンクを出すよう返す" "](/action)" "$out"
 lacks "台から頼んでも、選んだとは返さない" "is chosen" "$out"
-has "台では find も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project find app; echo exit=\$?")"
-has "台では一覧も断る" "exit=2" "$(unit "$S" t-1 "yonabe-project; echo exit=\$?")"
-has "コマンドが自分の環境変数を消しても、祖先の claude の値で断る" "exit=2" "$(unit "$S" t-1 "env -u YONABE_ENTRANCE $START; echo exit=\$?")"
+has "台では find も断る" "exit=2" "$(unit "$S" t-1 "action-project find app; echo exit=\$?")"
+has "台では一覧も断る" "exit=2" "$(unit "$S" t-1 "action-project; echo exit=\$?")"
+has "コマンドが自分の環境変数を消しても、祖先の claude の値で断る" "exit=2" "$(unit "$S" t-1 "env -u ACTION_ENTRANCE $START; echo exit=\$?")"
 files=$(docker exec -u node "$C" ls -A /tmp/agent-cloud/project-start)
 is "台からの頼みは、ファイルを置かない" "$files" ""
 
 echo "## 設定のチャットの台。Worker が root で置く managed settings の drop-in に、設定の MCP の名前がある形（docs/11）"
-MCP_FILE=/etc/claude-code/managed-settings.d/50-yonabe-mcp.json
-docker exec -u root "$C" sh -c "umask 022; mkdir -p ${MCP_FILE%/*} && echo '{\"managedMcpServers\":{\"yonabe-settings\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/_yonabe/settings\"}}}' > $MCP_FILE"
+MCP_FILE=/etc/claude-code/managed-settings.d/50-action-mcp.json
+docker exec -u root "$C" sh -c "umask 022; mkdir -p ${MCP_FILE%/*} && echo '{\"managedMcpServers\":{\"action-settings\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/_action/settings\"}}}' > $MCP_FILE"
 out=$(unit "$S" t-1 "$HOOK")
 has "設定の台の No project の会話では、設定のチャットの文を伝える" "this is the settings chat" "$out"
 has "設定の台では、鍵とトークンを受けないよう伝える" "never accept one" "$out"
 has "設定の台では、設定を変えるのは本人の承認だけだと伝える" "Only the user can approve" "$out"
-lacks "設定の台では、repo の選び方を伝えない" "yonabe-project" "$out"
+lacks "設定の台では、repo の選び方を伝えない" "action-project" "$out"
 is "設定の台では、発言のときに何も出さない" "$(unit "$S" t-2 "$PROMPT; echo end=\$?")" "end=0"
 has "設定の台からは repo を頼めない。終了コード2で終える" "exit=2" "$(unit "$S" t-1 "$START; echo exit=\$?")"
-is "設定の台の印は、node から書き換えられない" "$(ex "for p in ${MCP_FILE%/*} $MCP_FILE; do [ -w \$p ] && echo \$p; done; grep -c yonabe-settings $MCP_FILE")" "1"
+is "設定の台の印は、node から書き換えられない" "$(ex "for p in ${MCP_FILE%/*} $MCP_FILE; do [ -w \$p ] && echo \$p; done; grep -c action-settings $MCP_FILE")" "1"
 docker exec -u root "$C" sh -c "umask 022; echo '{\"managedMcpServers\":{\"notes\":{\"type\":\"http\",\"url\":\"https://mcp-gateway.internal/notes\"}}}' > $MCP_FILE"
 lacks "外部の MCP だけを置いた台では、設定のチャットの文を出さない" "settings chat" "$(unit "$S" t-1 "$HOOK")"
 docker exec -u root "$C" rm -f "$MCP_FILE"
@@ -145,9 +145,9 @@ has "t3 thread start がスレッドの id を返す" "mcp:" "$T"
 head_of() { ex "node /tmp/mcp.mjs t3_thread_read '{\"threadId\":\"$T\",\"limit\":1,\"runLimit\":1}' | node -e 'const t=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")).thread;console.log(String(t[process.argv[1]]))' $1"; }
 for _ in $(seq 60); do case "$(head_of status)" in running|queued|starting|preparing|waiting) sleep 1 ;; *) break ;; esac; done
 is "アーカイブの前は archived が false" "$(head_of archived)" false
-has "/ws に thread.archive を送ると Success が返る" '"_tag":"Success"' "$(ex "node /tmp/ws.mjs '$T' yonabe:check:1")"
+has "/ws に thread.archive を送ると Success が返る" '"_tag":"Success"' "$(ex "node /tmp/ws.mjs '$T' action:check:1")"
 is "アーカイブの後は archived が true" "$(head_of archived)" true
-has "もう一度送ると「is already archived」で断る（lib/links.ts の archiveFailure が読む文）" "is already archived" "$(ex "node /tmp/ws.mjs '$T' yonabe:check:2")"
+has "もう一度送ると「is already archived」で断る（lib/links.ts の archiveFailure が読む文）" "is already archived" "$(ex "node /tmp/ws.mjs '$T' action:check:2")"
 is "アーカイブしたスレッドは一覧に出ない" "$(ex "node /tmp/mcp.mjs t3_thread_list '{\"allProjects\":true,\"limit\":100}' | grep -cF '$T' || true")" 0
 has "スレッドの link の道は /threads/<環境>/<スレッド>" "/threads/" "$(head_of link)"
 has "無いスレッドを読むと thread_not_found で断る（lib/links.ts の saysNoThread が読む code）" '\"code\":\"thread_not_found\"' "$(ex "node /tmp/mcp.mjs t3_thread_read '{\"threadId\":\"mcp:none\",\"limit\":1,\"runLimit\":1}'")"

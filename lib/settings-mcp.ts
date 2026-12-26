@@ -17,9 +17,9 @@ const MAX_BODY = 64 * 1024;
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 const PROPOSES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
 const INSTRUCTIONS =
-  "Tools to read the settings of this Yonabe and to propose changes to them: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
-  "The propose_ tools change nothing. Each one creates a proposal that only the user can approve, on a page of the Yonabe site. Tell the user the path it returns, and never say a setting changed before get_change says applied. " +
-  "No tool returns the value of a key or a token, and none takes one. When the user wants to enter, replace or delete a key or a token, or add or remove an MCP server, send them to the Yonabe page (/action). Never ask the user to paste a secret into this chat.";
+  "Tools to read the settings of this action and to propose changes to them: the limits that stop containers, the default model, the registered MCP servers and which tools are allowed, and whether a Claude credential and GitHub tokens are saved. " +
+  "The propose_ tools change nothing. Each one creates a proposal that only the user can approve, on a page of the action site. Tell the user the path it returns, and never say a setting changed before get_change says applied. " +
+  "No tool returns the value of a key or a token, and none takes one. When the user wants to enter, replace or delete a key or a token, or add or remove an MCP server, send them to the action page (/action). Never ask the user to paste a secret into this chat.";
 const PROPOSAL = " This changes nothing by itself: it returns approveAt, a page where the user approves or dismisses the change. A proposal expires after 10 minutes.";
 
 function server(backend: SettingsBackend, from: EgressFrom) {
@@ -32,9 +32,9 @@ function server(backend: SettingsBackend, from: EgressFrom) {
   read(
     "get_settings",
     "Get the settings",
-    "Read the limits that stop containers (hours a month, hours for one session, idle minutes, idle minutes after API runs, parallel runs, minutes for one run): the value in use, the value in the config file, whether it was set on the Yonabe page, and the range the page accepts. Also the container limit and the default model with the models to choose from.",
+    "Read the limits that stop containers (hours a month, hours for one session, idle minutes, idle minutes after API runs, parallel runs, minutes for one run): the value in use, the value in the config file, whether it was set on the action page, and the range the page accepts. Also the container limit and the default model with the models to choose from.",
   );
-  read("list_mcp_servers", "List MCP servers", "List the external MCP servers registered on the Yonabe page: name, URL, how it signs in, each tool with whether it is read-only and allowed, whether API runs may use it, and the sign-in state. No tokens.");
+  read("list_mcp_servers", "List MCP servers", "List the external MCP servers registered on the action page: name, URL, how it signs in, each tool with whether it is read-only and allowed, whether API runs may use it, and the sign-in state. No tokens.");
   read("get_credentials", "Get which credentials are saved", "Read whether a Claude credential is saved (its kind and when) and which GitHub tokens are saved (owner, kind, when, which is the default). The values are never returned.");
   read(
     "get_status",
@@ -46,7 +46,7 @@ function server(backend: SettingsBackend, from: EgressFrom) {
   propose(
     "propose_limits",
     "Propose new limits",
-    "Propose new values for the limits that stop containers. Pass only the limits to change; null puts a limit back to the config file value. A value can be lowered down to its min. It can be raised up to chatCanRaiseTo from get_settings (twice the config file value); the user sets anything higher on the Yonabe page. The number of containers and the disabled switch cannot be changed here.",
+    "Propose new values for the limits that stop containers. Pass only the limits to change; null puts a limit back to the config file value. A value can be lowered down to its min. It can be raised up to chatCanRaiseTo from get_settings (twice the config file value); the user sets anything higher on the action page. The number of containers and the disabled switch cannot be changed here.",
     z.strictObject(Object.fromEntries(LIMIT_KEYS.map((k) => [k, limit]))),
   );
   propose("propose_default_model", "Propose the default model", "Propose the default model for new conversations and API runs. Pass one of the choices from get_settings, or null for the built-in default.", z.strictObject({ model: z.enum(MODEL_CHOICES).nullable() }));
@@ -68,7 +68,7 @@ const rpcError = (id: string | number, message: string) => Response.json({ jsonr
 
 /** 断るときも HTTP は 200 にする。401 と 403 を返すと、Claude Code はそのサーバを認証待ちにする（lib/mcp-gateway.ts と同じ） */
 async function refuse(req: Request): Promise<Response> {
-  if (req.method !== "POST") return new Response("Yonabe: this endpoint has no event stream\n", { status: 405, headers: { allow: "POST" } });
+  if (req.method !== "POST") return new Response("action: this endpoint has no event stream\n", { status: 405, headers: { allow: "POST" } });
   const text = req.headers.get("content-encoding") ? null : await readText(req.body, MAX_BODY);
   let id: unknown;
   try {

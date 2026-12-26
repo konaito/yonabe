@@ -118,7 +118,7 @@ export class FakeOAuth {
   }
 
   private consent(url: URL): Response {
-    const html = `<!doctype html><meta charset="utf-8"><title>Fake service</title><h1>Fake service</h1><p>Yonabe wants to read your pages.</p><form method="post"><button id="allow" name="answer" value="allow">Allow</button> <button id="deny" name="answer" value="deny">Deny</button></form>`;
+    const html = `<!doctype html><meta charset="utf-8"><title>Fake service</title><h1>Fake service</h1><p>action wants to read your pages.</p><form method="post"><button id="allow" name="answer" value="allow">Allow</button> <button id="deny" name="answer" value="deny">Deny</button></form>`;
     return this.clients.has(url.searchParams.get("client_id") ?? "") ? new Response(html, { headers: { "content-type": "text/html" } }) : new Response("unknown client", { status: 400 });
   }
 
@@ -244,7 +244,7 @@ export class FakeOAuth {
 if (import.meta.main) {
   const [port, cert, key, style] = process.argv.slice(2);
   const fake = new FakeOAuth(`https://mcp.127.0.0.1.nip.io:${port}`);
-  // Yonabe が access_type=offline を付けるのは、発行者が Google のときだけ。手元の名前では付かないので、ここでは求めない
+  // action が access_type=offline を付けるのは、発行者が Google のときだけ。手元の名前では付かないので、ここでは求めない
   if (style === "google") fake.likeGoogle().offlineOnly = false;
   Bun.serve({ hostname: "127.0.0.1", port: Number(port), tls: { cert: Bun.file(cert), key: Bun.file(key) }, fetch: (r) => fake.fetch(r) });
   console.log(fake.mcp);

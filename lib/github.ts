@@ -44,7 +44,7 @@ async function request(path: string, token: string, fetchFn: typeof fetch, init:
       headers: {
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
-        "user-agent": "yonabe",
+        "user-agent": "action",
         authorization: `Bearer ${token}`,
         ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
       },

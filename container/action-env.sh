@@ -1,7 +1,7 @@
 #!/bin/sh
-# repo ごとの環境変数を Claude Code が扱う道具（/usr/local/bin/yonabe-env）。値は読まず、出さない。
-#   yonabe-env [list]         この repo と、Yonabe の画面で保存した変数の名前
-#   yonabe-env need NAME...   足りない変数の名前を Yonabe に知らせる。Durable Object が見回りで拾い、画面のその repo に出す
+# repo ごとの環境変数を Claude Code が扱う道具（/usr/local/bin/action-env）。値は読まず、出さない。
+#   action-env [list]         この repo と、action の画面で保存した変数の名前
+#   action-env need NAME...   足りない変数の名前を action に知らせる。Durable Object が見回りで拾い、画面のその repo に出す
 # repo の決め方は SessionStart の hook（repo-env-hook.sh --repo）と同じ。run のスレッドの repo は、Durable Object が run の記録から決め直す。
 # 入力の名前は文に写さない。名前の欄に値を書き間違えたときに、値が Claude の文脈に出ないようにするため
 export LC_ALL=C
@@ -16,13 +16,13 @@ RESERVED="PATH HOME USER LOGNAME SHELL PWD OLDPWD SHLVL IFS PS4 ENV CDPATH TMPDI
 RESERVED_PREFIX="GIT_ GH_ ANTHROPIC_ CLAUDE T3CODE_ ACTION_ YONABE_ AGENT_CLOUD_ LD_ BASH"
 
 usage() {
-  echo "usage: yonabe-env [list] | yonabe-env need NAME..." >&2
+  echo "usage: action-env [list] | action-env need NAME..." >&2
   exit 2
 }
 
 repo_or_exit() {
   repo=$("$HOOK" --repo) && [ -n "$repo" ] && return 0
-  echo "yonabe-env: could not tell the GitHub repository (run it inside a clone whose origin is on github.com)" >&2
+  echo "action-env: could not tell the GitHub repository (run it inside a clone whose origin is on github.com)" >&2
   exit 1
 }
 
@@ -50,18 +50,18 @@ need() {
   names=""
   for n in "$@"; do
     if ! valid_name "$n"; then
-      echo "yonabe-env: a name is not valid (use letters, digits and _, not starting with a digit)" >&2
+      echo "action-env: a name is not valid (use letters, digits and _, not starting with a digit)" >&2
       exit 2
     fi
     if reserved "$n"; then
-      echo "yonabe-env: Yonabe does not accept the name $n, because it would change how Yonabe or its guard works. Nothing was reported. Use another name in the code, or tell the user." >&2
+      echo "action-env: action does not accept the name $n, because it would change how action or its guard works. Nothing was reported. Use another name in the code, or tell the user." >&2
       exit 2
     fi
     case " $names " in *" $n "*) ;; *) names="${names:+$names }$n" ;; esac
   done
   set -- $names
   if [ $# -gt "$MAX_NAMES" ]; then
-    echo "yonabe-env: at most $MAX_NAMES names at a time" >&2
+    echo "action-env: at most $MAX_NAMES names at a time" >&2
     exit 2
   fi
   repo_or_exit
@@ -79,20 +79,20 @@ need() {
   tmp=$(mktemp "$NEED/.need.XXXXXX") || exit 1
   if ! { printf '%s\n' "$json" >"$tmp" && mv -f "$tmp" "$NEED/$at-${tmp##*.}.json"; }; then
     rm -f "$tmp"
-    echo "yonabe-env: could not record the names" >&2
+    echo "action-env: could not record the names" >&2
     exit 1
   fi
-  echo "Reported the missing variables for $repo to Yonabe: $*"
-  echo "Ask the user to save them for $repo in the Yonabe web UI. Once saved, they are available from the next Bash command in this same session."
+  echo "Reported the missing variables for $repo to action: $*"
+  echo "Ask the user to save them for $repo in the action web UI. Once saved, they are available from the next Bash command in this same session."
 }
 
 . /opt/agent-cloud/agent-context.sh
 agent_context
-claude_only yonabe-env
+claude_only action-env
 
 case "${1:-list}" in
   list) [ $# -le 1 ] || usage; list ;;
   need) shift; need "$@" ;;
-  -h|--help) echo "usage: yonabe-env [list] | yonabe-env need NAME..."; exit 0 ;;
+  -h|--help) echo "usage: action-env [list] | action-env need NAME..."; exit 0 ;;
   *) usage ;;
 esac

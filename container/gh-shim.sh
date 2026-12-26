@@ -44,7 +44,7 @@ file="$DIR/default"
 if [ -n "$key" ]; then
   if [ -s "$DIR/tokens/$key" ]; then file="$DIR/tokens/$key"
   elif [ -s "$DIR/tokens/_any" ]; then file="$DIR/tokens/_any"
-  else echo "Yonabe: no GitHub token for ${owner}. Trying the default token. For private repositories and writes, add one on the Yonabe page with ${owner} as the owner" >&2
+  else echo "action: no GitHub token for ${owner}. Trying the default token. For private repositories and writes, add one on the action page with ${owner} as the owner" >&2
   fi
 fi
 GH_TOKEN=$(cat "$file")

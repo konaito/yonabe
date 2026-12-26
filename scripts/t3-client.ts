@@ -25,7 +25,7 @@ const HASHED = /^assets\/.+-[\w-]{8}\.[^/]+$/;
 /** subresource integrity と同じ形（sha256-<base64>）。16進は repo の「32 桁か 64 桁の ID」の検査に当たる */
 export const integrity = (data: Uint8Array) => `sha256-${createHash("sha256").update(data).digest("base64")}`;
 const fromHex = (hex: string) => `sha256-${Buffer.from(hex, "hex").toString("base64")}`;
-const cacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "yonabe", "t3");
+const cacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "action", "t3");
 const readLock = (): T3ClientLock => JSON.parse(readFileSync(LOCK, "utf8"));
 const served = (path: string) => !path.startsWith(".vite/");
 
@@ -77,7 +77,7 @@ async function extractClient(lock: Pick<T3ClientLock, "version" | "archive" | "s
     console.error(`t3-client: downloading ${lock.archive}`);
     await download(`${RELEASES}/v${lock.version}/${lock.archive}`, archive, lock.sha256);
   }
-  const work = mkdtempSync(join(tmpdir(), "yonabe-t3-client-"));
+  const work = mkdtempSync(join(tmpdir(), "action-t3-client-"));
   untar(archive, work);
   const dir = join(work, "client");
   if (!existsSync(join(dir, "index.html"))) throw new Error(`${lock.archive} has no client/index.html`);
@@ -210,7 +210,7 @@ export function outputProblem(output: string): string | null {
 export function t3ClientPlugin(): import("vite").Plugin {
   let ready: Promise<unknown> | null = null;
   return {
-    name: "yonabe-t3-client",
+    name: "action-t3-client",
     async config() {
       ready ??= ensureT3Client();
       await ready;

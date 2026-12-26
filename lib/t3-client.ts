@@ -56,7 +56,7 @@ export function isNavigation(req: Request): boolean {
 }
 
 /** 直す前にコンテナが書き換えた immutable の JS が、ブラウザのキャッシュに残っていれば消す。消したことを Cookie で覚え、1回だけ送る */
-export const CACHE_CLEARED_COOKIE = "yonabe-cache-cleared";
+export const CACHE_CLEARED_COOKIE = "action-cache-cleared";
 const CACHE_CLEARED = "ghsa-78gf";
 const cacheCleared = (req: Request) =>
   (req.headers.get("cookie") ?? "")

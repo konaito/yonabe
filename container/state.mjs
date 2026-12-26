@@ -114,7 +114,7 @@ function moved(since) {
 const DETAIL_TYPES = ["command_execution", "file_change", "dynamic_tool", "subagent", "handoff", "notification", "checkpoint"];
 const STRING_MAX = 64 * 1024;
 const ITEMS_MAX = 2 * 1024 * 1024;
-const CUT = "\n(cut by Yonabe)";
+const CUT = "\n(cut by action)";
 
 function shorten(v, onCut) {
   if (typeof v === "string") {
@@ -190,7 +190,7 @@ function codexAuthAt() {
   }
 }
 
-/** yonabe-env need が置いた足りない変数の名前（repo-env.mjs）。読めなくてもターンの数は返す */
+/** action-env need が置いた足りない変数の名前（repo-env.mjs）。読めなくてもターンの数は返す */
 function envNeed() {
   try {
     return take();
@@ -199,7 +199,7 @@ function envNeed() {
   }
 }
 
-/** yonabe-project start が置いた頼み（projects.mjs）。読めなくてもターンの数は返す */
+/** action-project start が置いた頼み（projects.mjs）。読めなくてもターンの数は返す */
 function projectStarts() {
   try {
     return takeStarts();

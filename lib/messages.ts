@@ -13,7 +13,7 @@ type Pair = readonly [en: string, ja: string];
 const ERRORS = {
   // 要求の形
   no_route: ["No such path or method", "その道か method はありません"],
-  relay_code_refused: ["Yonabe does not let this page load the container's answer as a script, worker or style", "Yonabe: コンテナの答えを、この画面の script、worker、style として読ませません"],
+  relay_code_refused: ["action does not let this page load the container's answer as a script, worker or style", "action: コンテナの答えを、この画面の script、worker、style として読ませません"],
   invalid_body: ["The body must be a JSON object", "本文は JSON のオブジェクトにしてください"],
   unknown_field: ["Unknown field: {name}", "知らない項目です: {name}"],
   url_invalid: [
@@ -40,7 +40,7 @@ const ERRORS = {
   // API トークン
   api_token_missing: ["API token required. Send Authorization: Bearer yon_…", "API トークンがありません。Authorization: Bearer yon_… を付けてください"],
   api_token_malformed: ["The API token is not in the right format", "API トークンの形が違います"],
-  api_token_rejected: ["This API token does not work. It was deleted, or belongs to another Yonabe", "この API トークンは使えません。消されたか、別の Yonabe のものです"],
+  api_token_rejected: ["This API token does not work. It was deleted, or belongs to another action", "この API トークンは使えません。消されたか、別の action のものです"],
   api_token_name_invalid: ["Enter a name of up to 40 characters", "名前は40文字までで入れてください"],
   api_token_repo_invalid: ["Enter the default repository as owner/repo", "既定の repo は owner/repo の形で入れてください"],
   api_token_limit: ["You can have up to 20 API tokens. Delete one you do not use", "API トークンは20本までです。使わないものを消してください"],
@@ -52,12 +52,12 @@ const ERRORS = {
   api_token_text_flag_invalid: ["text must be true or false", "text は true か false にしてください"],
   api_token_default_outside: ["Add the default repository ({repo}) to the allowed repositories", "既定の repo（{repo}）を許す repo に入れてください"],
   api_token_out_of_scope: [
-    "{repo} is not among this API token's allowed repositories. Add it to the token under API tokens on the Yonabe page",
-    "{repo} はこの API トークンの範囲の外です。Yonabe の画面の「API トークン」で、このトークンの許す repo に足してください",
+    "{repo} is not among this API token's allowed repositories. Add it to the token under API tokens on the action page",
+    "{repo} はこの API トークンの範囲の外です。action の画面の「API トークン」で、このトークンの許す repo に足してください",
   ],
   api_token_no_text: [
-    "This API token does not accept text. To send text, turn on Accept text for the token under API tokens on the Yonabe page",
-    "この API トークンは持ち主の文（text）を受けません。送るなら、Yonabe の画面の「API トークン」で、このトークンの「文を受ける」を選んでください",
+    "This API token does not accept text. To send text, turn on Accept text for the token under API tokens on the action page",
+    "この API トークンは持ち主の文（text）を受けません。送るなら、action の画面の「API トークン」で、このトークンの「文を受ける」を選んでください",
   ],
 
   // Claude の認証
@@ -79,8 +79,8 @@ const ERRORS = {
   github_token_not_saved: ["{reason}. Nothing was saved", "{reason}。保存していません"],
   github_token_not_found: ["That token does not exist", "そのトークンはありません"],
   github_token_missing: [
-    "No GitHub token for {owner}. Add one on the Yonabe page with {owner} as the owner",
-    "「{owner}」に使う GitHub のトークンがありません。Yonabe の画面で owner を「{owner}」にして足してください",
+    "No GitHub token for {owner}. Add one on the action page with {owner} as the owner",
+    "「{owner}」に使う GitHub のトークンがありません。action の画面で owner を「{owner}」にして足してください",
   ],
   github_unreachable: ["Could not reach GitHub", "GitHub に届きませんでした"],
   github_unauthorized: ["GitHub rejected this token. It has expired or was revoked", "このトークンは GitHub に受け付けられませんでした。期限が切れているか、取り消されています"],
@@ -117,8 +117,8 @@ const ERRORS = {
 
   // 外部の MCP のサーバへのログイン（OAuth）
   mcp_oauth_unsupported: [
-    "This server does not offer a sign-in that Yonabe can use. If the service gives you a token, enter it and add the server again",
-    "このサーバには、Yonabe が使える形のログインがありません。サービスでトークンを作れるなら、トークンを入れて足してください",
+    "This server does not offer a sign-in that action can use. If the service gives you a token, enter it and add the server again",
+    "このサーバには、action が使える形のログインがありません。サービスでトークンを作れるなら、トークンを入れて足してください",
   ],
   mcp_oauth_no_registration: [
     "This service does not accept new apps automatically. Create an OAuth client on the service, and paste its client ID and secret",
@@ -130,35 +130,35 @@ const ERRORS = {
     "サービスが、クライアントの ID か secret を断りました。値を確かめるか、クライアントを作り直して貼ってください。保存していません",
   ],
   mcp_oauth_client_user_mismatch: [
-    "This client works only for the Google account that created it, because it was made in Personal mode. Choose that account, or go back to the Yonabe page, choose Paste another client, and paste a client made for several accounts. Nothing was saved",
-    "このクライアントは Personal mode で作ったものなので、作った Google のアカウントでしか使えません。そのアカウントを選ぶか、Yonabe の画面に戻って「別のクライアントを貼る」を選び、複数のアカウント用に作ったクライアントを貼ってください。保存していません",
+    "This client works only for the Google account that created it, because it was made in Personal mode. Choose that account, or go back to the action page, choose Paste another client, and paste a client made for several accounts. Nothing was saved",
+    "このクライアントは Personal mode で作ったものなので、作った Google のアカウントでしか使えません。そのアカウントを選ぶか、action の画面に戻って「別のクライアントを貼る」を選び、複数のアカウント用に作ったクライアントを貼ってください。保存していません",
   ],
-  mcp_oauth_registration_refused: ["The service refused to register Yonabe ({status}). Nothing was saved", "サービスが Yonabe の登録を断りました（{status}）。保存していません"],
+  mcp_oauth_registration_refused: ["The service refused to register action ({status}). Nothing was saved", "サービスが action の登録を断りました（{status}）。保存していません"],
   mcp_oauth_url_refused: [
-    "The sign-in settings of this server point to an address that is not a public https URL, so Yonabe stopped. Nothing was saved",
+    "The sign-in settings of this server point to an address that is not a public https URL, so action stopped. Nothing was saved",
     "このサーバのログインの設定に、公開された https の URL でない宛先が書かれていたので、止めました。保存していません",
   ],
   mcp_oauth_unreachable: ["Could not reach the server or its sign-in service. Nothing was saved. Try again in a minute", "サーバか、そのログインのサービスに届きませんでした。保存していません。1分ほど待って、もう一度試してください"],
-  mcp_oauth_unreadable: ["The sign-in service sent an answer that Yonabe could not read. Nothing was saved", "ログインのサービスの応答を読めませんでした。保存していません"],
+  mcp_oauth_unreadable: ["The sign-in service sent an answer that action could not read. Nothing was saved", "ログインのサービスの応答を読めませんでした。保存していません"],
   mcp_oauth_state_invalid: [
-    "This sign-in expired, was already used, or started in another browser. Go back to the Yonabe page and connect again",
-    "このログインは、時間が切れたか、もう使われたか、別のブラウザで始めたものです。Yonabe の画面に戻って、もう一度つないでください",
+    "This sign-in expired, was already used, or started in another browser. Go back to the action page and connect again",
+    "このログインは、時間が切れたか、もう使われたか、別のブラウザで始めたものです。action の画面に戻って、もう一度つないでください",
   ],
   mcp_oauth_issuer_mismatch: ["The answer came from a different sign-in service than the one you were sent to. Nothing was saved", "ログインの画面を開いたサービスとは、別のサービスから応答が届きました。保存していません"],
   mcp_oauth_denied: ["Access was not allowed on the service's page. Nothing was saved", "サービスの画面で許可されませんでした。保存していません"],
   mcp_oauth_refused: ["The service ended the sign-in with an error ({reason}). Nothing was saved", "サービスがログインをエラーで終えました（{reason}）。保存していません"],
-  mcp_oauth_exchange_refused: ["The service did not give Yonabe a token ({reason}). Nothing was saved", "サービスがトークンを渡しませんでした（{reason}）。保存していません"],
+  mcp_oauth_exchange_refused: ["The service did not give action a token ({reason}). Nothing was saved", "サービスがトークンを渡しませんでした（{reason}）。保存していません"],
 
   // 起動、停止、repo を開く
-  disabled: ["Starting is turned off (disabled in yonabe.config.json)", "起動は止めてあります（yonabe.config.json の disabled）"],
+  disabled: ["Starting is turned off (disabled in action.config.json)", "起動は止めてあります（action.config.json の disabled）"],
   month_limit: ["This month's container hours have reached the limit ({hours} hours)", "今月のコンテナの時間が上限（{hours}時間）に届いています"],
   container_limit: ["The limit of {max} running containers is reached. Stop one and try again", "同時に動かせるコンテナの上限（{max}台）まで動いています。どれかを止めてからもう一度押してください"],
   container_id_invalid: ["The container id is not valid", "コンテナの id の形が違います"],
   environment_conflict: ["Container {other} already uses the same T3 Code environment id", "同じ T3 Code の environment id を、コンテナ {other} がすでに使っています"],
   not_running: ["Not running", "動いていません"],
-  stopping: ["Yonabe is stopping. Try again once it has stopped", "止めているところです。止まってからもう一度押してください"],
-  stopped: ["Yonabe is stopped", "Yonabe: 止まっています"],
-  container_unreachable: ["Yonabe could not reach the container", "Yonabe: コンテナに届きませんでした"],
+  stopping: ["action is stopping. Try again once it has stopped", "止めているところです。止まってからもう一度押してください"],
+  stopped: ["action is stopped", "action: 止まっています"],
+  container_unreachable: ["action could not reach the container", "action: コンテナに届きませんでした"],
   repo_container_limit: [
     "Up to {max} containers can run at once, and {running} are running: {main} for conversations without a project, {runs} for API runs and {chats} for repository conversations. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
     "同時に動かせるコンテナは{max}台までで、いまはプロジェクトの無い会話の台{main}台と、API の run の台{runs}台と、repo の会話の台{chats}台の、合わせて{running}台が動いています。使われていない台がしばらくして止まるのを待つか、この画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度押してください",
@@ -169,16 +169,16 @@ const ERRORS = {
   change_model_invalid: ["Choose one of the models that get_settings lists, or null for the default", "get_settings が返すモデルのどれかを選んでください。null なら最初の値に戻します"],
   change_not_found: ["There is no such settings change", "その設定の変更の案がありません"],
   change_raise_too_high: [
-    "The settings chat can raise {name} to {max} at most, twice the value in the config file. To go higher, enter it on the Yonabe page",
-    "設定のチャットから上げられる {name} は {max} までです（設定ファイルの値の2倍）。それより上げるときは、Yonabe の画面で入れてください",
+    "The settings chat can raise {name} to {max} at most, twice the value in the config file. To go higher, enter it on the action page",
+    "設定のチャットから上げられる {name} は {max} までです（設定ファイルの値の2倍）。それより上げるときは、action の画面で入れてください",
   ],
   change_stale: [
     "The settings changed after this was proposed, so nothing was changed. Ask the settings chat to propose it again",
     "案を出した後に設定が変わったので、何も変えていません。設定のチャットで、もう一度頼んでください",
   ],
   change_too_many: [
-    "{max} changes are already waiting for approval. Approve or dismiss them on the Yonabe page first",
-    "承認を待つ変更が、もう{max}件あります。先に Yonabe の画面で承認するか、やめてください",
+    "{max} changes are already waiting for approval. Approve or dismiss them on the action page first",
+    "承認を待つ変更が、もう{max}件あります。先に action の画面で承認するか、やめてください",
   ],
   settings_chat_container_limit: [
     "Up to {max} containers can run at once, and {running} are running. Wait until one stops after a while without use, press Save and stop on this page to stop them all, or raise limits.containers, then try again",
@@ -234,8 +234,8 @@ const ERRORS = {
   ],
   task_lost: ["The command's state was lost in the container", "コンテナの中で命令の状態が見つからなくなりました"],
   task_needs_env: [
-    "Did not run because these repository environment variables are not set: {names}. Save them on the Yonabe page and start the task again",
-    "repo の環境変数が足りないので走らせませんでした: {names}。Yonabe の画面で保存してから、もう一度頼んでください",
+    "Did not run because these repository environment variables are not set: {names}. Save them on the action page and start the task again",
+    "repo の環境変数が足りないので走らせませんでした: {names}。action の画面で保存してから、もう一度頼んでください",
   ],
   container_stopping: ["The container is stopping. Send this again in about a minute", "コンテナを止めている途中です。1分ほど待って送り直してください"],
   claude_limit_hold: [
@@ -266,14 +266,14 @@ const ERRORS = {
   link_source_running: ["Not started, because the first conversation did not finish its turn", "元の会話のターンが終わらなかったので、始めませんでした"],
   link_start_interrupted: ["Starting in the repository was interrupted twice, so it was stopped", "repo で始める途中で2回切れたので、止めました"],
   link_update_interrupted: [
-    "Not started, because Yonabe was updated while the session in the repository was starting. This conversation is unchanged. Ask again to start it",
-    "repo のセッションを始めている途中で Yonabe が更新されたので、始めませんでした。この会話はそのまま残っています。もう一度頼むと始まります",
+    "Not started, because action was updated while the session in the repository was starting. This conversation is unchanged. Ask again to start it",
+    "repo のセッションを始めている途中で action が更新されたので、始めませんでした。この会話はそのまま残っています。もう一度頼むと始まります",
   ],
   link_stopped: ["The container stopped before the session in the repository started", "repo のセッションが始まる前にコンテナが止まりました"],
   link_target_running: ["The session in the repository did not stop in time", "repo のセッションが時間内に止まりませんでした"],
   link_container_limit: [
-    "Up to {max} containers can run at once, and {running} are running: this one, {runs} for API runs and {chats} for other conversations. Wait until one stops after a while without use, press Save and stop on the Yonabe page to stop them all, or raise limits.containers, then ask again",
-    "同時に動かせるコンテナは{max}台までで、いまはこの会話の台と、API の run の台{runs}台と、ほかの会話の台{chats}台の、合わせて{running}台が動いています。使われていない台がしばらくして止まるのを待つか、Yonabe の画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度頼んでください",
+    "Up to {max} containers can run at once, and {running} are running: this one, {runs} for API runs and {chats} for other conversations. Wait until one stops after a while without use, press Save and stop on the action page to stop them all, or raise limits.containers, then ask again",
+    "同時に動かせるコンテナは{max}台までで、いまはこの会話の台と、API の run の台{runs}台と、ほかの会話の台{chats}台の、合わせて{running}台が動いています。使われていない台がしばらくして止まるのを待つか、action の画面の「保存して止める」で全部を止めるか、limits.containers を上げてから、もう一度頼んでください",
   ],
   link_source_unreadable: ["Not started, because the first conversation could not be read. Its container is not running", "元の会話を読めなかったので、始めませんでした。元の会話のコンテナが動いていません"],
   t3_settings_unreadable: ["The T3 Code settings could not be read", "T3 Code の設定を読めませんでした"],
@@ -287,12 +287,12 @@ const ERRORS = {
     "This session is no longer in T3 Code. It was deleted there, or could not be restored from the backup",
     "このセッションは T3 Code から消えています。画面で消したか、退避から戻せませんでした",
   ],
-  transcript_missing: ["Yonabe has no copy of this conversation, or of this part of it", "この会話か、この部分の写しがありません"],
+  transcript_missing: ["action has no copy of this conversation, or of this part of it", "この会話か、この部分の写しがありません"],
   transcript_read_only: [
     "Not sent. This is a copy, and the container is stopped. Copy your text, press \"Start and continue\" at the top, and send it there",
     "送っていません。止まっている会話の写しです。書いた文をコピーし、上の「起こして続ける」を押してから、開いた画面で送ってください",
   ],
-  environment_not_found: ["No container has this conversation. Open it from the history in Yonabe", "この会話のコンテナが見つかりません。Yonabe の履歴から開いてください"],
+  environment_not_found: ["No container has this conversation. Open it from the history in action", "この会話のコンテナが見つかりません。action の履歴から開いてください"],
   session_other_container: [
     "This session runs in another container. Opening it from the history is not supported yet",
     "このセッションは別のコンテナで動いています。履歴からはまだ開けません",
@@ -309,8 +309,8 @@ const ERRORS = {
   run_queue_timeout: ["Could not start within {hours} hours, because the containers were in use", "コンテナが空かず、{hours}時間以内に始められませんでした"],
   run_needs_input: ["Stopped because it kept waiting for an answer. Open the thread to continue", "人の答えを待つ状態が続いたので止めました。スレッドを開けば続きを頼めます"],
   run_needs_env: [
-    "Stopped because these repository environment variables are not set: {names}. Save them on the Yonabe page and the run continues in the same thread",
-    "repo の環境変数が足りないので止めました: {names}。Yonabe の画面で保存すると、同じスレッドで続きます",
+    "Stopped because these repository environment variables are not set: {names}. Save them on the action page and the run continues in the same thread",
+    "repo の環境変数が足りないので止めました: {names}。action の画面で保存すると、同じスレッドで続きます",
   ],
   run_without_pr: ["No pull request was opened", "PR が出ませんでした"],
   run_without_pr_reply: ["No pull request was opened. Last reply: {reply}", "PR が出ませんでした。最後の返事: {reply}"],
@@ -334,8 +334,8 @@ const ERRORS = {
   // repo の環境変数
   env_name_invalid: ["Enter a name of letters, digits and _, not starting with a digit, up to 128 characters", "名前は英字、数字、_ で、数字で始めず、128文字までにしてください"],
   env_name_reserved: [
-    "{name} cannot be set here because it would change how Yonabe or its guard works. Use another name. GitHub tokens go in the GitHub section",
-    "{name} は Yonabe や歯止めの動きを変えてしまうので、ここには置けません。別の名前にしてください。GitHub のトークンは GitHub の欄に入れてください",
+    "{name} cannot be set here because it would change how action or its guard works. Use another name. GitHub tokens go in the GitHub section",
+    "{name} は action や歯止めの動きを変えてしまうので、ここには置けません。別の名前にしてください。GitHub のトークンは GitHub の欄に入れてください",
   ],
   env_value_invalid: ["Enter a value. It cannot contain a NUL character", "値を入れてください。NUL の文字は使えません"],
   env_value_too_long: ["A value can be up to {max} KiB", "値は{max}KiBまでです"],
@@ -355,14 +355,14 @@ const HTML = {
   stop: ["Save and stop", "保存して止める"],
   chat_title: ["Settings chat", "設定のチャット"],
   chat_note: [
-    "Ask about the settings of this Yonabe in a conversation: the limits, the default model, the MCP servers, and which keys and tokens are saved. You can also ask it to change the limits, the default model, and which MCP tools are allowed. The chat only proposes a change, and nothing changes until you approve it on a page of this site. It runs in its own container, which counts toward the container limit and this month's hours and stops after a while without a turn. Do not paste keys or tokens into the chat. Enter them on this page.",
-    "この Yonabe の設定を、会話でたずねられます。上限、既定のモデル、MCP のサーバ、保存してある鍵とトークンの種類が分かります。上限、既定のモデル、MCP の道具の許可は、変更も頼めます。チャットは変更の案を作るだけで、この画面から承認するまで設定は変わりません。専用のコンテナで動き、同時に動かせる台数と今月の時間に数えます。ターンが無ければ、しばらくして止まります。鍵とトークンはチャットに貼らず、この画面の欄に入れてください。",
+    "Ask about the settings of this action in a conversation: the limits, the default model, the MCP servers, and which keys and tokens are saved. You can also ask it to change the limits, the default model, and which MCP tools are allowed. The chat only proposes a change, and nothing changes until you approve it on a page of this site. It runs in its own container, which counts toward the container limit and this month's hours and stops after a while without a turn. Do not paste keys or tokens into the chat. Enter them on this page.",
+    "この action の設定を、会話でたずねられます。上限、既定のモデル、MCP のサーバ、保存してある鍵とトークンの種類が分かります。上限、既定のモデル、MCP の道具の許可は、変更も頼めます。チャットは変更の案を作るだけで、この画面から承認するまで設定は変わりません。専用のコンテナで動き、同時に動かせる台数と今月の時間に数えます。ターンが無ければ、しばらくして止まります。鍵とトークンはチャットに貼らず、この画面の欄に入れてください。",
   ],
   chat_open: ["Open the settings chat", "設定のチャットを開く"],
   chat_changes: ["Changes waiting for your approval", "承認を待つ変更"],
   history: ["History", "履歴"],
   history_note: [
-    "You can see the list while Yonabe is stopped. Press a session to open it. Yonabe starts first if needed.",
+    "You can see the list while action is stopped. Press a session to open it. action starts first if needed.",
     "止まっていても一覧は見られます。押すと、止まっていれば起動して、そのセッションを開きます。",
   ],
   history_search: ["Search by title, branch, or issue or pull request number", "題、ブランチ、issue と PR の番号で探す"],
@@ -383,8 +383,8 @@ const HTML = {
     "T3 Code の画面の PR ボタンは、どの repo でも既定のトークンを使います。既定の owner でない repo では、Claude Code に PR を出すよう頼んでください。既定を替えると、最長5分で効きます。",
   ],
   gh_classic: [
-    'One token for every organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=Yonabe&scopes=repo" target="_blank" rel="noreferrer">create a classic token</a> with the repo scope. It can read and write every repository you can access. Leave the owner empty.',
-    '1本で全部の organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=Yonabe&scopes=repo" target="_blank" rel="noreferrer">classic token を作る</a>。スコープは repo。自分が入れる全部の repo を読み書きできます。owner は空けておきます。',
+    'One token for every organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=action&scopes=repo" target="_blank" rel="noreferrer">create a classic token</a> with the repo scope. It can read and write every repository you can access. Leave the owner empty.',
+    '1本で全部の organization: <a id="gh-classic" href="https://github.com/settings/tokens/new?description=action&scopes=repo" target="_blank" rel="noreferrer">classic token を作る</a>。スコープは repo。自分が入れる全部の repo を読み書きできます。owner は空けておきます。',
   ],
   gh_fine: [
     'One token for each owner: <a id="gh-fine" target="_blank" rel="noreferrer">create a fine-grained token</a> with read and write for Contents and Pull requests, and read for Metadata. It can use only the repositories you pick. You need one for each owner.',
@@ -396,8 +396,8 @@ const HTML = {
   gh_token_hint: ["ghp_… or github_pat_…", "ghp_… か github_pat_…"],
   mcp_title: ["MCP servers", "MCP のサーバ"],
   mcp_note: [
-    "Claude Code in the container can use the tools of the servers you add here. Yonabe keeps the token and adds it to each request outside the container. A server you add or delete applies to conversations you start after that.",
-    "ここに足したサーバの道具を、コンテナの Claude Code が使えます。トークンは Yonabe が預かり、コンテナの外で要求ごとに付けます。足すか消すと、その後に始めた会話から変わります。",
+    "Claude Code in the container can use the tools of the servers you add here. action keeps the token and adds it to each request outside the container. A server you add or delete applies to conversations you start after that.",
+    "ここに足したサーバの道具を、コンテナの Claude Code が使えます。トークンは action が預かり、コンテナの外で要求ごとに付けます。足すか消すと、その後に始めた会話から変わります。",
   ],
   mcp_write_note: [
     "Only tools the server marks as read-only are allowed at first. Claude Code also reads text that other people wrote, such as issues, so allow a tool that writes only when you need it.",
@@ -409,17 +409,17 @@ const HTML = {
   mcp_token: ["Token", "トークン"],
   mcp_token_hint: ["Token (leave empty to sign in)", "トークン（ログインするなら空のまま）"],
   mcp_connect_failed: ["Could not connect", "つなげませんでした"],
-  mcp_connect_back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
+  mcp_connect_back: ["Back to the action page", "action の画面に戻る"],
   mcp_runs: ["Allow for API runs. While a run is active, conversations in the container running it can use only the servers allowed here", "API の run にも許す。run が動いている間は、その run を動かすコンテナの会話は、ここを選んだサーバだけを使えます"],
   mcp_calls: ["Recent tool calls", "最近の呼び出し"],
   mcp_client_note: [
-    "This service does not let Yonabe register itself. Create an OAuth client on the service, add the redirect URI below to it, and paste its client ID and secret.",
-    "このサービスは、Yonabe の登録を受けません。サービスの側で OAuth のクライアントを作り、下の戻り先の URL を入れて、ID と secret をここに貼ってください。",
+    "This service does not let action register itself. Create an OAuth client on the service, add the redirect URI below to it, and paste its client ID and secret.",
+    "このサービスは、action の登録を受けません。サービスの側で OAuth のクライアントを作り、下の戻り先の URL を入れて、ID と secret をここに貼ってください。",
   ],
   mcp_client_from: ["Client", "クライアント"],
   mcp_client_same_note: [
-    "Yonabe copies the client ID and secret you pasted before. You only choose the account on the service's page.",
-    "前に貼った ID と secret を、Yonabe の中で写して使います。サービスの画面でアカウントを選ぶだけでつながります。",
+    "action copies the client ID and secret you pasted before. You only choose the account on the service's page.",
+    "前に貼った ID と secret を、action の中で写して使います。サービスの画面でアカウントを選ぶだけでつながります。",
   ],
   mcp_google_same_note: [
     "If the app is External and in Testing, first add this account under Test users in Audience. A client made in Personal mode works only for the account that created it. If Google shows client_user_mismatch, come back here and choose Paste another client.",
@@ -485,7 +485,7 @@ const HTML = {
   mcp_client_id: ["Client ID", "クライアントの ID"],
   mcp_client_secret: ["Client secret", "クライアントの secret"],
   mcp_client_secret_note: [
-    "Yonabe stores the secret encrypted and does not show it again. You do not paste it again to reconnect.",
+    "action stores the secret encrypted and does not show it again. You do not paste it again to reconnect.",
     "secret は暗号化して預かり、画面には出しません。つなぎ直すときに、貼り直す必要はありません。",
   ],
   mcp_client_connect: ["Connect", "つなぐ"],
@@ -543,21 +543,21 @@ const HTML = {
   settings_reset: ["Reset to the config file", "設定ファイルの値に戻す"],
   size_title: ["Container size", "コンテナの大きさ"],
   size_how: [
-    "The size cannot be chosen when starting. To change it, set <code>instanceType</code> in <code>yonabe.config.json</code> and run <code>bun run setup</code> again.",
-    "大きさは起動のときには選べません。変えるには <code>yonabe.config.json</code> の <code>instanceType</code> を書き換え、<code>bun run setup</code> を流し直します。",
+    "The size cannot be chosen when starting. To change it, set <code>instanceType</code> in <code>action.config.json</code> and run <code>bun run setup</code> again.",
+    "大きさは起動のときには選べません。変えるには <code>action.config.json</code> の <code>instanceType</code> を書き換え、<code>bun run setup</code> を流し直します。",
   ],
   cost_note: [
     'Costs are the most it can add to the $5 Workers Paid plan, with the CPU fully busy and nothing else in the account using the included amounts. <a href="https://developers.cloudflare.com/containers/pricing/" target="_blank" rel="noreferrer">Container pricing</a>',
     '費用は、Workers Paid の $5 に足される最大の額です。CPU を使い切り、同じアカウントのほかのアプリが無料分を使っていない前提です。<a href="https://developers.cloudflare.com/containers/pricing/" target="_blank" rel="noreferrer">コンテナの料金</a>',
   ],
   settings_disabled: [
-    "Starting is turned off by <code>disabled</code> in <code>yonabe.config.json</code>. It cannot be turned back on from this page.",
-    "<code>yonabe.config.json</code> の <code>disabled</code> で起動を止めてあります。画面からは外せません。",
+    "Starting is turned off by <code>disabled</code> in <code>action.config.json</code>. It cannot be turned back on from this page.",
+    "<code>action.config.json</code> の <code>disabled</code> で起動を止めてあります。画面からは外せません。",
   ],
   usage_title: ["Usage and backups", "使った時間と保存"],
   unofficial: [
-    "Yonabe is an unofficial tool for running T3 Code. It is not affiliated with T3 Tools, Inc. or Anthropic.",
-    "Yonabe は T3 Code を動かすための非公式の道具です。T3 Tools, Inc. とも Anthropic とも関係ありません。",
+    "action is an unofficial tool for running T3 Code. It is not affiliated with T3 Tools, Inc. or Anthropic.",
+    "action は T3 Code を動かすための非公式の道具です。T3 Tools, Inc. とも Anthropic とも関係ありません。",
   ],
 } as const satisfies Record<string, Pair>;
 
@@ -590,9 +590,9 @@ const UNIT = {
   start: ["Start", "起こす"],
   reload: ["Reload", "読み込み直す"],
   waited: ["It is taking longer than expected. Reload to check again.", "思ったより時間がかかっています。読み込み直して、もう一度確かめてください。"],
-  yonabe: ["Open Yonabe", "Yonabe を開く"],
-  failed: ["Yonabe returned {status}", "Yonabe の応答 {status}"],
-  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
+  actionPage: ["Open action", "action を開く"],
+  failed: ["action returned {status}", "action の応答 {status}"],
+  unreachable: ["Could not reach action", "action に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
 /** 写しを読む画面（lib/transcript-view.ts）の上に出す文 */
@@ -608,8 +608,8 @@ const READ = {
   starting: ["Starting the container. This conversation opens when it is ready.", "コンテナを起こしています。起きたら、この会話を開きます。"],
   failed: ["Could not start the container", "コンテナを起こせませんでした"],
   waited: ["It is taking longer than expected. Try again.", "思ったより時間がかかっています。もう一度押してください。"],
-  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
-  yonabe: ["Open Yonabe", "Yonabe を開く"],
+  unreachable: ["Could not reach action", "action に届きませんでした"],
+  actionPage: ["Open action", "action を開く"],
 } as const satisfies Record<string, Pair>;
 
 /** /action の script が使う文。textContent に入れるので、HTML の印を書かない */
@@ -678,7 +678,7 @@ const SCRIPT = {
     "英小文字、数字、ハイフンを使い、英小文字か数字で終わる名前にしてください（例: gmail-work）",
   ],
   mcp_connecting: ["Opening the sign-in page of the service", "サービスのログインの画面を開いています"],
-  mcp_client_scope: ["Yonabe asks the service only for the permission {scope}.", "Yonabe がサービスに求める権限は {scope} だけです。"],
+  mcp_client_scope: ["action asks the service only for the permission {scope}.", "action がサービスに求める権限は {scope} だけです。"],
   mcp_copied: ["Copied the redirect URI", "戻り先の URL をコピーしました"],
   mcp_connected: [
     "Connected {name}. {allowed} of {total} tools are allowed. Conversations you start from now on can use them",
@@ -688,8 +688,8 @@ const SCRIPT = {
   mcp_reconnect_label: ["Reconnect {name}", "{name} をつなぎ直す"],
   mcp_reconnect_needed: ["The sign-in has ended. Reconnect to use the tools again", "ログインが切れました。つなぎ直すと、また使えます"],
   mcp_not_revoked: [
-    "Deleted {name}. Its sign-in could not be canceled on the service. Remove Yonabe in the settings of the service",
-    "{name} を消しました。サービスの側のログインは取り消せませんでした。サービスの設定の画面で Yonabe を外してください",
+    "Deleted {name}. Its sign-in could not be canceled on the service. Remove action in the settings of the service",
+    "{name} を消しました。サービスの側のログインは取り消せませんでした。サービスの設定の画面で action を外してください",
   ],
   mcp_item_runs: [", also allowed for API runs", "、API の run にも許可"],
   mcp_tools: ["Choose tools", "道具を選ぶ"],
@@ -702,7 +702,7 @@ const SCRIPT = {
   mcp_call_none: ["None yet", "まだありません"],
   outcome_ok: ["answered", "答えあり"],
   outcome_error: ["failed", "失敗"],
-  outcome_refused: ["refused by Yonabe", "Yonabe が断った"],
+  outcome_refused: ["refused by action", "action が断った"],
   outcome_started: ["no answer recorded", "答えの記録なし"],
   repo_starting: ["Starting a container for {repo}", "{repo} のコンテナを起動しています"],
   repo_opening: ["Opening {repo}", "{repo} を開いています"],
@@ -761,7 +761,7 @@ const SCRIPT = {
   history_gone: ["No longer in T3 Code", "T3 Code から消えています"],
   history_removed: ["The worktree was cleaned up. Opening the session creates it again from the branch", "worktree は片付けました。開くとブランチから作り直します"],
   history_ended: ["To continue, ask for a new branch from the latest default branch", "続きは、最新の既定のブランチから新しいブランチを切るよう頼んでください"],
-  history_starting: ["Opens once Yonabe has started", "起動してから開きます"],
+  history_starting: ["Opens once action has started", "起動してから開きます"],
   history_failed: ["Could not read the history", "履歴を読めませんでした"],
   history_read: ["Read without starting", "起こさずに読む"],
   session_failed: ["Could not open it ({status})", "開けませんでした（{status}）"],
@@ -804,16 +804,16 @@ const CHAT = {
   revert: ["Go back", "戻す"],
   reverting: ["Going back…", "戻しています…"],
   revert_failed: ["Could not go back: {reason}", "戻せませんでした: {reason}"],
-  failed: ["Yonabe returned {status}", "Yonabe の応答 {status}"],
-  unreachable: ["Could not reach Yonabe", "Yonabe に届きませんでした"],
+  failed: ["action returned {status}", "action の応答 {status}"],
+  unreachable: ["Could not reach action", "action に届きませんでした"],
 } as const satisfies Record<string, Pair>;
 
 /** 設定のチャットが出した変更の案を、本人が承認する画面（lib/change-page.ts） */
 const CHANGE = {
-  title: ["Change to the Yonabe settings", "Yonabe の設定の変更"],
+  title: ["Change to the action settings", "action の設定の変更"],
   note: [
-    "The settings chat asked for this change. Nothing changes until you approve it here. The values below come from Yonabe, not from the text of the chat.",
-    "設定のチャットが出した変更の案です。ここで承認するまで、設定は変わりません。下の値は Yonabe が今の設定から作ったもので、チャットの文ではありません。",
+    "The settings chat asked for this change. Nothing changes until you approve it here. The values below come from action, not from the text of the chat.",
+    "設定のチャットが出した変更の案です。ここで承認するまで、設定は変わりません。下の値は action が今の設定から作ったもので、チャットの文ではありません。",
   ],
   item: ["Setting", "項目"],
   before: ["Now", "今"],
@@ -824,7 +824,7 @@ const CHANGE = {
   rejected: ["Dismissed. Nothing was changed", "やめました。設定は変えていません"],
   expired: ["This change expired 10 minutes after it was proposed. Nothing was changed", "案を出してから10分が過ぎたので、無効になりました。設定は変えていません"],
   failed: ["Not changed", "変更できませんでした"],
-  back: ["Back to the Yonabe page", "Yonabe の画面に戻る"],
+  back: ["Back to the action page", "action の画面に戻る"],
   tool: ["Tool {tool} of the MCP server {server}", "MCP のサーバ {server} の道具 {tool}"],
   runs: ["API runs may use the MCP server {server}", "API の run が MCP のサーバ {server} を使う"],
   allowed: ["Allowed", "許す"],

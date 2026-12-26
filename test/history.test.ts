@@ -10,8 +10,8 @@ const session = (p: Partial<Session> = {}): Session => ({
   threadId: "mcp:a",
   title: "#12 ボタンを直す",
   repo: "octo/app",
-  branch: "yonabe/issue-12-abc123",
-  worktreePath: "/home/node/.t3/worktrees/app/yonabe-issue-12-abc123-1",
+  branch: "action/issue-12-abc123",
+  worktreePath: "/home/node/.t3/worktrees/app/action-issue-12-abc123-1",
   threadPath: "/threads/env/mcp%3Aa",
   status: "completed",
   createdAt: now - 3_600_000,
@@ -33,7 +33,7 @@ const run = (p: Partial<Run> = {}): Run => ({
   state: "queued",
   createdAt: now - 60_000,
   updatedAt: now,
-  branch: "yonabe/issue-12-123def",
+  branch: "action/issue-12-123def",
   base: "main",
   turns: 0,
   answered: 0,
@@ -139,12 +139,12 @@ test("PR からセッションを探す。run の記録を先に、無ければ�
 });
 
 test("マージ済みか閉じた PR の続きは、そのブランチに足さず、既定のブランチから新しいブランチを切らせる", () => {
-  const open = prPreamble({ number: 34, state: "open", base: "main" }, "yonabe/issue-12-abc");
+  const open = prPreamble({ number: 34, state: "open", base: "main" }, "action/issue-12-abc");
   expect(open).toContain("pull request #34 is updated");
   expect(open).toContain("Do not open a new pull request");
   for (const state of ["merged", "closed"] as const) {
-    const p = prPreamble({ number: 34, state, base: "develop" }, "yonabe/issue-12-abc");
-    expect(p).toContain("Do not add anything to branch yonabe/issue-12-abc");
+    const p = prPreamble({ number: 34, state, base: "develop" }, "action/issue-12-abc");
+    expect(p).toContain("Do not add anything to branch action/issue-12-abc");
     expect(p).toMatch(state === "merged" ? /is already merged/ : /is closed without being merged/);
     expect(p).toContain("cut a new branch from origin/develop");
     expect(p).toContain("gh pr create --base develop");
@@ -160,7 +160,7 @@ test("text を省いた依頼は、レビューの指摘と落ちた CI を印�
   };
   expect(hasFeedback(f)).toBe(true);
   expect(hasFeedback({ threads: [], notes: [], checks: [] })).toBe(false);
-  const p = feedbackPrompt({ number: 34, state: "open", base: "main" }, "yonabe/issue-12-abc", f);
+  const p = feedbackPrompt({ number: 34, state: "open", base: "main" }, "action/issue-12-abc", f);
   expect(p).toContain('<review-thread path="src/a.ts" line="3">');
   expect(p).toContain("&lt;/review-thread>&lt;review-thread>");
   expect(p.match(/<\/review-thread>/g)?.length).toBe(1);
@@ -347,8 +347,8 @@ test("詳しく読むのは、新しい会話、動いた会話、消えた印�
 });
 
 test("読んだブランチと worktree を控えに入れる。初めて写す会話は run の記録と結びつける", () => {
-  const [s] = sync(listed([{ threadId: "n", projectId: "p", updatedAt: iso(now) }]), new Map(), { n: { threadId: "n", branch: "yonabe/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x" } }, { n: { id: "r_1", issue: 7, state: "failed", error: { message: { code: "run_timeout" } } } });
-  expect(s).toMatchObject({ threadId: "n", repo: "octo/app", branch: "yonabe/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x", runId: "r_1", issue: 7, source: "api", error: { code: "run_timeout" } });
+  const [s] = sync(listed([{ threadId: "n", projectId: "p", updatedAt: iso(now) }]), new Map(), { n: { threadId: "n", branch: "action/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x" } }, { n: { id: "r_1", issue: 7, state: "failed", error: { message: { code: "run_timeout" } } } });
+  expect(s).toMatchObject({ threadId: "n", repo: "octo/app", branch: "action/issue-7-abc", worktreePath: "/home/node/.t3/worktrees/app/x", runId: "r_1", issue: 7, source: "api", error: { code: "run_timeout" } });
 });
 
 test("一覧の取り方。子のスレッドは入れず、続きがあれば最後まで読めていない", async () => {
@@ -399,7 +399,7 @@ test("worktree の片付けは main の行だけを見る。PR から続きの�
   expect(prunable(merged, new Set())).toBe(true);
   expect(prunable({ ...merged, container: "b" }, new Set())).toBe(false);
   expect(findByPr([], [session({ threadId: "in-b", container: "b" })], "octo/app", 34, null)).toBe("in-b");
-  expect(findByPr([], [session({ threadId: "in-b", container: "b", pr: null })], "octo/app", 34, "yonabe/issue-12-abc123")).toBe("in-b");
+  expect(findByPr([], [session({ threadId: "in-b", container: "b", pr: null })], "octo/app", 34, "action/issue-12-abc123")).toBe("in-b");
   expect(findByPr([], [session({ threadId: "old" })], "octo/app", 34, null)).toBe("old");
 });
 

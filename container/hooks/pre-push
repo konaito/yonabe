@@ -1,5 +1,5 @@
 #!/bin/sh
-# Yonabe の pre-push（core.hooksPath=/opt/agent-cloud/hooks）。引数は「リモートの名前 URL」、標準入力は1行ずつ
+# action の pre-push（core.hooksPath=/opt/agent-cloud/hooks）。引数は「リモートの名前 URL」、標準入力は1行ずつ
 # 「<local ref> <local sha> <remote ref> <remote sha>」。
 #   Claude Code の作業のとき（agent-context.sh で見分ける）
 #     1. 既定のブランチ（refs/remotes/<リモート>/HEAD）、main、master、run の base への push を止める
@@ -18,7 +18,7 @@ trap 'rm -f "$input"' EXIT
 cat > "$input"
 agent_context
 fail() {
-  echo "Yonabe: $1" >&2
+  echo "action: $1" >&2
   exit 1
 }
 if [ "$AGENT" = 1 ] && [ -n "$RUN_FILE" ]; then

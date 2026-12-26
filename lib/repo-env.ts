@@ -29,7 +29,7 @@ export const RESUME_WINDOW_MS = 7 * 24 * 3_600_000;
 // Bash のたびに読むので、managed settings で固定した git の hooksPath、目印、CA、PATH を上書きできる名前は受けない。
 // bash の読み取り専用の名前（UID など）は、値を読む1行ごと失敗させ、その repo の Bash を動かなくする。
 // GitHub のトークンは画面の GitHub の欄で預かる（コンテナには目印だけを置く）。
-// container/yonabe-env.sh にも同じ一覧があり、test/repo-env.test.ts が比べる
+// container/action-env.sh にも同じ一覧があり、test/repo-env.test.ts が比べる
 export const RESERVED_NAMES = [
   ..."PATH HOME USER LOGNAME SHELL PWD OLDPWD SHLVL IFS PS4 ENV CDPATH TMPDIR TERM UID EUID PPID GROUPS SHELLOPTS".split(" "),
   ..."NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS GITHUB_TOKEN DO_NOT_TRACK SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE REQUESTS_CA_BUNDLE HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY".split(" "),
@@ -128,15 +128,15 @@ export const envReadyText = (names: string[]) =>
   `The repository environment variables you reported as missing are now set: ${names.join(", ")}. Every Bash command reads them, so they are available from your next command. Do not print their values. Continue the original task and finish it as the original request said.`;
 
 /**
- * issue に1回書くコメント。読む人の言語は分からないので英語で書く。Yonabe のホスト名は書かない（公開の repo に導入先が出る）。
+ * issue に1回書くコメント。読む人の言語は分からないので英語で書く。action のホスト名は書かない（公開の repo に導入先が出る）。
  * 名前は checkName を通ったものだけが来る
  */
 export function needsEnvComment(r: Pick<Run, "id" | "branch" | "repo">, names: string[]): string {
-  return `Claude Code on Yonabe needs repository environment variables that are not set (run ${r.id}, branch ${r.branch}):
+  return `Claude Code on action needs repository environment variables that are not set (run ${r.id}, branch ${r.branch}):
 
 ${names.map((n) => `- \`${n}\``).join("\n")}
 
-The owner can set them on the Yonabe page, under Repository environment variables for ${r.repo}. When all of them are saved, Yonabe continues this run in the same session.
+The owner can set them on the action page, under Repository environment variables for ${r.repo}. When all of them are saved, action continues this run in the same session.
 
 Values are never written here.`;
 }

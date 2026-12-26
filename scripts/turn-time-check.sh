@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
-IMAGE="${1:?イメージ}"; C="yonabe-turn-time-$$"; W=$(mktemp -d); MODEL_PID=
+IMAGE="${1:?イメージ}"; C="action-turn-time-$$"; W=$(mktemp -d); MODEL_PID=
 on_exit '[ -z "$MODEL_PID" ] || kill "$MODEL_PID" 2>/dev/null || true; docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$W"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 

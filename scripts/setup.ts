@@ -1,5 +1,5 @@
-// bun run setup   自分の Cloudflare アカウントに Yonabe を入れる。更新も同じ命令。途中で止まったら、もう一度流せば続きから進む
-//   --name <名前>       Worker の名前（既定 yonabe）。R2 とコンテナの名前の元にもなる
+// bun run setup   自分の Cloudflare アカウントに action を入れる。更新も同じ命令。途中で止まったら、もう一度流せば続きから進む
+//   --name <名前>       Worker の名前（既定 action）。R2 とコンテナの名前の元にもなる
 //   --email <a,b>       ログインしてよいメールアドレス
 //   --domain <ホスト名>  独自ドメイン。省くと <名前>.<自分の名前>.workers.dev
 //   --account <ID>      使えるアカウントが複数あるとき
@@ -20,7 +20,7 @@ await main(async () => {
   const { value, bool } = flags(process.argv.slice(2), { value: ["--name", "--email", "--domain", "--account"], bool: ["--plan", "--yes"] });
   const here = readSettings();
   // clone し直したときは、前に使った設定の写しから続ける
-  const copy = configCopy(stateDir(value["--name"] ?? here?.name ?? "yonabe"));
+  const copy = configCopy(stateDir(value["--name"] ?? here?.name ?? "action"));
   const old = here ?? (existsSync(copy) ? parseSettings(JSON.parse(readFileSync(copy, "utf8"))) : null);
 
   // ---- 1. 手元の道具とアカウント。ここでは何も変えない
@@ -51,7 +51,7 @@ await main(async () => {
   say(`  ok  Zero Trust team: ${org.auth_domain} (login: ${logins.map((l) => l.type).join(", ") || "none yet"})`);
 
   // ---- 2. 何をどこに入れるか
-  const name = value["--name"] ?? old?.name ?? "yonabe";
+  const name = value["--name"] ?? old?.name ?? "action";
   if (here && here.name !== name) throw new Stop(`This folder already holds the installation "${here.name}". Use another folder for "${name}", or run \`bun run teardown\` first.`);
   const domain = value["--domain"]?.toLowerCase() ?? old?.domain;
   const given = parseSettings({ ...old, name, accountId: account.id, ...(domain ? { domain } : {}) });

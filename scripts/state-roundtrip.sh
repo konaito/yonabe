@@ -31,12 +31,12 @@ BINS="git gh t3 claude codex agy node npm"
 where() { as_t3 "$@" "for b in $BINS; do command -v \$b; done"; }
 BEFORE=$(where sh -c)
 docker exec "$A" sh -c "mkdir -p /tmp/pkg && cd /tmp/pkg && printf '#!/bin/sh\necho from-npm-global\n' > run.sh && chmod +x run.sh && node -e '
-  const bin = Object.fromEntries([\"yonabe-roundtrip\", ...process.argv[1].split(\" \")].map((b) => [b, \"run.sh\"]));
-  require(\"fs\").writeFileSync(\"package.json\", JSON.stringify({ name: \"yonabe-roundtrip\", version: \"1.0.0\", bin }))' '$BINS'"
+  const bin = Object.fromEntries([\"action-roundtrip\", ...process.argv[1].split(\" \")].map((b) => [b, \"run.sh\"]));
+  require(\"fs\").writeFileSync(\"package.json\", JSON.stringify({ name: \"action-roundtrip\", version: \"1.0.0\", bin }))' '$BINS'"
 OUT=$(as_t3 npm install -g --install-links --offline --no-audit --no-fund /tmp/pkg) || fail "会話から npm i -g が通らない: $OUT"
 for sh in "sh -c" "bash -lc"; do
   # shellcheck disable=SC2086
-  [ "$(as_t3 $sh yonabe-roundtrip)" = from-npm-global ] || fail "$sh から、npm i -g で入れた道具が見つからない"
+  [ "$(as_t3 $sh action-roundtrip)" = from-npm-global ] || fail "$sh から、npm i -g で入れた道具が見つからない"
   # shellcheck disable=SC2086
   [ "$(where $sh)" = "$BEFORE" ] || fail "$sh で、npm i -g の道具が本体かラッパーより先に見つかる: $(where $sh)"
 done

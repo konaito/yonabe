@@ -62,7 +62,7 @@ async function open(...servers: ReturnType<typeof server>[]) {
       addEventListener: (name: string, f: () => void) => (listeners[name] = f),
     },
     window: { addEventListener() {} },
-    location: { origin: "https://yonabe.example.com", pathname: "/action", hash: "", href: "https://yonabe.example.com/action" },
+    location: { origin: "https://action.example.com", pathname: "/action", hash: "", href: "https://action.example.com/action" },
     navigator: { language: "en-US" },
     fetch,
     setTimeout: () => 0,

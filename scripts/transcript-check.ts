@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { toB64 } from "../lib/crypto";
 import { copyMoved, readTranscript, type CopyState, type Transcript } from "../lib/transcript";
 
-const IMAGE = process.argv[2] ?? "yonabe:dev";
-const C = `yonabe-transcript-${process.pid}`;
+const IMAGE = process.argv[2] ?? "action:dev";
+const C = `action-transcript-${process.pid}`;
 const shape = readFileSync(new URL("prod-shape.sh", import.meta.url), "utf8");
 const caps = shape.match(/^PROD_CAPS=(.+)$/m)![1].split(",");
 const plus = caps.map((c) => `+${c}`).join(",");

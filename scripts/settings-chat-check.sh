@@ -13,9 +13,9 @@ cd "$(dirname "$0")/.."
 URL="${AC_URL:-http://localhost:5291}"
 case "$URL" in http://localhost:*|http://127.0.0.1:*) ;; *) echo "AC_URL は手元（http://localhost:<port>）にしてください: $URL" >&2; exit 2 ;; esac
 OUT="${1:-}"
-NAME="$(node -e 'try{console.log(require("./yonabe.config.json").name)}catch{console.log("yonabe")}')"
+NAME="$(node -e 'try{console.log(require("./action.config.json").name)}catch{console.log("action")}')"
 W=$(mktemp -d); MODEL_PID=""; SAVED=""
-GW="https://mcp-gateway.internal/_yonabe/settings"
+GW="https://mcp-gateway.internal/_action/settings"
 REFUSED="these tools only answer the settings chat"
 
 api() { curl -sS -X "$1" "$URL/action/api/$2" -H "origin: $URL" -H 'content-type: application/json' ${3:+--data-binary "$3"}; }
@@ -32,7 +32,7 @@ check() { # <名前> <実際> <期待>
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "NG   $1"; echo "       実際: ${2:0:300}"; echo "       期待: ${3:0:300}"; bad=1; fi
 }
 containers() { docker ps --format '{{.Names}}' | grep -E "^workerd-[0-9a-f]+-${NAME}-[A-Za-z]+Sandbox-[0-9a-f]+$" || true; }
-is_settings() { docker exec "$1" sh -c 'grep -q "\"yonabe-settings\"" /etc/claude-code/managed-settings.d/50-yonabe-mcp.json 2>/dev/null'; }
+is_settings() { docker exec "$1" sh -c 'grep -q "\"action-settings\"" /etc/claude-code/managed-settings.d/50-action-mcp.json 2>/dev/null'; }
 wait_for() { # <名前> <秒> <条件の命令...>
   local i what=$1 sec=$2; shift 2
   for ((i = 0; i < sec; i += 2)); do "$@" && return 0; sleep 2; done
@@ -69,7 +69,7 @@ check "起きるのは設定の台だけ。main は起こさない" "$(api GET s
 S="$(containers | head -1)"
 check "コンテナは1台" "$(containers | wc -l | tr -d ' ')" 1
 check "画面の行き先は、その台の t3 の environmentId" "$(docker exec -u node "$S" curl -sS -m 10 http://localhost:3780/.well-known/t3/environment | jq -r .environmentId)" "$(api GET settings-chat | jq -r .environment)"
-check "設定の台の Claude Code に渡す MCP は、設定の MCP だけ" "$(docker exec "$S" cat /etc/claude-code/managed-settings.d/50-yonabe-mcp.json | jq -c .)" "{\"managedMcpServers\":{\"yonabe-settings\":{\"type\":\"http\",\"url\":\"$GW\"}}}"
+check "設定の台の Claude Code に渡す MCP は、設定の MCP だけ" "$(docker exec "$S" cat /etc/claude-code/managed-settings.d/50-action-mcp.json | jq -c .)" "{\"managedMcpServers\":{\"action-settings\":{\"type\":\"http\",\"url\":\"$GW\"}}}"
 
 echo "## main も起こす（別の会話のコンテナ）"
 api POST start >/dev/null; wait_for "main が起きる" 240 main_is running
@@ -81,7 +81,7 @@ check "main の Claude Code には、設定の MCP を渡さない" "$(is_settin
 
 echo "## 設定の台の中から読む"
 r="$(rpc "$S" "$INIT")"
-check "initialize が通る" "$(body "$r" | jq -c '.result.serverInfo.name')" '"yonabe-settings"'
+check "initialize が通る" "$(body "$r" | jq -c '.result.serverInfo.name')" '"action-settings"'
 r="$(rpc "$S" "$LIST")"; body "$r" >"$W/tools.json"
 check "読む道具は5つ" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint)|.name]|sort')" '["get_change","get_credentials","get_settings","get_status","list_mcp_servers"]'
 check "読むだけでない道具は、案を作る3つだけ" "$(body "$r" | jq -c '[.result.tools[]|select(.annotations.readOnlyHint|not)|.name]|sort')" '["propose_default_model","propose_limits","propose_mcp_tools"]'
@@ -107,10 +107,10 @@ for m in "$INIT" "$LIST" "$(call get_settings)" "$(call get_credentials)"; do
   check "main からの ${what}は断る。HTTP は 200" "$(body "$r" | jq -r --arg t "$REFUSED" '(has("result")|not) and (.error.message|contains($t))') $(grep '^http=' <<<"$r")" "true http=200"
 done
 ext() { docker exec -i -u node "$1" curl -sS -m 30 -X POST https://mcp-gateway.internal/no-such-server -H 'content-type: application/json' --data-binary "$LIST" | jq -r .error.message; }
-check "設定の台からは、外部の MCP の中継も使えない" "$(ext "$S")" "Yonabe: external MCP servers are closed in the settings chat. Use them from another conversation."
-check "main からの外部の MCP の中継は、今までどおり登録を見て答える" "$(ext "$M")" "Yonabe: no such MCP server. It may have been removed on the Yonabe page."
-check "外から、架空のホストを名乗っても入れない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/_yonabe/settings" -H 'host: mcp-gateway.internal' -H 'content-type: application/json' -d "$LIST")" 403
-outside="$(curl -sS -w '\nhttp=%{http_code}\n' -X POST "$URL/_yonabe/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST")"
+check "設定の台からは、外部の MCP の中継も使えない" "$(ext "$S")" "action: external MCP servers are closed in the settings chat. Use them from another conversation."
+check "main からの外部の MCP の中継は、今までどおり登録を見て答える" "$(ext "$M")" "action: no such MCP server. It may have been removed on the action page."
+check "外から、架空のホストを名乗っても入れない" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$URL/_action/settings" -H 'host: mcp-gateway.internal' -H 'content-type: application/json' -d "$LIST")" 403
+outside="$(curl -sS -w '\nhttp=%{http_code}\n' -X POST "$URL/_action/settings" -H "origin: $URL" -H 'content-type: application/json' -d "$LIST")"
 check "外から、画面の origin で叩いても、道具の一覧は返らない" "$(grep -c get_settings <<<"$outside" || true) $(grep '^http=' <<<"$outside")" "0 http=404"
 
 echo "## 変更の案と承認"
@@ -163,7 +163,7 @@ hook() { docker exec -u node "$1" sh -c 'mkdir -p ~/.t3/scratch/settings-check &
 in_settings="$(hook "$S")"; in_main="$(hook "$M")"
 check "設定の台の No project の会話には、設定のチャットの文を入れる" "$(grep -c 'this is the settings chat' <<<"$in_settings")" 1
 check "設定の台では、決めるのは本人だけだと伝える" "$(grep -c 'Only the user can approve' <<<"$in_settings")" 1
-check "設定の台では、repo の選び方を伝えない" "$(grep -c 'yonabe-project' <<<"$in_settings" || true)" 0
+check "設定の台では、repo の選び方を伝えない" "$(grep -c 'action-project' <<<"$in_settings" || true)" 0
 check "main の No project の会話には、今までどおり repo の選び方を入れる" "$(grep -c 'no project is chosen' <<<"$in_main")" 1
 check "main の会話には、設定のチャットの文を入れない" "$(grep -c 'settings chat' <<<"$in_main" || true)" 0
 
@@ -177,10 +177,10 @@ claude_in() { # <コンテナ> <記録の名前> [筋書き]
   : >"$W/model.jsonl"
   docker exec -u node -w /home/node/.t3/scratch/settings-check -e ANTHROPIC_BASE_URL="http://host.docker.internal:$PORT" -e ANTHROPIC_API_KEY=fake -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     -e NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt "$1" timeout 150 claude -p --output-format stream-json --verbose --model claude-haiku-5-5 \
-    --allowedTools mcp__yonabe-settings 'Bash(sleep 2)' -- "SCN:${3:-settings} what are the limits?" >"$W/claude-$2.jsonl" 2>"$W/claude-$2.err.txt" || true
+    --allowedTools mcp__action-settings 'Bash(sleep 2)' -- "SCN:${3:-settings} what are the limits?" >"$W/claude-$2.jsonl" 2>"$W/claude-$2.err.txt" || true
   cp "$W/model.jsonl" "$W/model-$2.jsonl"
 }
-servers() { grep '"subtype":"init"' "$W/claude-$1.jsonl" | head -1 | jq -c '[.mcp_servers[]|select(.name=="yonabe-settings")|{status,source}]'; }
+servers() { grep '"subtype":"init"' "$W/claude-$1.jsonl" | head -1 | jq -c '[.mcp_servers[]|select(.name=="action-settings")|{status,source}]'; }
 results() { jq -c '[.messages[].content|arrays|.[]|select(.type=="tool_result")|{error:(.is_error==true),text:(.content|if type=="string" then . else map(.text//"")|join("") end)}]|map(select(.text|startswith("(Bash completed")|not))' "$W/model-$1.jsonl" | tail -1; }
 claude_in "$S" settings
 check "設定の台の claude には、managed のサーバとしてつながる" "$(servers settings)" '[{"status":"connected","source":"managed"}]'

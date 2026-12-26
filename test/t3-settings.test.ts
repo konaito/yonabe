@@ -6,13 +6,13 @@ import { T3_DEFAULTS_ARGV, T3_DEFAULTS_SCRIPT, T3_PROVIDERS_ARGV, T3_PROVIDERS_S
 
 // コンテナの中と同じく node -e で動かす
 const apply = (file: string, model: string, prev: string | null) => {
-  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, model, prev ?? ""], { env: { ...process.env, YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
+  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, model, prev ?? ""], { env: { ...process.env, ACTION_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   const { disabled: _, ...model_ } = JSON.parse(r.stdout.toString()) as { written: boolean; current: string | null; disabled: string[] };
   return model_;
 };
 const providers = (file: string) => {
-  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, "claude-opus-5-5", ""], { env: { ...process.env, YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
+  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, "claude-opus-5-5", ""], { env: { ...process.env, ACTION_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   return (JSON.parse(r.stdout.toString()) as { disabled: string[] }).disabled;
 };
@@ -41,7 +41,7 @@ test("退避の無い最初の起動で、ディレクトリがまだ無くて�
   expect(read(file).defaultModelSelection).toEqual({ instanceId: "claudeAgent", model: "claude-opus-5-5" });
 });
 
-test("前に Yonabe が入れた値のままなら書き換える", () => {
+test("前に action が入れた値のままなら書き換える", () => {
   const file = fresh({ defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" } });
   expect(apply(file, "claude-haiku-5-5", "claude-opus-5-5")).toEqual({ written: true, current: "claude-haiku-5-5" });
 });
@@ -95,12 +95,12 @@ test("2回目の起動では何も書かない", () => {
 
 // #63: main で有効にした Codex と Antigravity を、会話の台に写す
 const applyWith = (file: string, given: string) => {
-  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, "claude-opus-5-5", "", given], { env: { ...process.env, YONABE_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
+  const r = Bun.spawnSync([...T3_DEFAULTS_ARGV, file, "claude-opus-5-5", "", given], { env: { ...process.env, ACTION_T3_DEFAULTS_SCRIPT: T3_DEFAULTS_SCRIPT } });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   return JSON.parse(r.stdout.toString()) as { written: boolean; current: string | null; disabled: string[]; enabled?: string[] };
 };
 const readProviders = (file: string) => {
-  const r = Bun.spawnSync([...T3_PROVIDERS_ARGV, file], { env: { ...process.env, YONABE_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT } });
+  const r = Bun.spawnSync([...T3_PROVIDERS_ARGV, file], { env: { ...process.env, ACTION_T3_PROVIDERS_SCRIPT: T3_PROVIDERS_SCRIPT } });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   return JSON.parse(r.stdout.toString());
 };

@@ -2,15 +2,15 @@
 # 止まった台の会話を写しから読む画面（lib/transcript-view.ts、client/transcript.js、lib/relay.ts）を、本物の t3 1台と本物のブラウザで確かめる。
 # 会話を作り、書き出し、コンテナを止め、止めたまま読み、「起こして続ける」で同じ会話に続きを送る。t3 の版を上げるときと、上の3つを変えたときに流す。
 # 中継（scripts/transcript-read-server.ts）は Worker と同じ relay() を通す。台帳と R2 は偽物で、モデルも偽の Messages API なので、鍵は要らず、課金もされない。
-#   scripts/transcript-read-check.sh [画像と記録の置き場]             イメージ yonabe:transcript をビルドしてから確かめる
+#   scripts/transcript-read-check.sh [画像と記録の置き場]             イメージ action:transcript をビルドしてから確かめる
 #   IMAGE=<イメージ> scripts/transcript-read-check.sh [置き場]        今あるイメージで確かめる
 # Docker と agent-browser が要る。起こしたものは、終わったときに自分の分だけ消す。1つでも外れたら終了コード 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 OUT="${1:-}"
-[ -n "${IMAGE:-}" ] || { IMAGE=yonabe:transcript; docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; }
-C="yonabe-transcript-$$"
+[ -n "${IMAGE:-}" ] || { IMAGE=action:transcript; docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null; }
+C="action-transcript-$$"
 W=$(mktemp -d); LOG="$W/relay.jsonl"; PIDS=()
 cleanup() {
   for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done
@@ -61,7 +61,7 @@ until_js() { local i; for ((i = 0; i < ${2:-60}; i++)); do [ "$(js "!!($1)")" = 
 shot() { [ -z "$OUT" ] || { mkdir -p "$OUT"; ab screenshot "$OUT/$1.png" >/dev/null; }; }
 said() { echo "document.querySelector('#root').innerText.includes('$1')"; }
 press() { js "(()=>{const b=[...document.querySelectorAll('#root button,#root [role=button]')].filter(b=>$1.test(b.innerText.trim())&&b.getAttribute('aria-expanded')==='false');b.reverse().forEach(b=>b.click());return b.length})()"; }
-BAR="document.getElementById('yonabe-read')"
+BAR="document.getElementById('action-read')"
 running() { docker inspect -f '{{.State.Running}}' "$C"; }
 
 echo "== 止まったまま読む"

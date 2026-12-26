@@ -12,8 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/on-exit.sh
 : "${AC_ENV_FILE:?ANTHROPIC_API_KEY を書いたファイルを AC_ENV_FILE で渡してください}"
-IMAGE=yonabe:history
-C="yonabe-history-$$"
+IMAGE=action:history
+C="action-history-$$"
 MODEL=claude-haiku-5-5
 if [ "${1:-}" != --no-build ]; then
   docker build --platform linux/amd64 -q -t "$IMAGE" container/ >/dev/null

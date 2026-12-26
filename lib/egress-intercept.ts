@@ -14,8 +14,8 @@ type SandboxThis = {
 };
 type Proto = { beforeStart(this: SandboxThis): Promise<void> };
 
-const proto = VoidPlatformSandbox.prototype as unknown as Proto & { __yonabeEgress?: true };
-if (!proto.__yonabeEgress) {
+const proto = VoidPlatformSandbox.prototype as unknown as Proto & { __actionEgress?: true };
+if (!proto.__actionEgress) {
   const original = proto.beforeStart;
   proto.beforeStart = async function (this: SandboxThis) {
     await original.call(this);
@@ -26,5 +26,5 @@ if (!proto.__yonabeEgress) {
     const handler = this.ctx.exports.default({ props: egressProps(name) });
     for (const host of [...EGRESS_HOSTS, MCP_GATEWAY_HOST]) await container.interceptOutboundHttps(host, handler);
   };
-  proto.__yonabeEgress = true;
+  proto.__actionEgress = true;
 }

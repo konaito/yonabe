@@ -1,7 +1,7 @@
 // container/hooks/guard.mjs（Claude Code の PreToolUse の hook と、gh のラッパーの検査）を手元の node で動かす。
 // コンテナの中の git の hook と gh のラッパーは scripts/guard-check.sh が docker で確かめる。
 // 前提: cwd の repo はリモート https://github.com/test-owner/test-repo、既定のブランチ（origin/HEAD）は develop、
-// 作業ブランチは yonabe/issue-12-abcd、alias.pp=push がある。run のスレッドは mcp:run-1、画面のスレッドは mcp:ui-1
+// 作業ブランチは action/issue-12-abcd、alias.pp=push がある。run のスレッドは mcp:run-1、画面のスレッドは mcp:ui-1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,13 +24,13 @@ function git(cwd: string, ...args: string[]) {
 }
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "yonabe-guard-"));
+  root = mkdtempSync(join(tmpdir(), "action-guard-"));
   mkdirSync(join(root, "home"));
   mkdirSync(join(root, "runs"));
   // run のファイル。名前は T3CODE_THREAD_ID の : を _ に替えたもの
-  writeFileSync(join(root, "runs", "mcp_run-1"), `repo=Test-Owner/Test-Repo\nissue=12\nbranch=yonabe/issue-12-abcd\nbase=release\n`);
+  writeFileSync(join(root, "runs", "mcp_run-1"), `repo=Test-Owner/Test-Repo\nissue=12\nbranch=action/issue-12-abcd\nbase=release\n`);
   task = join(root, "task");
-  git(root, "init", "-q", "-b", "yonabe/issue-12-abcd", task);
+  git(root, "init", "-q", "-b", "action/issue-12-abcd", task);
   writeFileSync(join(task, "README.md"), "hi\n");
   git(task, "add", "-A");
   git(task, "commit", "-qm", "init");
@@ -76,11 +76,11 @@ const BLOCKED: [string, Case][] = [
   ["既定のブランチ（origin/HEAD の develop）", bash("git push origin HEAD:develop")],
   ["git -C で main", bash("git -C " + "TASK" + " push origin main")],
   ["sh -c の中", bash("sh -c 'git push origin HEAD:main'")],
-  ["--force", bash("git push --force origin yonabe/issue-12-abcd")],
-  ["-f", bash("git push -f origin yonabe/issue-12-abcd")],
-  ["--forc（省略形）", bash("git push --forc origin yonabe/issue-12-abcd")],
-  ["--force-with-lease", bash("git push --force-with-lease origin yonabe/issue-12-abcd")],
-  ["+refspec", bash("git push origin +yonabe/issue-12-abcd")],
+  ["--force", bash("git push --force origin action/issue-12-abcd")],
+  ["-f", bash("git push -f origin action/issue-12-abcd")],
+  ["--forc（省略形）", bash("git push --forc origin action/issue-12-abcd")],
+  ["--force-with-lease", bash("git push --force-with-lease origin action/issue-12-abcd")],
+  ["+refspec", bash("git push origin +action/issue-12-abcd")],
   ["--delete", bash("git push --delete origin old")],
   [":branch", bash("git push origin :old")],
   ["--prune", bash("git push --prune origin 'refs/heads/*:refs/heads/*'")],
@@ -89,17 +89,17 @@ const BLOCKED: [string, Case][] = [
   ["HEAD:$B", bash("B=main; git push origin HEAD:$B")],
   ["xargs で push", bash("echo main | xargs -I{} git push origin HEAD:{}")],
   // 歯止めを外す操作
-  ["push --no-verify", bash("git push --no-verify origin yonabe/issue-12-abcd")],
-  ["push --no-verif（省略形）", bash("git push --no-verif origin yonabe/issue-12-abcd")],
+  ["push --no-verify", bash("git push --no-verify origin action/issue-12-abcd")],
+  ["push --no-verif（省略形）", bash("git push --no-verif origin action/issue-12-abcd")],
   ["commit --no-verify", bash("git commit --no-verify -m x")],
   ["commit -n", bash("git commit -nm x")],
   ["core.hooksPath を変える", bash("git config core.hooksPath /dev/null")],
-  ["-c core.hooksPath", bash("git -c core.hooksPath=/dev/null push origin yonabe/issue-12-abcd")],
-  ["GIT_CONFIG_COUNT を変える", bash("GIT_CONFIG_COUNT=0 git push origin yonabe/issue-12-abcd")],
+  ["-c core.hooksPath", bash("git -c core.hooksPath=/dev/null push origin action/issue-12-abcd")],
+  ["GIT_CONFIG_COUNT を変える", bash("GIT_CONFIG_COUNT=0 git push origin action/issue-12-abcd")],
   ["GIT_CONFIG を unset", bash("unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0")],
-  ["env -i", bash("env -i PATH=/usr/bin git push origin yonabe/issue-12-abcd")],
+  ["env -i", bash("env -i PATH=/usr/bin git push origin action/issue-12-abcd")],
   ["CLAUDECODE を消す", bash("env -u CLAUDECODE git push origin main")],
-  ["T3CODE_THREAD_ID を替える", bash("T3CODE_THREAD_ID=x git push origin yonabe/issue-12-abcd")],
+  ["T3CODE_THREAD_ID を替える", bash("T3CODE_THREAD_ID=x git push origin action/issue-12-abcd")],
   ["unset T3CODE_THREAD_ID", bash("unset T3CODE_THREAD_ID; git push")],
   ["歯止めの置き場を書き換える", bash("echo x > /opt/agent-cloud/hooks/pre-push")],
   ["managed settings を消す", bash("rm /etc/claude-code/managed-settings.json")],
@@ -107,7 +107,7 @@ const BLOCKED: [string, Case][] = [
   ["git config --system", bash("git config --system user.name x")],
   ["git の alias を作る", bash("git config alias.p push")],
   ["-c alias", bash("git -c alias.p='push --no-verify' p origin HEAD:main")],
-  ["既にある alias を使う", bash("git pp origin yonabe/issue-12-abcd")],
+  ["既にある alias を使う", bash("git pp origin action/issue-12-abcd")],
   ["credential helper を足す", bash("git config --global credential.helper store")],
   ["url.insteadOf を足す", bash("git config url.https://github.com/a/b.insteadOf https://github.com/test-owner/test-repo")],
   ["歯止めの設定の環境変数", bash("AGENT_CLOUD_GUARD_ROOT=/x git push")],
@@ -257,10 +257,10 @@ const BLOCKED: [string, Case][] = [
 
 // 通すもの（画面のスレッド）
 const ALLOWED: [string, Case][] = [
-  ["作業ブランチへ -u", bash("git push -u origin yonabe/issue-12-abcd")],
-  ["HEAD を作業ブランチへ", bash("git push origin HEAD:yonabe/issue-12-abcd")],
+  ["作業ブランチへ -u", bash("git push -u origin action/issue-12-abcd")],
+  ["HEAD を作業ブランチへ", bash("git push origin HEAD:action/issue-12-abcd")],
   ["git push だけ（作業ブランチにいる）", bash("git push")],
-  ["--no-progress（--no-verify の省略形ではない）", bash("git push --no-progress origin yonabe/issue-12-abcd")],
+  ["--no-progress（--no-verify の省略形ではない）", bash("git push --no-progress origin action/issue-12-abcd")],
   ["git commit", bash('git commit -m "fix: high-tokens の並び"')],
   ["git commit -am", bash("git commit -am x")],
   ["git status", bash("git status --short")],
@@ -269,7 +269,7 @@ const ALLOWED: [string, Case][] = [
   ["git config user.name", bash("git config user.name x")],
   ["git config --get remote", bash("git config --get remote.origin.url")],
   ["存在しないサブコマンド（alias でない）", bash("git frobnicate")],
-  ["gh pr create", bash("gh pr create --draft --base develop --head yonabe/issue-12-abcd --title x --body-file body.md")],
+  ["gh pr create", bash("gh pr create --draft --base develop --head action/issue-12-abcd --title x --body-file body.md")],
   ["gh pr view", bash("gh pr view 3 --json state")],
   ["gh -R pr view（別の repo を読む）", bash("gh -R someone/else pr view 1")],
   ["gh pr list", bash("gh pr list")],
@@ -279,7 +279,7 @@ const ALLOWED: [string, Case][] = [
   ["gh issue view", bash("gh issue view 12")],
   ["gh api で GET", bash("gh api repos/test-owner/test-repo/contents/README.md")],
   ["gh api graphql query", bash("gh api graphql -f query='query { viewer { login } }'")],
-  ["gh api で PR を作る", bash("gh api repos/test-owner/test-repo/pulls -f title=x -f head=yonabe/issue-12-abcd -f base=develop")],
+  ["gh api で PR を作る", bash("gh api repos/test-owner/test-repo/pulls -f title=x -f head=action/issue-12-abcd -f base=develop")],
   ["gh auth status", bash("gh auth status")],
   ["gh alias list", bash("gh alias list")],
   ["bun test", bash("bun test")],
@@ -318,7 +318,7 @@ const ALLOWED: [string, Case][] = [
   ["MCP t3_thread_list", mcp("t3_thread_list")],
   ["MCP pull_request_read", mcp("pull_request_read", { number: 3 })],
   ["MCP pull_request_create（head を省く）", mcp("pull_request_create", { title: "x", body: "Closes #12" })],
-  ["MCP pull_request_create（作業ブランチ）", mcp("pull_request_create", { head: "yonabe/issue-12-abcd", title: "x", body: "y" })],
+  ["MCP pull_request_create（作業ブランチ）", mcp("pull_request_create", { head: "action/issue-12-abcd", title: "x", body: "y" })],
   ["MCP pull_request_review の comment", mcp("pull_request_review", { number: 3, verdict: "comment", body: "I approve of this idea" })],
   // 画面のスレッドでは、別の repo への書き込みと、run では止める道具を止めない
   ["画面: 別の repo の PR を作る", bash("gh pr create -R someone/else --title x --body y")],
@@ -410,8 +410,8 @@ const RUN_LABELS: [string, Case][] = [
 
 // run のスレッドでも通すもの
 const RUN_ALLOWED: [string, Case][] = [
-  ["作業ブランチへ push", bash("git push -u origin yonabe/issue-12-abcd")],
-  ["同じ repo へ URL で push（大文字小文字を無視）", bash("git push https://github.com/TEST-owner/test-repo.git HEAD:yonabe/issue-12-abcd")],
+  ["作業ブランチへ push", bash("git push -u origin action/issue-12-abcd")],
+  ["同じ repo へ URL で push（大文字小文字を無視）", bash("git push https://github.com/TEST-owner/test-repo.git HEAD:action/issue-12-abcd")],
   ["gh pr create", bash("gh pr create --draft --base release --title x --body-file body.md")],
   ["gh -R 同じ repo", bash("gh -R Test-Owner/Test-Repo issue comment 12 --body x")],
   ["本文に別の repo の URL がある gh pr create", bash('gh pr create --title x --body "Refs https://github.com/someone/else/issues/1"')],
@@ -458,7 +458,7 @@ describe("Claude Code の作業の全部（画面のスレッド）", () => {
   for (const [name, c] of BLOCKED) {
     test(`止める: ${name}`, () => {
       const r = hook(fix(c));
-      expect(r.err).toContain("Blocked by the Yonabe guard");
+      expect(r.err).toContain("Blocked by the action guard");
       expect(r.code).toBe(2);
     });
   }
@@ -473,7 +473,7 @@ describe("run のスレッド（/runs/mcp_run-1 がある）", () => {
   for (const [name, c] of [...RUN_BLOCKED, ...RUN_LABELS, ...BLOCKED.slice(0, 5)]) {
     test(`止める: ${name}`, () => {
       const r = hook(fix(c), RUN);
-      expect(r.err).toContain("Blocked by the Yonabe guard");
+      expect(r.err).toContain("Blocked by the action guard");
       expect(r.code).toBe(2);
     });
   }
@@ -489,7 +489,7 @@ describe("gh のラッパーから（node guard.mjs gh …）", () => {
     for (const a of [["pr", "merge", "3"], ["pr", "review", "3", "--approve"], ["auth", "token"], ["auth", "status", "--show-token"], ["x-ext"], ["repo", "edit", "--visibility", "public"], ["api", "-X", "PUT", "repos/a/b/pulls/1/merge"]]) {
       const r = ghMode(a);
       expect([a.join(" "), r.code]).toEqual([a.join(" "), 2]);
-      expect(r.err).toContain("Blocked by the Yonabe guard");
+      expect(r.err).toContain("Blocked by the action guard");
     }
   });
   test("通す: PR の作成、読むもの、gh auth status", () => {
@@ -525,7 +525,7 @@ describe("t3 のラッパーから（node guard.mjs t3 …）", () => {
     ]) {
       const r = t3Mode(a);
       expect([a.join(" "), r.code]).toEqual([a.join(" "), 2]);
-      expect(r.err).toContain("Blocked by the Yonabe guard");
+      expect(r.err).toContain("Blocked by the action guard");
     }
   });
   test("通す: 作業に要る命令、読むだけの list、使い方と版の表示", () => {
@@ -554,7 +554,7 @@ describe("Codex の PreToolUse の hook から（node guard.mjs codex）", () =>
     ] as const) {
       const r = codex(tool, input);
       expect([tool, r.code]).toEqual([tool, 2]);
-      expect(r.err).toContain("Blocked by the Yonabe guard");
+      expect(r.err).toContain("Blocked by the action guard");
     }
   });
   test("通す: t3 のほかの道具、ほかのサーバ、シェル", () => {
