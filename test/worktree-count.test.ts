@@ -48,7 +48,7 @@ test("消えるものと残る理由を分けて数え、worktree を変えず�
   const counts = Object.fromEntries(r.out.trim().split("\n").slice(0, -1).map((l) => [l.replace(/^.*MiB +/, ""), Number.parseInt(l, 10)]));
   expect(counts).toEqual({
     全部: 9, "消える: PRが閉じた(#107)": 1, "消える: 14日(#109で足す)": 1, "残る: 変更あり": 1, "残る: 無視されたファイル": 2, "残る: PRが開いている": 1, "残る: 14日たっていない": 1,
-    "残る: 動いている、返事待ち": 1, "残る: 履歴に無い(戻した会話など)": 1,
+    "残る: 動いている、返事待ち": 1, "残る: 履歴に無い(戻した会話など)": 1, "退避と同じ圧縮(zstd -3)で: 全部": 9, "退避と同じ圧縮(zstd -3)で: 消える分を除く": 7,
   });
   expect(list()).toBe(before);
   for (const n of names) {

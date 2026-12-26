@@ -31,6 +31,7 @@ gh pr view <番号> -R <owner/repo> --json commits               # コミット�
 | `new` | セッションの無い PR に `{"pr":<番号>,"new":true,"model":"claude-haiku-5-5","text":"…"}` | `kind: pr`、同じ PR にコミット |
 | 断り方 | セッションの無い PR、無い PR、直すことの無い PR に `text` なし、`issue` に PR の番号、無い run、空の text | 404、404、409、422、404、400 |
 | 画面から始めたセッション | `cloud.sh new` などで t3 から PR を出させ、1分待って `cloud.sh history` | `source: "ui"` で出る。止めた後に `open-session` で続けられる |
+| 14日の片付けの数え方 | `scripts/settled-check.sh <イメージ>`（手元の Docker、偽のモデル。画面は使わない） | 5行とも `ok` で、終了コードが 0 |
 | worktree の片付け | PR を閉じ、5分待つ | 控えの `worktreeRemoved` が true、コンテナの `~/.t3/worktrees/` から消え、ローカルのブランチは残る |
 | 幅390px | `agent-browser set viewport 390 844` で `/action` を撮る | `document.documentElement.scrollWidth` が 390。撮った画面を目で見る |
 

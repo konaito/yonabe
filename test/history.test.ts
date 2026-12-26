@@ -242,6 +242,33 @@ test("PR の無い会話の worktree は、最後に動いてから14日で片�
   expect(idleIds(idle({ error: { code: "run_timeout" }, status: "failed" }))).toEqual(["mcp:a"]);
 });
 
+test("t3 が Settled にした会話は、Settled にした時刻ではなく、最後に動いた時刻から14日を数える（#5）", () => {
+  const iso = (t: number) => new Date(t).toISOString();
+  const read = (prev: Session, t: Partial<T3Thread>) => sessionOf({ threadId: "mcp:a", status: "completed", ...t }, () => null, prev, now);
+  const settled = read(idle({ updatedAt: now - 15 * DAY }), { updatedAt: iso(now - 8 * DAY), settled: true, settledAt: iso(now - 15 * DAY) });
+  expect(settled.updatedAt).toBe(now - 8 * DAY);
+  expect(idleIds(settled)).toEqual(["mcp:a"]);
+  expect(idleIds(read(settled, { updatedAt: iso(now - 8 * DAY), settled: true, settledAt: iso(now - 13 * DAY) }))).toEqual([]);
+
+  const renamed = read(settled, { updatedAt: iso(now - DAY), settled: true, settledAt: iso(now - 15 * DAY) });
+  expect(idleIds(renamed)).toEqual(["mcp:a"]);
+  const later = read(settled, { updatedAt: iso(now - 20 * DAY), settled: true, settledAt: iso(now - DAY) });
+  expect(idleIds(later)).toEqual(["mcp:a"]);
+
+  const resumed = read(settled, { updatedAt: iso(now), settled: false, settledAt: null });
+  expect(resumed.settledAt).toBeUndefined();
+  expect(idleIds(resumed)).toEqual([]);
+  expect(read(settled, { updatedAt: iso(now - 8 * DAY), settled: true, settledAt: null }).settledAt).toBeUndefined();
+});
+
+test("Settled の欄を返さない t3 では、動いていない会話だけ前の控えを残す（#5）", () => {
+  const settled = idle({ updatedAt: now - 8 * DAY, settledAt: now - 15 * DAY });
+  const at = (t: number) => sessionOf({ threadId: "mcp:a", status: "completed", updatedAt: new Date(t).toISOString() }, () => null, settled, now);
+  expect(at(settled.updatedAt)).toEqual(settled);
+  expect(at(now).settledAt).toBeUndefined();
+  expect(idleIds(at(now))).toEqual([]);
+});
+
 test("14日たっても、動いている、返事を待っている、run が使っている、PR が開いている、知らない状態の会話は片付けない（#5）", () => {
   for (const status of ["preparing", "queued", "starting", "running", "waiting", "unknown", "paused"]) expect(idleIds(idle({ status }))).toEqual([]);
   expect(idleIds(idle({ threadId: "busy" }))).toEqual([]);
@@ -282,6 +309,16 @@ const listed = (threads: T3Thread[], complete = true): ThreadList => ({ threads,
 const byId = (...xs: Session[]) => new Map(xs.map((x) => [x.threadId, x]));
 const sync = (list: ThreadList, prev: Map<string, Session>, details: Record<string, T3Thread> = {}, runs: Record<string, RunLink> = {}) =>
   syncedSessions({ list, details, prev, now, runOf: (id) => runs[id] });
+
+test("settledAt の無い前の版の行は、t3 の一覧が前と同じでも1回だけ書き直し、最後に動いた時刻を入れる（#5）", () => {
+  const before = session({ threadId: "a", pr: null, updatedAt: now - 8 * DAY });
+  const same = { threadId: "a", projectId: "p", title: before.title, status: before.status, createdAt: iso(before.createdAt), updatedAt: iso(before.updatedAt), link: `https://x.example.com${before.threadPath}`, settled: true, settledAt: iso(now - 15 * DAY) };
+  expect(idleIds(before)).toEqual([]);
+  const first = sync(listed([same]), byId(before));
+  expect(first).toEqual([{ ...before, settledAt: now - 15 * DAY }]);
+  expect(idleIds(...first)).toEqual(["a"]);
+  expect(sync(listed([same]), byId(...first))).toEqual([]);
+});
 
 test("一覧と前の控えから、書き直す行だけを返す。一覧を最後まで読めたときだけ、見えなくなった行に印を付ける", () => {
   const a = session({ threadId: "a" });
